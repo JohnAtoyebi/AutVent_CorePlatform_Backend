@@ -252,7 +252,9 @@ public sealed class StoreService(
                 SortCode = b.SortCode,
                 UnitId = b.UnitId,
                 EventId = b.EventId,
-                IsDefault = b.IsDefault
+                IsDefault = b.IsDefault,
+                IsActive = b.IsActive,
+                BusinessId = b.BusinessId
             })
             .ToListAsync(cancellationToken);
     }

@@ -30,6 +30,9 @@ public sealed class AdminController(
     ICustomerService customerService,
     ISupplierService supplierService,
     IBankAccountService bankAccountService,
+    IAdminWorkspaceService adminWorkspaceService,
+    IAdminOperatorService adminOperatorService,
+    IAdminMerchantService adminMerchantService,
     IMetricsService metricsService,
     IAuditLogService auditLogService,
     INotificationService notificationService,
@@ -964,6 +967,102 @@ public sealed class AdminController(
     public async Task<IActionResult> DeleteBankAccount(long id, CancellationToken cancellationToken)
     {
         var response = await bankAccountService.DeleteAsync(id, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("business/{businessId:long}/bank-accounts")]
+    [ProducesResponseType(typeof(ApiResponse<IList<BankAccountResponse>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<IList<BankAccountResponse>>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<IList<BankAccountResponse>>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetBankAccountsByBusiness(long businessId, CancellationToken cancellationToken)
+    {
+        var response = await bankAccountService.GetByBusinessIdAsync(businessId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("bank-accounts/{id:long}/activate")]
+    [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ActivateBankAccount(long id, CancellationToken cancellationToken)
+    {
+        var response = await bankAccountService.SetActiveAsync(id, true, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("bank-accounts/{id:long}/deactivate")]
+    [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeactivateBankAccount(long id, CancellationToken cancellationToken)
+    {
+        var response = await bankAccountService.SetActiveAsync(id, false, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("business/{businessId:long}/staff")]
+    [ProducesResponseType(typeof(ApiResponse<IList<AdminWorkspaceStaffResponse>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<IList<AdminWorkspaceStaffResponse>>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<IList<AdminWorkspaceStaffResponse>>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetWorkspaceStaff(long businessId, CancellationToken cancellationToken)
+    {
+        var response = await adminWorkspaceService.GetStaffByBusinessIdAsync(businessId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("business/{businessId:long}/staff/{staffId:long}/status")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SetWorkspaceStaffStatus(long businessId, long staffId, [FromQuery] bool isActive, CancellationToken cancellationToken)
+    {
+        var response = await adminWorkspaceService.SetStaffStatusAsync(businessId, staffId, isActive, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("operators")]
+    [ProducesResponseType(typeof(ApiResponse<IList<AdminOperatorResponse>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<IList<AdminOperatorResponse>>), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetOperators(CancellationToken cancellationToken)
+    {
+        var response = await adminOperatorService.GetAllAsync(cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("operators")]
+    [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CreateOperator([FromBody] CreateAdminOperatorRequest request, CancellationToken cancellationToken)
+    {
+        var response = await adminOperatorService.CreateAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("operators/{id:long}/activate")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ActivateOperator(long id, CancellationToken cancellationToken)
+    {
+        var response = await adminOperatorService.ActivateAsync(id, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("operators/{id:long}/deactivate")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeactivateOperator(long id, CancellationToken cancellationToken)
+    {
+        var response = await adminOperatorService.DeactivateAsync(id, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("merchants")]
+    [ProducesResponseType(typeof(ApiResponse<ProvisionMerchantResponse>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<ProvisionMerchantResponse>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ProvisionMerchant([FromBody] ProvisionMerchantRequest request, CancellationToken cancellationToken)
+    {
+        var response = await adminMerchantService.ProvisionAsync(request, CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

@@ -30,7 +30,9 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
                 SortCode = b.SortCode,
                 UnitId = b.UnitId,
                 EventId = b.EventId,
-                IsDefault = b.IsDefault
+                IsDefault = b.IsDefault,
+                IsActive = b.IsActive,
+                BusinessId = b.BusinessId
             })
             .ToListAsync(cancellationToken);
 
@@ -194,6 +196,69 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
         return ApiResponse<BankAccountResponse>.Ok(Map(account), "Default bank account updated");
     }
 
+    public async Task<ApiResponse<IList<BankAccountResponse>>> GetByBusinessIdAsync(long businessId, CancellationToken cancellationToken = default)
+    {
+        if (!accessContext.IsPlatformAdmin)
+        {
+            return ApiResponse<IList<BankAccountResponse>>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Access denied",
+                [new ApiError("Forbidden", "Only platform admins can list accounts by business", nameof(businessId))]);
+        }
+
+        var businessExists = await unitOfWork.Query<Business>()
+            .AnyAsync(b => b.Id == businessId && !b.IsDeleted, cancellationToken);
+
+        if (!businessExists)
+        {
+            return ApiResponse<IList<BankAccountResponse>>.Failed(
+                StatusCodes.Status404NotFound,
+                "Business not found",
+                [new ApiError("BusinessNotFound", "No business found for this id", nameof(businessId))]);
+        }
+
+        var accounts = await unitOfWork.Query<BusinessBankAccount>()
+            .Where(b => b.BusinessId == businessId && !b.IsDeleted)
+            .OrderByDescending(b => b.IsDefault)
+            .ThenBy(b => b.Id)
+            .Select(b => new BankAccountResponse
+            {
+                Id = b.Id,
+                BankName = b.BankName,
+                AccountNumber = b.AccountNumber,
+                AccountName = b.AccountName,
+                SortCode = b.SortCode,
+                UnitId = b.UnitId,
+                EventId = b.EventId,
+                IsDefault = b.IsDefault,
+                IsActive = b.IsActive,
+                BusinessId = b.BusinessId
+            })
+            .ToListAsync(cancellationToken);
+
+        return ApiResponse<IList<BankAccountResponse>>.Ok(accounts);
+    }
+
+    public async Task<ApiResponse<BankAccountResponse>> SetActiveAsync(long id, bool isActive, long actorUserId, CancellationToken cancellationToken = default)
+    {
+        var (account, err) = await ResolveAccountAsync<BankAccountResponse>(id, actorUserId, cancellationToken);
+        if (err is not null) return err;
+
+        if (account!.IsActive == isActive)
+        {
+            return ApiResponse<BankAccountResponse>.Ok(
+                Map(account),
+                $"Bank account is already {(isActive ? "active" : "inactive")}");
+        }
+
+        account.IsActive = isActive;
+        account.UpdatedBy = actorUserId.ToString();
+        account.DateUpdated = DateTime.UtcNow;
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return ApiResponse<BankAccountResponse>.Ok(Map(account), $"Bank account {(isActive ? "activated" : "deactivated")} successfully");
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────────
 
     private async Task<Business?> ResolveBusinessAsync(long userId, CancellationToken ct) =>
@@ -234,6 +299,8 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
         SortCode = b.SortCode,
         UnitId = b.UnitId,
         EventId = b.EventId,
-        IsDefault = b.IsDefault
+        IsDefault = b.IsDefault,
+        IsActive = b.IsActive,
+        BusinessId = b.BusinessId
     };
 }

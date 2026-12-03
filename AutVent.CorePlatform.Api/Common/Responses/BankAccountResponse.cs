@@ -10,4 +10,6 @@ public sealed class BankAccountResponse
     public long? UnitId { get; init; }
     public long? EventId { get; init; }
     public bool IsDefault { get; init; }
+    public bool IsActive { get; init; }
+    public long BusinessId { get; init; }
 }

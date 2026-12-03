@@ -136,7 +136,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 FullName = user.FullName.Trim(),
                 EmailAddress = user.EmailAddress.Trim().ToLowerInvariant(),
                 PhoneNumber = user.PhoneNumber?.Trim(),
-                BusinessId = business.Id,
+                Business = business,
                 RoleId = ownerRole.Id,
                 UserId = user.Id,
                 HasAccessToAllStores = true,
