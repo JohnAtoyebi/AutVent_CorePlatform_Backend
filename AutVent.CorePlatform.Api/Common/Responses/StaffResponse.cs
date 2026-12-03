@@ -11,6 +11,7 @@ public sealed class StaffResponse
     public bool HasAccessToAllStores { get; init; }
     public List<StaffStoreAccessResponse> StoreAccess { get; init; } = [];
     public string? Notes { get; init; }
+    public string InviteStatus { get; init; } = "Pending";
     public bool IsActive { get; init; }
     public DateTime CreatedAt { get; init; }
 }

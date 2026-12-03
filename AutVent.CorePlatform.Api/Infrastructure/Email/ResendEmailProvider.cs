@@ -21,13 +21,23 @@ public sealed class ResendEmailProvider(
 
             if (string.IsNullOrWhiteSpace(resend.ApiKey))
             {
-                logger.LogWarning("Resend API key is not configured. Email to {To} was not sent.", message.To);
+                var missingKey = $"Resend API key is not configured. Email to {message.To} was not sent.";
+                logger.LogWarning(missingKey);
+                if (_options.FailOnError)
+                {
+                    throw new InvalidOperationException(missingKey);
+                }
                 return;
             }
 
             if (string.IsNullOrWhiteSpace(message.TemplateAlias))
             {
-                logger.LogWarning("No template alias provided. Email to {To} was not sent.", message.To);
+                var missingTemplate = $"No template alias provided. Email to {message.To} was not sent.";
+                logger.LogWarning(missingTemplate);
+                if (_options.FailOnError)
+                {
+                    throw new InvalidOperationException(missingTemplate);
+                }
                 return;
             }
 
@@ -67,15 +77,29 @@ public sealed class ResendEmailProvider(
                 logger.LogError(
                     "Resend returned {StatusCode} for email to {To}. Response: {Body}",
                     (int)httpResponse.StatusCode, message.To, responseBody);
+
+                if (_options.FailOnError)
+                {
+                    throw new InvalidOperationException(
+                        $"Failed to send email to {message.To}. Provider returned {(int)httpResponse.StatusCode}.");
+                }
             }
             else
             {
                 logger.LogInformation("Email sent successfully to {To} using template '{Template}'.", message.To, message.TemplateAlias);
             }
         }
+        catch (InvalidOperationException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Unexpected error sending email to {To}.", message.To);
+            if (_options.FailOnError)
+            {
+                throw;
+            }
         }
     }
 }

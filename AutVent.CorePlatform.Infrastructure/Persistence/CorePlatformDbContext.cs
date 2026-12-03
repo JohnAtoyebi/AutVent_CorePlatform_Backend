@@ -39,6 +39,17 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<BusinessBankAccount> BusinessBankAccounts => Set<BusinessBankAccount>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<WaitlistEntry> WaitlistEntries => Set<WaitlistEntry>();
+    public DbSet<OrgPerson> OrgPeople => Set<OrgPerson>();
+    public DbSet<OrgUnit> OrgUnits => Set<OrgUnit>();
+    public DbSet<OrgEvent> OrgEvents => Set<OrgEvent>();
+    public DbSet<OrgAttendance> OrgAttendance => Set<OrgAttendance>();
+    public DbSet<OrgEventAssignment> OrgEventAssignments => Set<OrgEventAssignment>();
+    public DbSet<OrgUnitMembership> OrgUnitMemberships => Set<OrgUnitMembership>();
+    public DbSet<OrgLedgerEntry> OrgLedgerEntries => Set<OrgLedgerEntry>();
+    public DbSet<OrgProject> OrgProjects => Set<OrgProject>();
+    public DbSet<OrgAnnouncement> OrgAnnouncements => Set<OrgAnnouncement>();
+    public DbSet<StaffInvite> StaffInvites => Set<StaffInvite>();
+    public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -69,6 +80,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
         modelBuilder.Entity<Business>(entity =>
         {
             entity.Property(x => x.BusinessName).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.OrganizationType).HasConversion<string>().HasMaxLength(50).IsRequired();
             entity.Property(x => x.LogoUrl).HasMaxLength(1000);
             entity.Property(x => x.Email).HasMaxLength(200);
             entity.Property(x => x.PhoneNumber).HasMaxLength(20);
@@ -297,6 +309,19 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
                 .WithMany()
                 .HasForeignKey(x => x.BusinessId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(x => x.Unit)
+                .WithMany()
+                .HasForeignKey(x => x.UnitId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(x => x.Event)
+                .WithMany()
+                .HasForeignKey(x => x.EventId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(x => new { x.BusinessId, x.UnitId });
+            entity.HasIndex(x => new { x.BusinessId, x.EventId });
         });
 
         ConfigureBaseEntityProperties(modelBuilder);
@@ -426,6 +451,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.EmailAddress).HasMaxLength(200).IsRequired();
             entity.Property(x => x.PhoneNumber).HasMaxLength(20);
             entity.Property(x => x.Notes).HasMaxLength(500);
+            entity.Property(x => x.InviteStatus).HasMaxLength(50).IsRequired();
 
             entity.HasOne(x => x.Business)
                 .WithMany()
@@ -437,9 +463,30 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
                 .HasForeignKey(x => x.RoleId)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            entity.HasOne(x => x.User)
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.SetNull);
+
             entity.HasMany(x => x.StoreAccess)
                 .WithOne(x => x.Staff)
                 .HasForeignKey(x => x.StaffId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasMany(x => x.Invites)
+                .WithOne(x => x.Staff)
+                .HasForeignKey(x => x.StaffId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<StaffInvite>(entity =>
+        {
+            entity.Property(x => x.Token).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.EmailAddress).HasMaxLength(200).IsRequired();
+            entity.HasIndex(x => x.Token).IsUnique();
+            entity.HasOne(x => x.Business)
+                .WithMany()
+                .HasForeignKey(x => x.BusinessId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
@@ -532,6 +579,103 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
 
         base.OnModelCreating(modelBuilder);
         ConfigureWaitlistEntry(modelBuilder);
+        ConfigureOrgEntities(modelBuilder);
+    }
+
+    private static void ConfigureOrgEntities(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<OrgPerson>(entity =>
+        {
+            entity.Property(x => x.FullName).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Email).HasMaxLength(200);
+            entity.Property(x => x.Phone).HasMaxLength(40);
+            entity.Property(x => x.Tags).HasMaxLength(500);
+            entity.Property(x => x.Notes).HasMaxLength(2000);
+            entity.HasIndex(x => new { x.BusinessId, x.Role });
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrgUnit>(entity =>
+        {
+            entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(1000);
+            entity.HasIndex(x => new { x.BusinessId, x.Kind });
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrgEvent>(entity =>
+        {
+            entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Location).HasMaxLength(300);
+            entity.Property(x => x.Notes).HasMaxLength(2000);
+            entity.HasIndex(x => new { x.BusinessId, x.Kind, x.StartsAtUtc });
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrgAttendance>(entity =>
+        {
+            entity.Property(x => x.Notes).HasMaxLength(500);
+            entity.HasIndex(x => new { x.EventId, x.PersonId }).IsUnique();
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Event).WithMany(x => x.Attendance).HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrgEventAssignment>(entity =>
+        {
+            entity.Property(x => x.Duty).HasMaxLength(120);
+            entity.Property(x => x.Notes).HasMaxLength(500);
+            entity.HasIndex(x => new { x.EventId, x.PersonId }).IsUnique();
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Event).WithMany(x => x.Assignments).HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrgUnitMembership>(entity =>
+        {
+            entity.Property(x => x.RoleLabel).HasMaxLength(120);
+            entity.Property(x => x.Notes).HasMaxLength(500);
+            entity.HasIndex(x => new { x.UnitId, x.PersonId }).IsUnique();
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Unit).WithMany(x => x.Memberships).HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrgLedgerEntry>(entity =>
+        {
+            entity.Property(x => x.Amount).HasPrecision(18, 2);
+            entity.Property(x => x.Currency).HasMaxLength(10).IsRequired();
+            entity.Property(x => x.Reference).HasMaxLength(100);
+            entity.Property(x => x.Notes).HasMaxLength(2000);
+            entity.HasIndex(x => new { x.BusinessId, x.EntryType, x.OccurredAtUtc });
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(x => x.Event).WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(x => x.Unit).WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<UserNotificationPreference>(entity =>
+        {
+            entity.HasIndex(x => x.UserId).IsUnique();
+            entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrgProject>(entity =>
+        {
+            entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(2000);
+            entity.HasIndex(x => new { x.BusinessId, x.Status });
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Unit).WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<OrgAnnouncement>(entity =>
+        {
+            entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Body).HasMaxLength(4000).IsRequired();
+            entity.HasIndex(x => new { x.BusinessId, x.PublishedAtUtc });
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
     }
 
     private static void ConfigureBaseEntityProperties(ModelBuilder modelBuilder)

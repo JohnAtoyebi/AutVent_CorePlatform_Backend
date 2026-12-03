@@ -9,8 +9,10 @@ using AutVent.CorePlatform.Api.Services;
 using AutVent.CorePlatform.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
@@ -21,12 +23,27 @@ var jwtSettings = builder.Configuration.GetSection("Jwt").Get<JwtOptions>()
 
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    // Droplet / App Platform reverse proxies are not fixed IPs
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 builder.Services.AddCors(options =>
 {
-    options.AddPolicy("LocalhostPolicy", builder =>
+    options.AddPolicy("AppCors", policy =>
     {
-        builder
-            .WithOrigins("http://localhost:3000")
+        var origins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
+            ??
+            [
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "http://localhost:3001",
+                "http://127.0.0.1:3001"
+            ];
+        policy
+            .WithOrigins(origins)
             .AllowAnyMethod()
             .AllowAnyHeader()
             .AllowCredentials();
@@ -60,6 +77,13 @@ builder.Services.AddRateLimiter(options =>
     options.AddFixedWindowLimiter("fixed", limiterOptions =>
     {
         limiterOptions.PermitLimit = 100;
+        limiterOptions.Window = TimeSpan.FromMinutes(1);
+        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
+        limiterOptions.QueueLimit = 0;
+    });
+    options.AddFixedWindowLimiter("auth", limiterOptions =>
+    {
+        limiterOptions.PermitLimit = 20;
         limiterOptions.Window = TimeSpan.FromMinutes(1);
         limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
         limiterOptions.QueueLimit = 0;
@@ -127,29 +151,38 @@ var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
 {
-    var businessIndustrySeeder = scope.ServiceProvider.GetRequiredService<BusinessIndustrySeeder>();
-    await businessIndustrySeeder.SeedAsync();
+    if (builder.Configuration.GetValue("Database:MigrateOnStartup", app.Environment.IsDevelopment()))
+    {
+        var db = scope.ServiceProvider.GetRequiredService<AutVent.CorePlatform.Infrastructure.Persistence.CorePlatformDbContext>();
+        await db.Database.MigrateAsync();
+    }
 
-    var storeCategorySeeder = scope.ServiceProvider.GetRequiredService<StoreCategorySeeder>();
-    await storeCategorySeeder.SeedAsync();
+    if (builder.Configuration.GetValue("Database:SeedOnStartup", true))
+    {
+        var businessIndustrySeeder = scope.ServiceProvider.GetRequiredService<BusinessIndustrySeeder>();
+        await businessIndustrySeeder.SeedAsync();
 
-    var productCategorySeeder = scope.ServiceProvider.GetRequiredService<ProductCategorySeeder>();
-    await productCategorySeeder.SeedAsync();
+        var storeCategorySeeder = scope.ServiceProvider.GetRequiredService<StoreCategorySeeder>();
+        await storeCategorySeeder.SeedAsync();
 
-    var staffRangeSeeder = scope.ServiceProvider.GetRequiredService<StaffRangeSeeder>();
-    await staffRangeSeeder.SeedAsync();
+        var productCategorySeeder = scope.ServiceProvider.GetRequiredService<ProductCategorySeeder>();
+        await productCategorySeeder.SeedAsync();
 
-    var roleSeeder = scope.ServiceProvider.GetRequiredService<RoleSeeder>();
-    await roleSeeder.SeedAsync();
+        var staffRangeSeeder = scope.ServiceProvider.GetRequiredService<StaffRangeSeeder>();
+        await staffRangeSeeder.SeedAsync();
 
-    var permissionSeeder = scope.ServiceProvider.GetRequiredService<PermissionSeeder>();
-    await permissionSeeder.SeedAsync();
+        var roleSeeder = scope.ServiceProvider.GetRequiredService<RoleSeeder>();
+        await roleSeeder.SeedAsync();
 
-    var adminUserSeeder = scope.ServiceProvider.GetRequiredService<AdminUserSeeder>();
-    await adminUserSeeder.SeedAsync();
+        var permissionSeeder = scope.ServiceProvider.GetRequiredService<PermissionSeeder>();
+        await permissionSeeder.SeedAsync();
 
-    var subscriptionPlanSeeder = scope.ServiceProvider.GetRequiredService<SubscriptionPlanSeeder>();
-    await subscriptionPlanSeeder.SeedAsync();
+        var adminUserSeeder = scope.ServiceProvider.GetRequiredService<AdminUserSeeder>();
+        await adminUserSeeder.SeedAsync();
+
+        var subscriptionPlanSeeder = scope.ServiceProvider.GetRequiredService<SubscriptionPlanSeeder>();
+        await subscriptionPlanSeeder.SeedAsync();
+    }
 }
 
 if (app.Environment.IsDevelopment())
@@ -158,9 +191,13 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
-app.UseHttpsRedirection();
-app.UseCors("LocalhostPolicy");
+if (!app.Environment.IsProduction())
+{
+    app.UseHttpsRedirection();
+}
+app.UseCors("AppCors");
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();

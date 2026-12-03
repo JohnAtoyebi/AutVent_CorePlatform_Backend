@@ -27,6 +27,8 @@ public static class DependencyInjection
         services.AddScoped<IUserService, UserService>();
         services.AddScoped<IAdminUserService, AdminUserService>();
         services.AddScoped<IBusinessService, BusinessService>();
+        services.AddScoped<IPermissionAccessService, PermissionAccessService>();
+        services.AddScoped<IOrgService, OrgService>();
         services.AddScoped<IAdminBusinessService, AdminBusinessService>();
         services.AddScoped<IStoreService, StoreService>();
         services.AddScoped<IBankAccountService, BankAccountService>();

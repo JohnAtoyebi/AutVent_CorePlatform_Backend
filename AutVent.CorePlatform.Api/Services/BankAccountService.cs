@@ -28,6 +28,8 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
                 AccountNumber = b.AccountNumber,
                 AccountName = b.AccountName,
                 SortCode = b.SortCode,
+                UnitId = b.UnitId,
+                EventId = b.EventId,
                 IsDefault = b.IsDefault
             })
             .ToListAsync(cancellationToken);
@@ -42,6 +44,64 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
             return ApiResponse<BankAccountResponse>.Failed(StatusCodes.Status404NotFound, "Business not found",
                 [new ApiError("BusinessNotFound", "Create a business before managing bank accounts", "userId")]);
 
+        if (request.UnitId.HasValue && request.EventId.HasValue)
+        {
+            return ApiResponse<BankAccountResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "A virtual account cannot link to both a unit and an event",
+                [new ApiError("ScopeConflict", "Provide either unitId or eventId, not both", "unitId")]);
+        }
+
+        if (request.UnitId.HasValue)
+        {
+            var unitOk = await unitOfWork.Query<OrgUnit>()
+                .AnyAsync(x => x.Id == request.UnitId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+            if (!unitOk)
+            {
+                return ApiResponse<BankAccountResponse>.Failed(
+                    StatusCodes.Status404NotFound,
+                    "Unit not found",
+                    [new ApiError("UnitNotFound", "Unit not found for this organization", "unitId")]);
+            }
+
+            var unitTaken = await unitOfWork.Query<BusinessBankAccount>()
+                .AnyAsync(
+                    x => x.BusinessId == business.Id && x.UnitId == request.UnitId && !x.IsDeleted,
+                    cancellationToken);
+            if (unitTaken)
+            {
+                return ApiResponse<BankAccountResponse>.Failed(
+                    StatusCodes.Status409Conflict,
+                    "This unit already has a virtual account",
+                    [new ApiError("UnitAccountExists", "This unit already has a virtual account", "unitId")]);
+            }
+        }
+
+        if (request.EventId.HasValue)
+        {
+            var eventOk = await unitOfWork.Query<OrgEvent>()
+                .AnyAsync(x => x.Id == request.EventId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+            if (!eventOk)
+            {
+                return ApiResponse<BankAccountResponse>.Failed(
+                    StatusCodes.Status404NotFound,
+                    "Event not found",
+                    [new ApiError("EventNotFound", "Event not found for this organization", "eventId")]);
+            }
+
+            var eventTaken = await unitOfWork.Query<BusinessBankAccount>()
+                .AnyAsync(
+                    x => x.BusinessId == business.Id && x.EventId == request.EventId && !x.IsDeleted,
+                    cancellationToken);
+            if (eventTaken)
+            {
+                return ApiResponse<BankAccountResponse>.Failed(
+                    StatusCodes.Status409Conflict,
+                    "This event already has a virtual account",
+                    [new ApiError("EventAccountExists", "This event already has a virtual account", "eventId")]);
+            }
+        }
+
         var now = DateTime.UtcNow;
 
         // If this is the first account or caller requests default, clear existing default
@@ -55,6 +115,8 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
             AccountNumber = request.AccountNumber.Trim(),
             AccountName = request.AccountName.Trim(),
             SortCode = request.SortCode?.Trim(),
+            UnitId = request.UnitId,
+            EventId = request.EventId,
             IsDefault = request.IsDefault,
             IsActive = true,
             CreatedBy = SystemActor,
@@ -170,6 +232,8 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
         AccountNumber = b.AccountNumber,
         AccountName = b.AccountName,
         SortCode = b.SortCode,
+        UnitId = b.UnitId,
+        EventId = b.EventId,
         IsDefault = b.IsDefault
     };
 }

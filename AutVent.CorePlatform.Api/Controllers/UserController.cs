@@ -8,7 +8,9 @@ namespace AutVent.CorePlatform.Api.Controllers;
 
 [Route("api/[controller]")]
 [Authorize]
-public class UserController(IUserService userService) : ApiControllerBase
+public class UserController(
+    IUserService userService,
+    IPermissionAccessService permissionAccess) : ApiControllerBase
 {
     [HttpGet("me")]
     [ProducesResponseType(typeof(ApiResponse<UserProfileResponse>), StatusCodes.Status200OK)]
@@ -17,6 +19,17 @@ public class UserController(IUserService userService) : ApiControllerBase
     {
         var response = await userService.GetCurrentUserAsync(CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("me/permissions")]
+    [ProducesResponseType(typeof(ApiResponse<UserPermissionsResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMyPermissions(CancellationToken cancellationToken)
+    {
+        var permissions = await permissionAccess.GetPermissionNamesAsync(CurrentUserId, cancellationToken);
+        return Ok(ApiResponse<UserPermissionsResponse>.Ok(new UserPermissionsResponse
+        {
+            Permissions = permissions
+        }));
     }
 
     [HttpPut("me")]

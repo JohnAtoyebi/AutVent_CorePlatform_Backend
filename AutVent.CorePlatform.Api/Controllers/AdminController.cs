@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace AutVent.CorePlatform.Api.Controllers;
 
 [Route("api/admin")]
+[Authorize(Policy = "PlatformAdminOnly")]
 public sealed class AdminController(
     IAuthenticationService authenticationService,
     IBusinessService businessService,

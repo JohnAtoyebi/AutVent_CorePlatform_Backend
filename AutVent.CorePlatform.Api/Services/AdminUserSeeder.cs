@@ -5,11 +5,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class AdminUserSeeder(IUnitOfWork unitOfWork)
+public sealed class AdminUserSeeder(IUnitOfWork unitOfWork, IConfiguration configuration)
 {
     private const string SystemActor = "system";
-    private const string AdminEmail = "hello@autvent.com";
-    private const string AdminPassword = "Admin@1234";
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
@@ -21,75 +19,40 @@ public sealed class AdminUserSeeder(IUnitOfWork unitOfWork)
             throw new InvalidOperationException("BackOfficeAdmin role is missing. Run role seeding first.");
         }
 
-        var now = DateTime.UtcNow;
-        var adminUser = await unitOfWork.Query<User>()
-            .FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == AdminEmail, cancellationToken);
+        var adminEmail = configuration["AdminSeed:Email"]?.Trim().ToLowerInvariant()
+            ?? "hello@autvent.com";
+        var adminPassword = configuration["AdminSeed:Password"];
 
-        if (adminUser is null)
+        var existing = await unitOfWork.Query<User>()
+            .FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == adminEmail, cancellationToken);
+
+        // Never overwrite an existing admin password on every boot.
+        if (existing is not null)
         {
-            adminUser = new User
-            {
-                FullName = "System Admin",
-                EmailAddress = AdminEmail,
-                PhoneNumber = "08000000000",
-                Password = PasswordHasher.Hash(AdminPassword),
-                IsEmailVerified = true,
-                IsActive = true,
-                RoleId = adminRole.Id,
-                CreatedBy = SystemActor,
-                DateCreated = now
-            };
-
-            await unitOfWork.CreateAsync(adminUser, cancellationToken);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
             return;
         }
 
-        var hasChanges = false;
-
-        if (!string.Equals(adminUser.FullName, "System Admin", StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(adminPassword))
         {
-            adminUser.FullName = "System Admin";
-            hasChanges = true;
+            // Skip creating a default admin in environments without an explicit seed password.
+            return;
         }
 
-        if (!string.Equals(adminUser.PhoneNumber, "08000000000", StringComparison.Ordinal))
+        var now = DateTime.UtcNow;
+        var adminUser = new User
         {
-            adminUser.PhoneNumber = "08000000000";
-            hasChanges = true;
-        }
+            FullName = "System Admin",
+            EmailAddress = adminEmail,
+            PhoneNumber = configuration["AdminSeed:Phone"] ?? "08000000000",
+            Password = PasswordHasher.Hash(adminPassword),
+            IsEmailVerified = true,
+            IsActive = true,
+            RoleId = adminRole.Id,
+            CreatedBy = SystemActor,
+            DateCreated = now
+        };
 
-        var passwordHash = PasswordHasher.Hash(AdminPassword);
-        if (!string.Equals(adminUser.Password, passwordHash, StringComparison.Ordinal))
-        {
-            adminUser.Password = passwordHash;
-            hasChanges = true;
-        }
-
-        if (adminUser.RoleId != adminRole.Id)
-        {
-            adminUser.RoleId = adminRole.Id;
-            hasChanges = true;
-        }
-
-        if (!adminUser.IsEmailVerified)
-        {
-            adminUser.IsEmailVerified = true;
-            hasChanges = true;
-        }
-
-        if (!adminUser.IsActive)
-        {
-            adminUser.IsActive = true;
-            hasChanges = true;
-        }
-
-        if (hasChanges)
-        {
-            adminUser.UpdatedBy = SystemActor;
-            adminUser.DateUpdated = now;
-            unitOfWork.Update(adminUser);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-        }
+        await unitOfWork.CreateAsync(adminUser, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
     }
 }

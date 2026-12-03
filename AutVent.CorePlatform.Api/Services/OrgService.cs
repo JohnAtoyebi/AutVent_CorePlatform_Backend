@@ -1,0 +1,1430 @@
+using AutVent.CorePlatform.Api.Common.Requests;
+using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Domain.Entities;
+using AutVent.CorePlatform.Domain.Enums;
+using AutVent.CorePlatform.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace AutVent.CorePlatform.Api.Services;
+
+public sealed class OrgService(
+    IUnitOfWork unitOfWork,
+    INotificationService notificationService,
+    IAuditLogService auditLogService,
+    IPermissionAccessService permissionAccess) : IOrgService
+{
+    private const string SystemActor = "system";
+
+    private async Task NotifyAsync(
+        long userId,
+        long businessId,
+        string title,
+        string message,
+        string actionUrl,
+        CancellationToken cancellationToken)
+    {
+        await notificationService.CreateAsync(new CreateNotificationRequest
+        {
+            UserId = userId,
+            BusinessId = businessId,
+            Type = NotificationType.General,
+            Title = title,
+            Message = message,
+            ActionUrl = actionUrl
+        }, cancellationToken);
+    }
+
+    private async Task AuditAsync(
+        long userId,
+        long businessId,
+        AuditAction action,
+        string entityType,
+        long entityId,
+        string description,
+        CancellationToken cancellationToken)
+    {
+        await auditLogService.LogAsync(
+            userId,
+            action,
+            entityType,
+            description,
+            businessId: businessId,
+            entityId: entityId,
+            cancellationToken: cancellationToken);
+    }
+
+    private async Task RecordCreatedAsync(
+        long userId,
+        long businessId,
+        string entityType,
+        long entityId,
+        string title,
+        string message,
+        string actionUrl,
+        CancellationToken cancellationToken)
+    {
+        await NotifyAsync(userId, businessId, title, message, actionUrl, cancellationToken);
+        await AuditAsync(
+            userId,
+            businessId,
+            AuditAction.OrgEntityCreated,
+            entityType,
+            entityId,
+            message,
+            cancellationToken);
+    }
+
+    public Task<ApiResponse<PagedResponse<OrgPersonResponse>>> ListPeopleAsync(
+        long userId, PagedQueryRequest request, OrgPersonRole? role, CancellationToken cancellationToken = default) =>
+        ListAsync(userId, request, async (businessId, page, size, search, ct) =>
+        {
+            var query = unitOfWork.Query<OrgPerson>().Where(x => x.BusinessId == businessId && !x.IsDeleted);
+            if (role.HasValue) query = query.Where(x => x.Role == role.Value);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLowerInvariant();
+                query = query.Where(x =>
+                    x.FullName.ToLower().Contains(term) ||
+                    (x.Email != null && x.Email.ToLower().Contains(term)) ||
+                    (x.Phone != null && x.Phone.Contains(term)));
+            }
+
+            var total = await query.CountAsync(ct);
+            var rows = await query.OrderByDescending(x => x.Id)
+                .Skip((page - 1) * size).Take(size)
+                .ToListAsync(ct);
+            IReadOnlyCollection<OrgPersonResponse> items = rows.Select(MapPerson).ToList();
+            return (total, items);
+        }, cancellationToken);
+
+    public async Task<ApiResponse<OrgPersonResponse>> CreatePersonAsync(long userId, CreateOrgPersonRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgPersonResponse>(userId, OrgPermissionNames.Create, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = new OrgPerson
+        {
+            BusinessId = business.Id,
+            FullName = request.FullName.Trim(),
+            Email = NormalizeOptional(request.Email),
+            Phone = NormalizeOptional(request.Phone),
+            Role = request.Role,
+            Status = request.Status == default ? OrgRecordStatus.Active : request.Status,
+            MembershipStatus = request.MembershipStatus,
+            Tags = NormalizeOptional(request.Tags),
+            Notes = NormalizeOptional(request.Notes),
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow
+        };
+
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var personHref = entity.Role switch
+        {
+            OrgPersonRole.Volunteer => "/volunteers",
+            OrgPersonRole.Beneficiary => "/beneficiaries",
+            OrgPersonRole.Staff => "/school-staff",
+            OrgPersonRole.Client => "/clients",
+            OrgPersonRole.Student => "/students",
+            _ => "/members"
+        };
+        await RecordCreatedAsync(
+            userId,
+            business.Id,
+            nameof(OrgPerson),
+            entity.Id,
+            $"{entity.Role} added",
+            $"{entity.FullName} was added to your organization.",
+            personHref,
+            cancellationToken);
+
+        return ApiResponse<OrgPersonResponse>.Created(MapPerson(entity), "Person created");
+    }
+
+    public async Task<ApiResponse<OrgPersonResponse>> UpdatePersonAsync(long userId, long id, UpdateOrgPersonRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgPersonResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = await unitOfWork.Query<OrgPerson>()
+            .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (entity is null) return NotFoundEntity<OrgPersonResponse>("Person");
+
+        entity.FullName = request.FullName.Trim();
+        entity.Email = NormalizeOptional(request.Email);
+        entity.Phone = NormalizeOptional(request.Phone);
+        entity.Role = request.Role;
+        entity.Status = request.Status == default ? entity.Status : request.Status;
+        entity.MembershipStatus = request.MembershipStatus;
+        entity.Tags = NormalizeOptional(request.Tags);
+        entity.Notes = NormalizeOptional(request.Notes);
+        entity.DateUpdated = DateTime.UtcNow;
+        entity.UpdatedBy = SystemActor;
+        unitOfWork.Update(entity);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await AuditAsync(
+            userId,
+            business.Id,
+            AuditAction.OrgEntityUpdated,
+            nameof(OrgPerson),
+            entity.Id,
+            $"{entity.FullName} was updated.",
+            cancellationToken);
+        return ApiResponse<OrgPersonResponse>.Ok(MapPerson(entity), "Person updated");
+    }
+
+    public Task<ApiResponse<object>> DeletePersonAsync(long userId, long id, CancellationToken cancellationToken = default) =>
+        SoftDeleteAsync<OrgPerson>(userId, id, "Person", nameof(OrgPerson), cancellationToken);
+
+    public Task<ApiResponse<PagedResponse<OrgUnitResponse>>> ListUnitsAsync(
+        long userId, PagedQueryRequest request, OrgUnitKind? kind, CancellationToken cancellationToken = default) =>
+        ListAsync(userId, request, async (businessId, page, size, search, ct) =>
+        {
+            var query = unitOfWork.Query<OrgUnit>().Where(x => x.BusinessId == businessId && !x.IsDeleted);
+            if (kind.HasValue) query = query.Where(x => x.Kind == kind.Value);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLowerInvariant();
+                query = query.Where(x => x.Name.ToLower().Contains(term));
+            }
+
+            var total = await query.CountAsync(ct);
+            var rows = await query
+                .Select(x => new
+                {
+                    Unit = x,
+                    MemberCount = x.Memberships.Count(m => !m.IsDeleted)
+                })
+                .OrderByDescending(x => x.Unit.Id)
+                .Skip((page - 1) * size).Take(size)
+                .ToListAsync(ct);
+            IReadOnlyCollection<OrgUnitResponse> items = rows.Select(x => MapUnit(x.Unit, x.MemberCount)).ToList();
+            return (total, items);
+        }, cancellationToken);
+
+    public async Task<ApiResponse<OrgUnitResponse>> CreateUnitAsync(long userId, CreateOrgUnitRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgUnitResponse>(userId, OrgPermissionNames.Create, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = new OrgUnit
+        {
+            BusinessId = business.Id,
+            Name = request.Name.Trim(),
+            Kind = request.Kind,
+            Description = NormalizeOptional(request.Description),
+            Status = request.Status == default ? OrgRecordStatus.Active : request.Status,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow
+        };
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var unitHref = entity.Kind switch
+        {
+            OrgUnitKind.Group => "/groups",
+            OrgUnitKind.Programme => "/programmes",
+            OrgUnitKind.Class => "/classes",
+            _ => "/departments"
+        };
+        await RecordCreatedAsync(
+            userId,
+            business.Id,
+            nameof(OrgUnit),
+            entity.Id,
+            $"{entity.Kind} created",
+            $"{entity.Name} was added.",
+            unitHref,
+            cancellationToken);
+
+        return ApiResponse<OrgUnitResponse>.Created(MapUnit(entity), "Unit created");
+    }
+
+    public async Task<ApiResponse<OrgUnitResponse>> UpdateUnitAsync(long userId, long id, UpdateOrgUnitRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgUnitResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = await unitOfWork.Query<OrgUnit>()
+            .Include(x => x.Memberships)
+            .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (entity is null) return NotFoundEntity<OrgUnitResponse>("Unit");
+
+        entity.Name = request.Name.Trim();
+        entity.Kind = request.Kind;
+        entity.Description = NormalizeOptional(request.Description);
+        entity.Status = request.Status == default ? entity.Status : request.Status;
+        entity.DateUpdated = DateTime.UtcNow;
+        entity.UpdatedBy = SystemActor;
+        unitOfWork.Update(entity);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await AuditAsync(
+            userId,
+            business.Id,
+            AuditAction.OrgEntityUpdated,
+            nameof(OrgUnit),
+            entity.Id,
+            $"{entity.Name} was updated.",
+            cancellationToken);
+        return ApiResponse<OrgUnitResponse>.Ok(
+            MapUnit(entity, entity.Memberships.Count(m => !m.IsDeleted)),
+            "Unit updated");
+    }
+
+    public Task<ApiResponse<object>> DeleteUnitAsync(long userId, long id, CancellationToken cancellationToken = default) =>
+        SoftDeleteAsync<OrgUnit>(userId, id, "Unit", nameof(OrgUnit), cancellationToken);
+
+    public async Task<ApiResponse<IReadOnlyCollection<OrgUnitMembershipResponse>>> ListUnitMembershipsAsync(
+        long userId, long unitId, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<IReadOnlyCollection<OrgUnitMembershipResponse>>(userId, OrgPermissionNames.View, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var exists = await unitOfWork.Query<OrgUnit>()
+            .AnyAsync(x => x.Id == unitId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (!exists) return NotFoundEntity<IReadOnlyCollection<OrgUnitMembershipResponse>>("Unit");
+
+        var rows = await unitOfWork.Query<OrgUnitMembership>()
+            .Include(x => x.Person)
+            .Include(x => x.Unit)
+            .Where(x => x.UnitId == unitId && x.BusinessId == business.Id && !x.IsDeleted)
+            .OrderByDescending(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+        IReadOnlyCollection<OrgUnitMembershipResponse> items = rows.Select(MapUnitMembership).ToList();
+        return ApiResponse<IReadOnlyCollection<OrgUnitMembershipResponse>>.Ok(items);
+    }
+
+    public async Task<ApiResponse<OrgUnitMembershipResponse>> AddUnitMemberAsync(
+        long userId, long unitId, CreateOrgUnitMembershipRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgUnitMembershipResponse>(userId, OrgPermissionNames.Create, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var unit = await unitOfWork.Query<OrgUnit>()
+            .FirstOrDefaultAsync(x => x.Id == unitId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (unit is null) return NotFoundEntity<OrgUnitMembershipResponse>("Unit");
+
+        var person = await unitOfWork.Query<OrgPerson>()
+            .FirstOrDefaultAsync(x => x.Id == request.PersonId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (person is null) return NotFoundEntity<OrgUnitMembershipResponse>("Person");
+
+        var existing = await unitOfWork.Query<OrgUnitMembership>()
+            .FirstOrDefaultAsync(x => x.UnitId == unitId && x.PersonId == request.PersonId && !x.IsDeleted, cancellationToken);
+        if (existing is not null)
+        {
+            existing.RoleLabel = NormalizeOptional(request.RoleLabel);
+            existing.Notes = NormalizeOptional(request.Notes);
+            existing.DateUpdated = DateTime.UtcNow;
+            existing.UpdatedBy = SystemActor;
+            unitOfWork.Update(existing);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            existing.Person = person;
+            existing.Unit = unit;
+            return ApiResponse<OrgUnitMembershipResponse>.Ok(MapUnitMembership(existing), "Member updated");
+        }
+
+        var entity = new OrgUnitMembership
+        {
+            BusinessId = business.Id,
+            UnitId = unitId,
+            PersonId = request.PersonId,
+            RoleLabel = NormalizeOptional(request.RoleLabel),
+            Notes = NormalizeOptional(request.Notes),
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow,
+            Person = person,
+            Unit = unit
+        };
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var unitHref = unit.Kind switch
+        {
+            OrgUnitKind.Group => "/groups",
+            OrgUnitKind.Programme => "/programmes",
+            OrgUnitKind.Class => "/classes",
+            _ => "/departments"
+        };
+        await RecordCreatedAsync(
+            userId,
+            business.Id,
+            nameof(OrgUnitMembership),
+            entity.Id,
+            "Member added",
+            $"{person.FullName} was added to {unit.Name}.",
+            unitHref,
+            cancellationToken);
+
+        return ApiResponse<OrgUnitMembershipResponse>.Created(MapUnitMembership(entity), "Member added");
+    }
+
+    public Task<ApiResponse<object>> RemoveUnitMemberAsync(
+        long userId, long membershipId, CancellationToken cancellationToken = default) =>
+        SoftDeleteAsync<OrgUnitMembership>(userId, membershipId, "Unit member", nameof(OrgUnitMembership), cancellationToken);
+
+    public Task<ApiResponse<PagedResponse<OrgEventResponse>>> ListEventsAsync(
+        long userId, PagedQueryRequest request, OrgEventKind? kind, CancellationToken cancellationToken = default) =>
+        ListAsync(userId, request, async (businessId, page, size, search, ct) =>
+        {
+            await ExpirePastEventsAsync(businessId, ct);
+
+            var query = unitOfWork.Query<OrgEvent>().Where(x => x.BusinessId == businessId && !x.IsDeleted);
+            if (kind.HasValue) query = query.Where(x => x.Kind == kind.Value);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLowerInvariant();
+                query = query.Where(x => x.Title.ToLower().Contains(term));
+            }
+
+            var total = await query.CountAsync(ct);
+            var rows = await query.OrderByDescending(x => x.StartsAtUtc)
+                .Skip((page - 1) * size).Take(size)
+                .Select(x => new
+                {
+                    Event = x,
+                    AttendanceCount = x.Attendance.Count(a => !a.IsDeleted && a.Present),
+                    AssignmentCount = x.Assignments.Count(a => !a.IsDeleted)
+                })
+                .ToListAsync(ct);
+
+            var items = rows.Select(x => MapEvent(x.Event, x.AttendanceCount, x.AssignmentCount)).ToList();
+            return (total, (IReadOnlyCollection<OrgEventResponse>)items);
+        }, cancellationToken);
+
+    public async Task<ApiResponse<OrgEventResponse>> CreateEventAsync(long userId, CreateOrgEventRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgEventResponse>(userId, OrgPermissionNames.Create, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = new OrgEvent
+        {
+            BusinessId = business.Id,
+            Title = request.Title.Trim(),
+            Kind = request.Kind,
+            StartsAtUtc = DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc),
+            EndsAtUtc = request.EndsAtUtc.HasValue ? DateTime.SpecifyKind(request.EndsAtUtc.Value, DateTimeKind.Utc) : null,
+            Location = NormalizeOptional(request.Location),
+            Status = ResolveEventStatus(
+                request.Status == default ? OrgEventStatus.Scheduled : request.Status,
+                DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc),
+                request.EndsAtUtc.HasValue ? DateTime.SpecifyKind(request.EndsAtUtc.Value, DateTimeKind.Utc) : null),
+            Notes = NormalizeOptional(request.Notes),
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow
+        };
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await RecordCreatedAsync(
+            userId,
+            business.Id,
+            nameof(OrgEvent),
+            entity.Id,
+            $"{entity.Kind} scheduled",
+            $"{entity.Title} was added to your calendar.",
+            entity.Kind == OrgEventKind.Meeting ? "/meetings" : "/events",
+            cancellationToken);
+
+        return ApiResponse<OrgEventResponse>.Created(MapEvent(entity, 0, 0), "Event created");
+    }
+
+    public async Task<ApiResponse<OrgEventResponse>> UpdateEventAsync(long userId, long id, UpdateOrgEventRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgEventResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = await unitOfWork.Query<OrgEvent>()
+            .Include(x => x.Attendance)
+            .Include(x => x.Assignments)
+            .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (entity is null) return NotFoundEntity<OrgEventResponse>("Event");
+
+        entity.Title = request.Title.Trim();
+        entity.Kind = request.Kind;
+        entity.StartsAtUtc = DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc);
+        entity.EndsAtUtc = request.EndsAtUtc.HasValue ? DateTime.SpecifyKind(request.EndsAtUtc.Value, DateTimeKind.Utc) : null;
+        entity.Location = NormalizeOptional(request.Location);
+        var requestedStatus = request.Status == default ? entity.Status : request.Status;
+        entity.Status = ResolveEventStatus(requestedStatus, entity.StartsAtUtc, entity.EndsAtUtc);
+        entity.Notes = NormalizeOptional(request.Notes);
+        entity.DateUpdated = DateTime.UtcNow;
+        entity.UpdatedBy = SystemActor;
+        unitOfWork.Update(entity);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await AuditAsync(
+            userId,
+            business.Id,
+            AuditAction.OrgEntityUpdated,
+            nameof(OrgEvent),
+            entity.Id,
+            $"{entity.Title} was updated.",
+            cancellationToken);
+        return ApiResponse<OrgEventResponse>.Ok(
+            MapEvent(
+                entity,
+                entity.Attendance.Count(a => !a.IsDeleted && a.Present),
+                entity.Assignments.Count(a => !a.IsDeleted)),
+            "Event updated");
+    }
+
+    public Task<ApiResponse<object>> DeleteEventAsync(long userId, long id, CancellationToken cancellationToken = default) =>
+        SoftDeleteAsync<OrgEvent>(userId, id, "Event", nameof(OrgEvent), cancellationToken);
+
+    public async Task<ApiResponse<IReadOnlyCollection<OrgAttendanceResponse>>> ListAttendanceAsync(
+        long userId, long eventId, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<IReadOnlyCollection<OrgAttendanceResponse>>(userId, OrgPermissionNames.View, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var exists = await unitOfWork.Query<OrgEvent>()
+            .AnyAsync(x => x.Id == eventId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (!exists) return NotFoundEntity<IReadOnlyCollection<OrgAttendanceResponse>>("Event");
+
+        var rows = await unitOfWork.Query<OrgAttendance>()
+            .Include(x => x.Person)
+            .Where(x => x.EventId == eventId && x.BusinessId == business.Id && !x.IsDeleted)
+            .OrderByDescending(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+        IReadOnlyCollection<OrgAttendanceResponse> items = rows.Select(MapAttendance).ToList();
+        return ApiResponse<IReadOnlyCollection<OrgAttendanceResponse>>.Ok(items);
+    }
+
+    public async Task<ApiResponse<OrgAttendanceResponse>> RecordAttendanceAsync(
+        long userId, long eventId, CreateOrgAttendanceRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgAttendanceResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        await ExpirePastEventsAsync(business.Id, cancellationToken);
+
+        var orgEvent = await unitOfWork.Query<OrgEvent>()
+            .FirstOrDefaultAsync(x => x.Id == eventId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (orgEvent is null) return NotFoundEntity<OrgAttendanceResponse>("Event");
+        if (orgEvent.Status is OrgEventStatus.Completed or OrgEventStatus.Cancelled)
+        {
+            var message = orgEvent.Status == OrgEventStatus.Cancelled
+                ? "This event is cancelled — attendance cannot be changed."
+                : "This event has ended — attendance cannot be changed.";
+            return ApiResponse<OrgAttendanceResponse>.Failed(
+                StatusCodes.Status409Conflict,
+                message,
+                [new ApiError("EventClosed", message, "status")]);
+        }
+
+        var person = await unitOfWork.Query<OrgPerson>()
+            .FirstOrDefaultAsync(x => x.Id == request.PersonId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (person is null) return NotFoundEntity<OrgAttendanceResponse>("Person");
+
+        var existing = await unitOfWork.Query<OrgAttendance>()
+            .FirstOrDefaultAsync(x => x.EventId == eventId && x.PersonId == request.PersonId && !x.IsDeleted, cancellationToken);
+
+        if (existing is not null)
+        {
+            existing.Present = request.Present;
+            existing.Notes = NormalizeOptional(request.Notes);
+            existing.DateUpdated = DateTime.UtcNow;
+            existing.UpdatedBy = SystemActor;
+            unitOfWork.Update(existing);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            existing.Person = person;
+            return ApiResponse<OrgAttendanceResponse>.Ok(MapAttendance(existing), "Attendance updated");
+        }
+
+        var entity = new OrgAttendance
+        {
+            BusinessId = business.Id,
+            EventId = eventId,
+            PersonId = request.PersonId,
+            Present = request.Present,
+            Notes = NormalizeOptional(request.Notes),
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow,
+            Person = person
+        };
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return ApiResponse<OrgAttendanceResponse>.Created(MapAttendance(entity), "Attendance recorded");
+    }
+
+    public async Task<ApiResponse<IReadOnlyCollection<OrgEventAssignmentResponse>>> ListEventAssignmentsAsync(
+        long userId, long eventId, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<IReadOnlyCollection<OrgEventAssignmentResponse>>(userId, OrgPermissionNames.View, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var exists = await unitOfWork.Query<OrgEvent>()
+            .AnyAsync(x => x.Id == eventId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (!exists) return NotFoundEntity<IReadOnlyCollection<OrgEventAssignmentResponse>>("Event");
+
+        var rows = await unitOfWork.Query<OrgEventAssignment>()
+            .Include(x => x.Person)
+            .Include(x => x.Event)
+            .Where(x => x.EventId == eventId && x.BusinessId == business.Id && !x.IsDeleted)
+            .OrderByDescending(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+        IReadOnlyCollection<OrgEventAssignmentResponse> items = rows.Select(MapAssignment).ToList();
+        return ApiResponse<IReadOnlyCollection<OrgEventAssignmentResponse>>.Ok(items);
+    }
+
+    public async Task<ApiResponse<OrgEventAssignmentResponse>> AssignToEventAsync(
+        long userId, long eventId, CreateOrgEventAssignmentRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgEventAssignmentResponse>(userId, OrgPermissionNames.Create, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var orgEvent = await unitOfWork.Query<OrgEvent>()
+            .FirstOrDefaultAsync(x => x.Id == eventId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (orgEvent is null) return NotFoundEntity<OrgEventAssignmentResponse>("Event");
+
+        var person = await unitOfWork.Query<OrgPerson>()
+            .FirstOrDefaultAsync(x => x.Id == request.PersonId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (person is null) return NotFoundEntity<OrgEventAssignmentResponse>("Person");
+
+        var existing = await unitOfWork.Query<OrgEventAssignment>()
+            .FirstOrDefaultAsync(x => x.EventId == eventId && x.PersonId == request.PersonId && !x.IsDeleted, cancellationToken);
+        if (existing is not null)
+        {
+            existing.Duty = NormalizeOptional(request.Duty);
+            existing.Notes = NormalizeOptional(request.Notes);
+            existing.DateUpdated = DateTime.UtcNow;
+            existing.UpdatedBy = SystemActor;
+            unitOfWork.Update(existing);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            existing.Person = person;
+            existing.Event = orgEvent;
+            return ApiResponse<OrgEventAssignmentResponse>.Ok(MapAssignment(existing), "Assignment updated");
+        }
+
+        var entity = new OrgEventAssignment
+        {
+            BusinessId = business.Id,
+            EventId = eventId,
+            PersonId = request.PersonId,
+            Duty = NormalizeOptional(request.Duty),
+            Notes = NormalizeOptional(request.Notes),
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow,
+            Person = person,
+            Event = orgEvent
+        };
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await RecordCreatedAsync(
+            userId,
+            business.Id,
+            nameof(OrgEventAssignment),
+            entity.Id,
+            "Volunteer assigned",
+            $"{person.FullName} was assigned to {orgEvent.Title}.",
+            "/events",
+            cancellationToken);
+
+        return ApiResponse<OrgEventAssignmentResponse>.Created(MapAssignment(entity), "Volunteer assigned");
+    }
+
+    public Task<ApiResponse<object>> UnassignFromEventAsync(
+        long userId, long assignmentId, CancellationToken cancellationToken = default) =>
+        SoftDeleteAsync<OrgEventAssignment>(userId, assignmentId, "Assignment", nameof(OrgEventAssignment), cancellationToken);
+
+    public async Task<ApiResponse<IReadOnlyCollection<OrgEventAssignmentResponse>>> ListPersonAssignmentsAsync(
+        long userId, long personId, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<IReadOnlyCollection<OrgEventAssignmentResponse>>(userId, OrgPermissionNames.View, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var exists = await unitOfWork.Query<OrgPerson>()
+            .AnyAsync(x => x.Id == personId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (!exists) return NotFoundEntity<IReadOnlyCollection<OrgEventAssignmentResponse>>("Person");
+
+        var rows = await unitOfWork.Query<OrgEventAssignment>()
+            .Include(x => x.Person)
+            .Include(x => x.Event)
+            .Where(x => x.PersonId == personId && x.BusinessId == business.Id && !x.IsDeleted)
+            .OrderByDescending(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+        IReadOnlyCollection<OrgEventAssignmentResponse> items = rows.Select(MapAssignment).ToList();
+        return ApiResponse<IReadOnlyCollection<OrgEventAssignmentResponse>>.Ok(items);
+    }
+
+    public Task<ApiResponse<PagedResponse<OrgLedgerEntryResponse>>> ListLedgerAsync(
+        long userId, PagedQueryRequest request, OrgLedgerEntryType? entryType, CancellationToken cancellationToken = default) =>
+        ListAsync(userId, request, async (businessId, page, size, search, ct) =>
+        {
+            var query = unitOfWork.Query<OrgLedgerEntry>()
+                .Include(x => x.Person)
+                .Include(x => x.Event)
+                .Include(x => x.Unit)
+                .Where(x => x.BusinessId == businessId && !x.IsDeleted);
+            if (entryType.HasValue) query = query.Where(x => x.EntryType == entryType.Value);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLowerInvariant();
+                query = query.Where(x =>
+                    (x.Reference != null && x.Reference.ToLower().Contains(term)) ||
+                    (x.Notes != null && x.Notes.ToLower().Contains(term)) ||
+                    (x.Person != null && x.Person.FullName.ToLower().Contains(term)));
+            }
+
+            var total = await query.CountAsync(ct);
+            var rows = await query.OrderByDescending(x => x.OccurredAtUtc)
+                .Skip((page - 1) * size).Take(size)
+                .ToListAsync(ct);
+            IReadOnlyCollection<OrgLedgerEntryResponse> items = rows.Select(MapLedger).ToList();
+            return (total, items);
+        }, cancellationToken);
+
+    public async Task<ApiResponse<OrgLedgerEntryResponse>> CreateLedgerEntryAsync(
+        long userId, CreateOrgLedgerEntryRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgLedgerEntryResponse>(userId, OrgPermissionNames.Create, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        if (request.PersonId.HasValue)
+        {
+            var personExists = await unitOfWork.Query<OrgPerson>()
+                .AnyAsync(x => x.Id == request.PersonId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+            if (!personExists) return NotFoundEntity<OrgLedgerEntryResponse>("Person");
+        }
+
+        if (request.EventId.HasValue)
+        {
+            var eventExists = await unitOfWork.Query<OrgEvent>()
+                .AnyAsync(x => x.Id == request.EventId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+            if (!eventExists) return NotFoundEntity<OrgLedgerEntryResponse>("Event");
+        }
+
+        if (request.UnitId.HasValue)
+        {
+            var unitExists = await unitOfWork.Query<OrgUnit>()
+                .AnyAsync(x => x.Id == request.UnitId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+            if (!unitExists) return NotFoundEntity<OrgLedgerEntryResponse>("Group");
+        }
+
+        var entity = new OrgLedgerEntry
+        {
+            BusinessId = business.Id,
+            EntryType = request.EntryType,
+            Amount = request.Amount,
+            Currency = string.IsNullOrWhiteSpace(request.Currency) ? "NGN" : request.Currency.Trim().ToUpperInvariant(),
+            OccurredAtUtc = DateTime.SpecifyKind(request.OccurredAtUtc, DateTimeKind.Utc),
+            PersonId = request.PersonId,
+            EventId = request.EventId,
+            UnitId = request.UnitId,
+            Reference = NormalizeOptional(request.Reference),
+            Notes = NormalizeOptional(request.Notes),
+            Status = request.Status == default ? OrgLedgerEntryStatus.Recorded : request.Status,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow
+        };
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (entity.PersonId.HasValue)
+        {
+            entity.Person = await unitOfWork.Query<OrgPerson>().FirstAsync(x => x.Id == entity.PersonId, cancellationToken);
+        }
+        if (entity.EventId.HasValue)
+        {
+            entity.Event = await unitOfWork.Query<OrgEvent>().FirstAsync(x => x.Id == entity.EventId, cancellationToken);
+        }
+        if (entity.UnitId.HasValue)
+        {
+            entity.Unit = await unitOfWork.Query<OrgUnit>().FirstAsync(x => x.Id == entity.UnitId, cancellationToken);
+        }
+
+        var ledgerHref = entity.EntryType switch
+        {
+            OrgLedgerEntryType.Donation => "/donations",
+            OrgLedgerEntryType.Contribution => "/contributions",
+            OrgLedgerEntryType.Dues => "/dues",
+            OrgLedgerEntryType.Expense => "/expenses",
+            OrgLedgerEntryType.Fee => "/fees",
+            OrgLedgerEntryType.Purchase => "/purchases",
+            _ => "/giving"
+        };
+        var reference = string.IsNullOrWhiteSpace(entity.Reference)
+            ? $"{entity.Currency} {entity.Amount:N0}"
+            : entity.Reference;
+        await RecordCreatedAsync(
+            userId,
+            business.Id,
+            nameof(OrgLedgerEntry),
+            entity.Id,
+            $"{entity.EntryType} recorded",
+            $"{reference} was saved.",
+            ledgerHref,
+            cancellationToken);
+
+        return ApiResponse<OrgLedgerEntryResponse>.Created(MapLedger(entity), "Ledger entry created");
+    }
+
+    public async Task<ApiResponse<OrgLedgerEntryResponse>> RecordInboundGivingByAccountAsync(
+        InboundGivingRequest request, CancellationToken cancellationToken = default)
+    {
+        var accountNumber = request.AccountNumber.Trim();
+        if (string.IsNullOrWhiteSpace(accountNumber))
+        {
+            return ApiResponse<OrgLedgerEntryResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "Account number is required",
+                [new ApiError("AccountRequired", "Account number is required", "accountNumber")]);
+        }
+
+        var bankAccount = await unitOfWork.Query<BusinessBankAccount>()
+            .FirstOrDefaultAsync(
+                x => x.AccountNumber == accountNumber && !x.IsDeleted,
+                cancellationToken);
+        if (bankAccount is null)
+        {
+            return NotFoundEntity<OrgLedgerEntryResponse>("Virtual account");
+        }
+
+        var entryType = ResolveInboundLedgerType(bankAccount.SortCode);
+        var activityHref = entryType == OrgLedgerEntryType.Dues ? "/dues" : "/giving";
+        var activityLabel = entryType == OrgLedgerEntryType.Dues ? "Dues" : "Giving";
+
+        var reference = NormalizeOptional(request.Reference);
+        if (!string.IsNullOrWhiteSpace(reference))
+        {
+            var existing = await unitOfWork.Query<OrgLedgerEntry>()
+                .FirstOrDefaultAsync(
+                    x =>
+                        x.BusinessId == bankAccount.BusinessId &&
+                        !x.IsDeleted &&
+                        x.Reference == reference,
+                    cancellationToken);
+            if (existing is not null)
+            {
+                return ApiResponse<OrgLedgerEntryResponse>.Ok(MapLedger(existing), $"{activityLabel} already recorded");
+            }
+        }
+
+        var entity = new OrgLedgerEntry
+        {
+            BusinessId = bankAccount.BusinessId,
+            EntryType = entryType,
+            Amount = request.Amount,
+            Currency = string.IsNullOrWhiteSpace(request.Currency) ? "NGN" : request.Currency.Trim().ToUpperInvariant(),
+            OccurredAtUtc = request.OccurredAtUtc.HasValue
+                ? DateTime.SpecifyKind(request.OccurredAtUtc.Value, DateTimeKind.Utc)
+                : DateTime.UtcNow,
+            UnitId = bankAccount.UnitId,
+            EventId = bankAccount.EventId,
+            Reference = reference ?? $"Paystack {accountNumber}",
+            Notes = NormalizeOptional(request.Notes) ?? "Inbound transfer via Paystack virtual account",
+            Status = OrgLedgerEntryStatus.Recorded,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow
+        };
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var ownerUserId = await unitOfWork.Query<Business>()
+            .Where(x => x.Id == bankAccount.BusinessId && !x.IsDeleted)
+            .Select(x => x.UserId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        await RecordCreatedAsync(
+            ownerUserId,
+            bankAccount.BusinessId,
+            nameof(OrgLedgerEntry),
+            entity.Id,
+            $"{activityLabel} recorded",
+            $"{entity.Currency} {entity.Amount:N0} received via virtual account.",
+            activityHref,
+            cancellationToken);
+
+        return ApiResponse<OrgLedgerEntryResponse>.Created(MapLedger(entity), $"Inbound {activityLabel.ToLowerInvariant()} recorded");
+    }
+
+    private static OrgLedgerEntryType ResolveInboundLedgerType(string? sortCode)
+    {
+        var sort = (sortCode ?? string.Empty).Trim().ToLowerInvariant();
+        if (sort is "paystack-dva-dues")
+        {
+            return OrgLedgerEntryType.Dues;
+        }
+
+        return OrgLedgerEntryType.Giving;
+    }
+
+    public async Task<ApiResponse<OrgLedgerEntryResponse>> UpdateLedgerEntryAsync(
+        long userId, long id, UpdateOrgLedgerEntryRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgLedgerEntryResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = await unitOfWork.Query<OrgLedgerEntry>()
+            .Include(x => x.Person)
+            .Include(x => x.Event)
+            .Include(x => x.Unit)
+            .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (entity is null) return NotFoundEntity<OrgLedgerEntryResponse>("Ledger entry");
+
+        if (request.EventId.HasValue)
+        {
+            var eventExists = await unitOfWork.Query<OrgEvent>()
+                .AnyAsync(x => x.Id == request.EventId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+            if (!eventExists) return NotFoundEntity<OrgLedgerEntryResponse>("Event");
+        }
+
+        if (request.UnitId.HasValue)
+        {
+            var unitExists = await unitOfWork.Query<OrgUnit>()
+                .AnyAsync(x => x.Id == request.UnitId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+            if (!unitExists) return NotFoundEntity<OrgLedgerEntryResponse>("Group");
+        }
+
+        entity.EntryType = request.EntryType;
+        entity.Amount = request.Amount;
+        entity.Currency = string.IsNullOrWhiteSpace(request.Currency) ? entity.Currency : request.Currency.Trim().ToUpperInvariant();
+        entity.OccurredAtUtc = DateTime.SpecifyKind(request.OccurredAtUtc, DateTimeKind.Utc);
+        entity.PersonId = request.PersonId;
+        entity.EventId = request.EventId;
+        entity.UnitId = request.UnitId;
+        entity.Reference = NormalizeOptional(request.Reference);
+        entity.Notes = NormalizeOptional(request.Notes);
+        entity.Status = request.Status == default ? entity.Status : request.Status;
+        entity.DateUpdated = DateTime.UtcNow;
+        entity.UpdatedBy = SystemActor;
+        unitOfWork.Update(entity);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await AuditAsync(
+            userId,
+            business.Id,
+            AuditAction.OrgEntityUpdated,
+            nameof(OrgLedgerEntry),
+            entity.Id,
+            $"{entity.EntryType} entry was updated.",
+            cancellationToken);
+        return ApiResponse<OrgLedgerEntryResponse>.Ok(MapLedger(entity), "Ledger entry updated");
+    }
+
+    public Task<ApiResponse<object>> DeleteLedgerEntryAsync(long userId, long id, CancellationToken cancellationToken = default) =>
+        SoftDeleteAsync<OrgLedgerEntry>(userId, id, "Ledger entry", nameof(OrgLedgerEntry), cancellationToken);
+
+    public Task<ApiResponse<PagedResponse<OrgProjectResponse>>> ListProjectsAsync(
+        long userId, PagedQueryRequest request, CancellationToken cancellationToken = default) =>
+        ListAsync(userId, request, async (businessId, page, size, search, ct) =>
+        {
+            var query = unitOfWork.Query<OrgProject>()
+                .Include(x => x.Unit)
+                .Where(x => x.BusinessId == businessId && !x.IsDeleted);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLowerInvariant();
+                query = query.Where(x => x.Name.ToLower().Contains(term));
+            }
+
+            var total = await query.CountAsync(ct);
+            var rows = await query.OrderByDescending(x => x.Id)
+                .Skip((page - 1) * size).Take(size)
+                .ToListAsync(ct);
+            IReadOnlyCollection<OrgProjectResponse> items = rows.Select(MapProject).ToList();
+            return (total, items);
+        }, cancellationToken);
+
+    public async Task<ApiResponse<OrgProjectResponse>> CreateProjectAsync(
+        long userId, CreateOrgProjectRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgProjectResponse>(userId, OrgPermissionNames.Create, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        if (request.UnitId.HasValue)
+        {
+            var unitOk = await unitOfWork.Query<OrgUnit>()
+                .AnyAsync(x => x.Id == request.UnitId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+            if (!unitOk) return NotFoundEntity<OrgProjectResponse>("Unit");
+        }
+
+        var entity = new OrgProject
+        {
+            BusinessId = business.Id,
+            Name = request.Name.Trim(),
+            Description = NormalizeOptional(request.Description),
+            Status = request.Status,
+            UnitId = request.UnitId,
+            StartDateUtc = request.StartDateUtc,
+            EndDateUtc = request.EndDateUtc,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow
+        };
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (entity.UnitId.HasValue)
+        {
+            entity.Unit = await unitOfWork.Query<OrgUnit>().FirstAsync(x => x.Id == entity.UnitId, cancellationToken);
+        }
+
+        await RecordCreatedAsync(
+            userId,
+            business.Id,
+            nameof(OrgProject),
+            entity.Id,
+            "Project added",
+            $"{entity.Name} was created.",
+            "/projects",
+            cancellationToken);
+
+        return ApiResponse<OrgProjectResponse>.Created(MapProject(entity), "Project created");
+    }
+
+    public async Task<ApiResponse<OrgProjectResponse>> UpdateProjectAsync(
+        long userId, long id, UpdateOrgProjectRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgProjectResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = await unitOfWork.Query<OrgProject>()
+            .Include(x => x.Unit)
+            .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (entity is null) return NotFoundEntity<OrgProjectResponse>("Project");
+
+        entity.Name = request.Name.Trim();
+        entity.Description = NormalizeOptional(request.Description);
+        entity.Status = request.Status;
+        entity.UnitId = request.UnitId;
+        entity.StartDateUtc = request.StartDateUtc;
+        entity.EndDateUtc = request.EndDateUtc;
+        entity.DateUpdated = DateTime.UtcNow;
+        entity.UpdatedBy = SystemActor;
+        unitOfWork.Update(entity);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await AuditAsync(
+            userId,
+            business.Id,
+            AuditAction.OrgEntityUpdated,
+            nameof(OrgProject),
+            entity.Id,
+            $"{entity.Name} was updated.",
+            cancellationToken);
+        return ApiResponse<OrgProjectResponse>.Ok(MapProject(entity), "Project updated");
+    }
+
+    public Task<ApiResponse<object>> DeleteProjectAsync(long userId, long id, CancellationToken cancellationToken = default) =>
+        SoftDeleteAsync<OrgProject>(userId, id, "Project", nameof(OrgProject), cancellationToken);
+
+    public Task<ApiResponse<PagedResponse<OrgAnnouncementResponse>>> ListAnnouncementsAsync(
+        long userId, PagedQueryRequest request, CancellationToken cancellationToken = default) =>
+        ListAsync(userId, request, async (businessId, page, size, search, ct) =>
+        {
+            var query = unitOfWork.Query<OrgAnnouncement>().Where(x => x.BusinessId == businessId && !x.IsDeleted);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLowerInvariant();
+                query = query.Where(x => x.Title.ToLower().Contains(term) || x.Body.ToLower().Contains(term));
+            }
+
+            var total = await query.CountAsync(ct);
+            var rows = await query.OrderByDescending(x => x.PublishedAtUtc)
+                .Skip((page - 1) * size).Take(size)
+                .ToListAsync(ct);
+            IReadOnlyCollection<OrgAnnouncementResponse> items = rows.Select(MapAnnouncement).ToList();
+            return (total, items);
+        }, cancellationToken);
+
+    public async Task<ApiResponse<OrgAnnouncementResponse>> CreateAnnouncementAsync(
+        long userId, CreateOrgAnnouncementRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgAnnouncementResponse>(userId, OrgPermissionNames.Create, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = new OrgAnnouncement
+        {
+            BusinessId = business.Id,
+            Title = request.Title.Trim(),
+            Body = request.Body.Trim(),
+            PublishedAtUtc = request.PublishedAtUtc.HasValue
+                ? DateTime.SpecifyKind(request.PublishedAtUtc.Value, DateTimeKind.Utc)
+                : DateTime.UtcNow,
+            Status = request.Status == default ? OrgAnnouncementStatus.Published : request.Status,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow
+        };
+        await unitOfWork.CreateAsync(entity, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await RecordCreatedAsync(
+            userId,
+            business.Id,
+            nameof(OrgAnnouncement),
+            entity.Id,
+            "Announcement published",
+            entity.Title,
+            "/communication",
+            cancellationToken);
+
+        return ApiResponse<OrgAnnouncementResponse>.Created(MapAnnouncement(entity), "Announcement created");
+    }
+
+    public async Task<ApiResponse<OrgAnnouncementResponse>> UpdateAnnouncementAsync(
+        long userId, long id, UpdateOrgAnnouncementRequest request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgAnnouncementResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var entity = await unitOfWork.Query<OrgAnnouncement>()
+            .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (entity is null) return NotFoundEntity<OrgAnnouncementResponse>("Announcement");
+
+        entity.Title = request.Title.Trim();
+        entity.Body = request.Body.Trim();
+        if (request.PublishedAtUtc.HasValue)
+        {
+            entity.PublishedAtUtc = DateTime.SpecifyKind(request.PublishedAtUtc.Value, DateTimeKind.Utc);
+        }
+        entity.Status = request.Status == default ? entity.Status : request.Status;
+        entity.DateUpdated = DateTime.UtcNow;
+        entity.UpdatedBy = SystemActor;
+        unitOfWork.Update(entity);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await AuditAsync(
+            userId,
+            business.Id,
+            AuditAction.OrgEntityUpdated,
+            nameof(OrgAnnouncement),
+            entity.Id,
+            $"{entity.Title} was updated.",
+            cancellationToken);
+        return ApiResponse<OrgAnnouncementResponse>.Ok(MapAnnouncement(entity), "Announcement updated");
+    }
+
+    public Task<ApiResponse<object>> DeleteAnnouncementAsync(long userId, long id, CancellationToken cancellationToken = default) =>
+        SoftDeleteAsync<OrgAnnouncement>(userId, id, "Announcement", nameof(OrgAnnouncement), cancellationToken);
+
+    public async Task<ApiResponse<OrgMetricsResponse>> GetMetricsAsync(long userId, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgMetricsResponse>(userId, OrgPermissionNames.View, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var people = unitOfWork.Query<OrgPerson>().Where(x => x.BusinessId == business.Id && !x.IsDeleted);
+        var ledger = unitOfWork.Query<OrgLedgerEntry>().Where(x => x.BusinessId == business.Id && !x.IsDeleted);
+
+        var incomeTotal = await ledger
+            .Where(x =>
+                x.EntryType == OrgLedgerEntryType.Giving ||
+                x.EntryType == OrgLedgerEntryType.Donation ||
+                x.EntryType == OrgLedgerEntryType.Contribution ||
+                x.EntryType == OrgLedgerEntryType.Dues ||
+                x.EntryType == OrgLedgerEntryType.Fee)
+            .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
+        var expenseTotal = await ledger
+            .Where(x =>
+                x.EntryType == OrgLedgerEntryType.Expense ||
+                x.EntryType == OrgLedgerEntryType.Purchase)
+            .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
+
+        var metrics = new OrgMetricsResponse
+        {
+            OrganizationType = business.OrganizationType.ToString(),
+            PeopleCount = await people.CountAsync(cancellationToken),
+            MembersCount = await people.CountAsync(x => x.Role == OrgPersonRole.Member, cancellationToken),
+            VolunteersCount = await people.CountAsync(x => x.Role == OrgPersonRole.Volunteer, cancellationToken),
+            BeneficiariesCount = await people.CountAsync(x => x.Role == OrgPersonRole.Beneficiary, cancellationToken),
+            ClientsCount = await people.CountAsync(x => x.Role == OrgPersonRole.Client, cancellationToken),
+            StudentsCount = await people.CountAsync(x => x.Role == OrgPersonRole.Student, cancellationToken),
+            StaffCount = await people.CountAsync(x => x.Role == OrgPersonRole.Staff, cancellationToken),
+            UnitsCount = await unitOfWork.Query<OrgUnit>().CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken),
+            EventsCount = await unitOfWork.Query<OrgEvent>().CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken),
+            ProjectsCount = await unitOfWork.Query<OrgProject>().CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken),
+            AnnouncementsCount = await unitOfWork.Query<OrgAnnouncement>().CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken),
+            IncomeTotal = incomeTotal,
+            ExpenseTotal = expenseTotal,
+            NetTotal = incomeTotal - expenseTotal,
+            Currency = "NGN"
+        };
+
+        return ApiResponse<OrgMetricsResponse>.Ok(metrics);
+    }
+
+    /// <summary>
+    /// Mark Scheduled/Pending events as Completed once their end (or start) time has passed.
+    /// </summary>
+    private async Task ExpirePastEventsAsync(long businessId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        var overdue = await unitOfWork.Query<OrgEvent>()
+            .Where(x =>
+                x.BusinessId == businessId &&
+                !x.IsDeleted &&
+                (x.Status == OrgEventStatus.Scheduled || x.Status == OrgEventStatus.Pending) &&
+                ((x.EndsAtUtc ?? x.StartsAtUtc) < now))
+            .ToListAsync(cancellationToken);
+
+        if (overdue.Count == 0) return;
+
+        foreach (var entity in overdue)
+        {
+            entity.Status = OrgEventStatus.Completed;
+            entity.DateUpdated = now;
+            entity.UpdatedBy = SystemActor;
+            unitOfWork.Update(entity);
+        }
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    private static OrgEventStatus ResolveEventStatus(
+        OrgEventStatus requested,
+        DateTime startsAtUtc,
+        DateTime? endsAtUtc)
+    {
+        if (requested is OrgEventStatus.Cancelled or OrgEventStatus.Completed)
+        {
+            return requested;
+        }
+
+        var effectiveEnd = endsAtUtc ?? startsAtUtc;
+        if (effectiveEnd < DateTime.UtcNow)
+        {
+            return OrgEventStatus.Completed;
+        }
+
+        return requested == default ? OrgEventStatus.Scheduled : requested;
+    }
+
+    private async Task<ApiResponse<PagedResponse<T>>> ListAsync<T>(
+        long userId,
+        PagedQueryRequest request,
+        Func<long, int, int, string?, CancellationToken, Task<(int Total, IReadOnlyCollection<T> Items)>> loader,
+        CancellationToken cancellationToken)
+    {
+        var business = await ResolveBusinessAsync(userId, cancellationToken);
+        if (business is null) return NotFoundBusiness<PagedResponse<T>>();
+
+        var denied = await EnsurePermissionAsync<PagedResponse<T>>(userId, business, OrgPermissionNames.View, cancellationToken);
+        if (denied is not null) return denied;
+
+        var page = Math.Max(1, request.PageNumber);
+        var size = Math.Clamp(request.PageSize, 1, 100);
+        var (total, items) = await loader(business.Id, page, size, request.Search, cancellationToken);
+
+        return ApiResponse<PagedResponse<T>>.Ok(new PagedResponse<T>
+        {
+            PageNumber = page,
+            PageSize = size,
+            TotalCount = total,
+            TotalPages = (int)Math.Ceiling(total / (double)size),
+            Items = items
+        });
+    }
+
+    private async Task<ApiResponse<object>> SoftDeleteAsync<TEntity>(
+        long userId, long id, string label, string entityType, CancellationToken cancellationToken)
+        where TEntity : BaseEntity
+    {
+        var business = await ResolveBusinessAsync(userId, cancellationToken);
+        if (business is null) return NotFoundBusiness<object>();
+
+        var denied = await EnsurePermissionAsync<object>(userId, business, OrgPermissionNames.Delete, cancellationToken);
+        if (denied is not null) return denied;
+
+        var entity = await unitOfWork.Query<TEntity>()
+            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted && EF.Property<long>(x, "BusinessId") == business.Id, cancellationToken);
+
+        if (entity is null) return NotFoundEntity<object>(label);
+
+        entity.IsDeleted = true;
+        entity.IsActive = false;
+        entity.DateDeleted = DateTime.UtcNow;
+        entity.DateUpdated = DateTime.UtcNow;
+        entity.UpdatedBy = SystemActor;
+        unitOfWork.Update(entity);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await AuditAsync(
+            userId,
+            business.Id,
+            AuditAction.OrgEntityDeleted,
+            entityType,
+            entity.Id,
+            $"{label} was deleted.",
+            cancellationToken);
+
+        return ApiResponse<object>.Ok(new { id }, $"{label} deleted");
+    }
+
+    private Task<Business?> ResolveBusinessAsync(long userId, CancellationToken cancellationToken) =>
+        permissionAccess.ResolveBusinessAsync(userId, cancellationToken);
+
+    private async Task<(Business Business, ApiResponse<T>? Error)> ResolveForAsync<T>(
+        long userId,
+        string permission,
+        CancellationToken cancellationToken)
+    {
+        var business = await ResolveBusinessAsync(userId, cancellationToken);
+        if (business is null) return (null!, NotFoundBusiness<T>());
+
+        var denied = await EnsurePermissionAsync<T>(userId, business, permission, cancellationToken);
+        if (denied is not null) return (null!, denied);
+
+        return (business, null);
+    }
+
+    private async Task<ApiResponse<T>?> EnsurePermissionAsync<T>(
+        long userId,
+        Business business,
+        string permission,
+        CancellationToken cancellationToken)
+    {
+        if (await permissionAccess.HasPermissionAsync(userId, business.Id, permission, cancellationToken))
+            return null;
+
+        return ForbiddenPermission<T>(permission);
+    }
+
+    private static string? NormalizeOptional(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static ApiResponse<T> NotFoundBusiness<T>() =>
+        ApiResponse<T>.Failed(StatusCodes.Status404NotFound, "Organization not found",
+            [new ApiError("BusinessNotFound", "No organization found for this user", null)]);
+
+    private static ApiResponse<T> ForbiddenPermission<T>(string permission) =>
+        ApiResponse<T>.Failed(StatusCodes.Status403Forbidden, "Permission denied",
+            [new ApiError("PermissionDenied", $"Missing permission: {permission}", "permission")]);
+
+    private static ApiResponse<T> NotFoundEntity<T>(string label) =>
+        ApiResponse<T>.Failed(StatusCodes.Status404NotFound, $"{label} not found",
+            [new ApiError("NotFound", $"{label} was not found", "id")]);
+
+    private static OrgPersonResponse MapPerson(OrgPerson x) => new()
+    {
+        Id = x.Id,
+        BusinessId = x.BusinessId,
+        FullName = x.FullName,
+        Email = x.Email,
+        Phone = x.Phone,
+        Role = x.Role,
+        Status = x.Status,
+        MembershipStatus = x.MembershipStatus,
+        Tags = x.Tags,
+        Notes = x.Notes,
+        DateCreated = x.DateCreated
+    };
+
+    private static OrgUnitResponse MapUnit(OrgUnit x, int memberCount = 0) => new()
+    {
+        Id = x.Id,
+        BusinessId = x.BusinessId,
+        Name = x.Name,
+        Kind = x.Kind,
+        Description = x.Description,
+        Status = x.Status,
+        MemberCount = memberCount,
+        DateCreated = x.DateCreated
+    };
+
+    private static OrgUnitMembershipResponse MapUnitMembership(OrgUnitMembership x) => new()
+    {
+        Id = x.Id,
+        UnitId = x.UnitId,
+        UnitName = x.Unit?.Name ?? string.Empty,
+        PersonId = x.PersonId,
+        PersonName = x.Person?.FullName ?? string.Empty,
+        RoleLabel = x.RoleLabel,
+        Notes = x.Notes,
+        DateCreated = x.DateCreated
+    };
+
+    private static OrgEventResponse MapEvent(OrgEvent x, int attendanceCount, int assignmentCount = 0) => new()
+    {
+        Id = x.Id,
+        BusinessId = x.BusinessId,
+        Title = x.Title,
+        Kind = x.Kind,
+        StartsAtUtc = x.StartsAtUtc,
+        EndsAtUtc = x.EndsAtUtc,
+        Location = x.Location,
+        Status = x.Status,
+        Notes = x.Notes,
+        AttendanceCount = attendanceCount,
+        AssignmentCount = assignmentCount,
+        DateCreated = x.DateCreated
+    };
+
+    private static OrgAttendanceResponse MapAttendance(OrgAttendance x) => new()
+    {
+        Id = x.Id,
+        EventId = x.EventId,
+        PersonId = x.PersonId,
+        PersonName = x.Person?.FullName ?? string.Empty,
+        Present = x.Present,
+        Notes = x.Notes,
+        DateCreated = x.DateCreated
+    };
+
+    private static OrgEventAssignmentResponse MapAssignment(OrgEventAssignment x) => new()
+    {
+        Id = x.Id,
+        EventId = x.EventId,
+        EventTitle = x.Event?.Title ?? string.Empty,
+        PersonId = x.PersonId,
+        PersonName = x.Person?.FullName ?? string.Empty,
+        Duty = x.Duty,
+        Notes = x.Notes,
+        DateCreated = x.DateCreated
+    };
+
+    private static OrgLedgerEntryResponse MapLedger(OrgLedgerEntry x) => new()
+    {
+        Id = x.Id,
+        BusinessId = x.BusinessId,
+        EntryType = x.EntryType,
+        Amount = x.Amount,
+        Currency = x.Currency,
+        OccurredAtUtc = x.OccurredAtUtc,
+        PersonId = x.PersonId,
+        PersonName = x.Person?.FullName,
+        EventId = x.EventId,
+        EventTitle = x.Event?.Title,
+        UnitId = x.UnitId,
+        UnitName = x.Unit?.Name,
+        Reference = x.Reference,
+        Notes = x.Notes,
+        Status = x.Status,
+        DateCreated = x.DateCreated
+    };
+
+    private static OrgProjectResponse MapProject(OrgProject x) => new()
+    {
+        Id = x.Id,
+        BusinessId = x.BusinessId,
+        Name = x.Name,
+        Description = x.Description,
+        Status = x.Status,
+        UnitId = x.UnitId,
+        UnitName = x.Unit?.Name,
+        StartDateUtc = x.StartDateUtc,
+        EndDateUtc = x.EndDateUtc,
+        DateCreated = x.DateCreated
+    };
+
+    private static OrgAnnouncementResponse MapAnnouncement(OrgAnnouncement x) => new()
+    {
+        Id = x.Id,
+        BusinessId = x.BusinessId,
+        Title = x.Title,
+        Body = x.Body,
+        PublishedAtUtc = x.PublishedAtUtc,
+        Status = x.Status,
+        DateCreated = x.DateCreated
+    };
+}

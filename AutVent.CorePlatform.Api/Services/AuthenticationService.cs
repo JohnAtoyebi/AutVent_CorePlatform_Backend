@@ -91,7 +91,8 @@ public sealed class AuthenticationService(
             AccessTokenExpiresAtUtc = accessExpiresAt,
             RefreshToken = rawRefreshToken,
             RefreshTokenExpiresAtUtc = refreshExpiresAt,
-            IsBusinessCreated = business == null ? false : true
+            IsBusinessCreated = business is not null,
+            OrganizationType = business?.OrganizationType
         };
 
         return ApiResponse<SignInResponse>.Ok(response, "Sign in successful");
