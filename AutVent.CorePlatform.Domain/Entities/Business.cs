@@ -1,8 +1,11 @@
-﻿namespace AutVent.CorePlatform.Domain.Entities;
+﻿using AutVent.CorePlatform.Domain.Enums;
+
+namespace AutVent.CorePlatform.Domain.Entities;
 
 public class Business : BaseEntity
 {
     public string BusinessName { get; set; } = string.Empty;
+    public OrganizationType OrganizationType { get; set; } = OrganizationType.Business;
     public string? LogoUrl { get; set; }
     public string? Email { get; set; }
     public string? PhoneNumber { get; set; }

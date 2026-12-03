@@ -1,9 +1,15 @@
+using System.Security.Cryptography;
+using AutVent.CorePlatform.Api.Common;
+using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Common.Security;
+using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
 using AutVent.CorePlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
@@ -11,7 +17,11 @@ public sealed class StaffService(
     IUnitOfWork unitOfWork,
     IAuditLogService auditLogService,
     INotificationService notificationService,
-    IAccessContext accessContext) : IStaffService
+    IAccessContext accessContext,
+    IEmailProvider emailProvider,
+    IOptions<EmailOptions> emailOptions,
+    IOptions<AppOptions> appOptions,
+    IJwtTokenService jwtTokenService) : IStaffService
 {
     private const string SystemActor = "system";
 
@@ -39,6 +49,14 @@ public sealed class StaffService(
                 [new ApiError("RoleNotFound", "No role found for the provided id", nameof(request.RoleId))]);
         }
 
+        if (role.Name.Equals("Owner", StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiResponse<StaffResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "The Owner role cannot be assigned to a staff member. Ownership belongs to the account that created the business.",
+                [new ApiError("OwnerRoleReserved", "Owner role assignment is not permitted through this operation", nameof(request.RoleId))]);
+        }
+
         var emailExists = await unitOfWork.Query<Staff>()
             .AnyAsync(x => x.EmailAddress.ToLower() == request.EmailAddress.ToLower() && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
 
@@ -50,10 +68,14 @@ public sealed class StaffService(
                 [new ApiError("DuplicateEmail", "Email address is already in use within this business", nameof(request.EmailAddress))]);
         }
 
+        var storeCount = await unitOfWork.Query<Store>()
+            .CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        var grantAllStores = request.HasAccessToAllStores || storeCount == 0;
+
         // Build store access list
         List<StaffStoreAccess> storeAccessList = new();
 
-        if (request.HasAccessToAllStores)
+        if (grantAllStores)
         {
             var allStoreIds = await unitOfWork.Query<Store>()
                 .Where(x => x.BusinessId == business.Id && !x.IsDeleted)
@@ -101,9 +123,10 @@ public sealed class StaffService(
             PhoneNumber = request.PhoneNumber?.Trim(),
             BusinessId = business.Id,
             RoleId = role.Id,
-            HasAccessToAllStores = request.HasAccessToAllStores,
+            HasAccessToAllStores = grantAllStores,
             Notes = request.Notes,
             StoreAccess = storeAccessList,
+            InviteStatus = "Pending",
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = now
@@ -112,8 +135,29 @@ public sealed class StaffService(
         await unitOfWork.CreateAsync(staff, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
+        await CreateAndSendInviteAsync(staff, business, userId, cancellationToken);
+
+        await auditLogService.LogAsync(
+            userId,
+            AuditAction.OrgEntityCreated,
+            nameof(Staff),
+            $"Staff invite sent to '{staff.FullName}' ({role.Name}).",
+            businessId: business.Id,
+            entityId: staff.Id,
+            cancellationToken: cancellationToken);
+
+        await notificationService.CreateAsync(new CreateNotificationRequest
+        {
+            UserId = userId,
+            BusinessId = business.Id,
+            Type = NotificationType.StaffAdded,
+            Title = "Team invite sent",
+            Message = $"{staff.FullName} was invited as {role.Name}.",
+            ActionUrl = "/staff-management"
+        }, cancellationToken);
+
         var created = await LoadStaffWithIncludes(staff.Id, cancellationToken);
-        return ApiResponse<StaffResponse>.Created(MapToResponse(created!), "Staff member created successfully");
+        return ApiResponse<StaffResponse>.Created(MapToResponse(created!), "Staff invited successfully");
     }
 
     public async Task<ApiResponse<StaffResponse>> GetByIdAsync(long id, long userId, CancellationToken cancellationToken = default)
@@ -410,6 +454,14 @@ public sealed class StaffService(
                 [new ApiError("StaffNotFound", "No staff member found for this id", nameof(id))]);
         }
 
+        if (!isActive && IsBusinessOwnerStaff(staff))
+        {
+            return ApiResponse<StaffResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "The business owner cannot be deactivated.",
+                [new ApiError("OwnerProtected", "The business owner cannot be deactivated", nameof(id))]);
+        }
+
         if (staff.IsActive == isActive)
         {
             return ApiResponse<StaffResponse>.Ok(MapToResponse(staff),
@@ -451,6 +503,7 @@ public sealed class StaffService(
     {
         var staff = await unitOfWork.Query<Staff>()
             .Include(x => x.Business)
+            .Include(x => x.Role)
             .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
 
         if (staff is null || (!accessContext.IsPlatformAdmin && staff.Business.UserId != userId))
@@ -459,6 +512,14 @@ public sealed class StaffService(
                 StatusCodes.Status404NotFound,
                 "Staff member not found",
                 [new ApiError("StaffNotFound", "No staff member found for this id", nameof(id))]);
+        }
+
+        if (IsBusinessOwnerStaff(staff))
+        {
+            return ApiResponse<bool>.Failed(
+                StatusCodes.Status400BadRequest,
+                "The business owner cannot be removed.",
+                [new ApiError("OwnerProtected", "The business owner cannot be deleted", nameof(id))]);
         }
 
         var now = DateTime.UtcNow;
@@ -519,8 +580,12 @@ public sealed class StaffService(
         return ApiResponse<IReadOnlyCollection<RoleResponse>>.Ok(result);
     }
 
-    public async Task<ApiResponse<RoleDetailResponse>> GetRoleByIdAsync(long roleId, CancellationToken cancellationToken = default)
+    public async Task<ApiResponse<RoleDetailResponse>> GetRoleByIdAsync(long roleId, long userId, CancellationToken cancellationToken = default)
     {
+        var business = await unitOfWork.Query<Business>()
+            .Include(x => x.User)
+            .FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, cancellationToken);
+
         var role = await unitOfWork.Query<Role>()
             .Include(x => x.RolePermissions).ThenInclude(x => x.Permission)
             .Include(x => x.StaffMembers.Where(s => !s.IsDeleted))
@@ -533,6 +598,29 @@ public sealed class StaffService(
                 "Role not found",
                 [new ApiError("RoleNotFound", "No role found for the provided id", nameof(roleId))]);
         }
+
+        if (business is not null && role.Name.Equals("Owner", StringComparison.OrdinalIgnoreCase))
+        {
+            await EnsureOwnerStaffAsync(business, cancellationToken);
+            // Reload members after possible backfill.
+            role = await unitOfWork.Query<Role>()
+                .Include(x => x.RolePermissions).ThenInclude(x => x.Permission)
+                .Include(x => x.StaffMembers.Where(s => !s.IsDeleted))
+                .FirstAsync(x => x.Id == roleId, cancellationToken);
+        }
+
+        // Roles are global; member counts must stay scoped to this business.
+        var members = role.StaffMembers
+            .Where(s => business is null || s.BusinessId == business.Id)
+            .Select(s => new RoleMemberResponse
+            {
+                StaffId = s.Id,
+                FullName = s.FullName,
+                EmailAddress = s.EmailAddress,
+                PhoneNumber = s.PhoneNumber,
+                IsActive = s.IsActive
+            })
+            .ToList();
 
         return ApiResponse<RoleDetailResponse>.Ok(new RoleDetailResponse
         {
@@ -548,18 +636,76 @@ public sealed class StaffService(
                 Group = rp.Permission.Group,
                 IsActive = rp.IsActive
             }).ToList(),
-            Members = role.StaffMembers.Select(s => new RoleMemberResponse
-            {
-                StaffId = s.Id,
-                FullName = s.FullName,
-                EmailAddress = s.EmailAddress,
-                PhoneNumber = s.PhoneNumber,
-                IsActive = s.IsActive
-            }).ToList()
+            Members = members
         });
     }
 
-    public async Task<ApiResponse<RoleDetailResponse>> ToggleRolePermissionAsync(long roleId, long permissionId, bool isActive, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Ensures the business creator exists as an Owner staff row (backfill for older orgs).
+    /// </summary>
+    private async Task EnsureOwnerStaffAsync(Business business, CancellationToken cancellationToken)
+    {
+        var ownerRole = await unitOfWork.Query<Role>()
+            .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner", cancellationToken);
+        if (ownerRole is null || business.User is null) return;
+
+        var ownerUser = business.User;
+        var existing = await unitOfWork.Query<Staff>()
+            .FirstOrDefaultAsync(
+                x =>
+                    x.BusinessId == business.Id &&
+                    !x.IsDeleted &&
+                    (x.UserId == ownerUser.Id ||
+                     x.EmailAddress.ToLower() == ownerUser.EmailAddress.ToLower()),
+                cancellationToken);
+
+        if (existing is not null)
+        {
+            var changed = false;
+            if (existing.RoleId != ownerRole.Id)
+            {
+                existing.RoleId = ownerRole.Id;
+                changed = true;
+            }
+            if (existing.UserId != ownerUser.Id)
+            {
+                existing.UserId = ownerUser.Id;
+                changed = true;
+            }
+            if (!existing.IsActive)
+            {
+                existing.IsActive = true;
+                changed = true;
+            }
+            if (changed)
+            {
+                existing.DateUpdated = DateTime.UtcNow;
+                existing.UpdatedBy = SystemActor;
+                unitOfWork.Update(existing);
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+            return;
+        }
+
+        await unitOfWork.CreateAsync(new Staff
+        {
+            FullName = ownerUser.FullName.Trim(),
+            EmailAddress = ownerUser.EmailAddress.Trim().ToLowerInvariant(),
+            PhoneNumber = ownerUser.PhoneNumber?.Trim(),
+            BusinessId = business.Id,
+            RoleId = ownerRole.Id,
+            UserId = ownerUser.Id,
+            HasAccessToAllStores = true,
+            InviteStatus = "Accepted",
+            Notes = "Business owner",
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow
+        }, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<ApiResponse<RoleDetailResponse>> ToggleRolePermissionAsync(long roleId, long permissionId, bool isActive, long userId, CancellationToken cancellationToken = default)
     {
         var role = await unitOfWork.Query<Role>()
             .FirstOrDefaultAsync(x => x.Id == roleId, cancellationToken);
@@ -598,7 +744,7 @@ public sealed class StaffService(
         unitOfWork.Update(rolePermission);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return await GetRoleByIdAsync(roleId, cancellationToken);
+        return await GetRoleByIdAsync(roleId, userId, cancellationToken);
     }
 
     public async Task<ApiResponse<RoleResponse>> UpdateRolePermissionsAsync(long roleId, UpdateRolePermissionsRequest request, CancellationToken cancellationToken = default)
@@ -684,6 +830,246 @@ public sealed class StaffService(
             .Include(x => x.StoreAccess).ThenInclude(x => x.Store)
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
+    public async Task<ApiResponse<StaffInviteDetailsResponse>> GetInviteByTokenAsync(
+        string token, CancellationToken cancellationToken = default)
+    {
+        var invite = await unitOfWork.Query<StaffInvite>()
+            .Include(x => x.Staff).ThenInclude(x => x.Role)
+            .Include(x => x.Business)
+            .FirstOrDefaultAsync(x => x.Token == token && !x.IsDeleted, cancellationToken);
+
+        if (invite is null || invite.AcceptedAtUtc.HasValue || invite.ExpiresAtUtc <= DateTime.UtcNow)
+        {
+            return ApiResponse<StaffInviteDetailsResponse>.Failed(
+                StatusCodes.Status404NotFound,
+                "Invite not found",
+                [new ApiError("InviteNotFound", "Invite is invalid or expired", "token")]);
+        }
+
+        return ApiResponse<StaffInviteDetailsResponse>.Ok(new StaffInviteDetailsResponse
+        {
+            FullName = invite.Staff.FullName,
+            EmailAddress = invite.EmailAddress,
+            InvitedBy = invite.Business.BusinessName,
+            RoleName = invite.Staff.Role.Name,
+            ExpiresAt = invite.ExpiresAtUtc
+        });
+    }
+
+    public async Task<ApiResponse<VerifyOtpResponse>> AcceptInviteAsync(
+        string token, AcceptStaffInviteRequest request, CancellationToken cancellationToken = default)
+    {
+        if (!string.Equals(request.Password, request.ConfirmPassword, StringComparison.Ordinal))
+        {
+            return ApiResponse<VerifyOtpResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "Passwords do not match",
+                [new ApiError("PasswordMismatch", "Password and confirmation must match", nameof(request.ConfirmPassword))]);
+        }
+
+        var invite = await unitOfWork.Query<StaffInvite>()
+            .Include(x => x.Staff).ThenInclude(x => x.Role)
+            .FirstOrDefaultAsync(x => x.Token == token && !x.IsDeleted, cancellationToken);
+
+        if (invite is null || invite.AcceptedAtUtc.HasValue || invite.ExpiresAtUtc <= DateTime.UtcNow)
+        {
+            return ApiResponse<VerifyOtpResponse>.Failed(
+                StatusCodes.Status404NotFound,
+                "Invite not found",
+                [new ApiError("InviteNotFound", "Invite is invalid or expired", "token")]);
+        }
+
+        var email = invite.EmailAddress.Trim().ToLowerInvariant();
+        var existingUser = await unitOfWork.Query<User>()
+            .FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == email, cancellationToken);
+
+        var now = DateTime.UtcNow;
+        User user;
+        if (existingUser is null)
+        {
+            user = new User
+            {
+                FullName = invite.Staff.FullName,
+                EmailAddress = email,
+                PhoneNumber = string.IsNullOrWhiteSpace(invite.Staff.PhoneNumber)
+                    ? $"+234{invite.StaffId:D10}"
+                    : invite.Staff.PhoneNumber,
+                Password = PasswordHasher.Hash(request.Password),
+                IsEmailVerified = true,
+                IsActive = true,
+                RoleId = invite.Staff.RoleId,
+                CreatedBy = SystemActor,
+                DateCreated = now
+            };
+            await unitOfWork.CreateAsync(user, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        else
+        {
+            user = existingUser;
+            user.Password = PasswordHasher.Hash(request.Password);
+            user.IsEmailVerified = true;
+            user.IsActive = true;
+            user.RoleId = invite.Staff.RoleId;
+            user.DateUpdated = now;
+            user.UpdatedBy = SystemActor;
+            unitOfWork.Update(user);
+        }
+
+        invite.Staff.UserId = user.Id;
+        invite.Staff.InviteStatus = "Accepted";
+        invite.Staff.DateUpdated = now;
+        invite.Staff.UpdatedBy = SystemActor;
+        unitOfWork.Update(invite.Staff);
+
+        invite.AcceptedAtUtc = now;
+        invite.DateUpdated = now;
+        invite.UpdatedBy = SystemActor;
+        unitOfWork.Update(invite);
+
+        var (accessToken, accessExpiresAt) = jwtTokenService.GenerateAccessTokenWithExpiry(user);
+        var (rawRefreshToken, refreshExpiresAt) = jwtTokenService.GenerateRefreshToken();
+        await unitOfWork.CreateAsync(new RefreshToken
+        {
+            UserId = user.Id,
+            Token = rawRefreshToken,
+            DateExpired = refreshExpiresAt,
+            IsUsed = false,
+            IsRevoked = false,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = now
+        }, cancellationToken);
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return ApiResponse<VerifyOtpResponse>.Ok(new VerifyOtpResponse
+        {
+            EmailAddress = email,
+            IsVerified = true,
+            AccessToken = accessToken,
+            AccessTokenExpiresAtUtc = accessExpiresAt,
+            RefreshToken = rawRefreshToken,
+            RefreshTokenExpiresAtUtc = refreshExpiresAt
+        }, "Invite accepted");
+    }
+
+    public async Task<ApiResponse<StaffInviteDetailsResponse>> ResendInviteAsync(
+        long staffId, long userId, CancellationToken cancellationToken = default)
+    {
+        var business = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, cancellationToken);
+        if (business is null)
+        {
+            return ApiResponse<StaffInviteDetailsResponse>.Failed(
+                StatusCodes.Status404NotFound,
+                "Organization not found",
+                [new ApiError("BusinessNotFound", "No organization for this user", null)]);
+        }
+
+        var staff = await unitOfWork.Query<Staff>()
+            .Include(x => x.Role)
+            .FirstOrDefaultAsync(x => x.Id == staffId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+        if (staff is null)
+        {
+            return ApiResponse<StaffInviteDetailsResponse>.Failed(
+                StatusCodes.Status404NotFound,
+                "Staff not found",
+                [new ApiError("StaffNotFound", "Staff member not found", "id")]);
+        }
+
+        if (string.Equals(staff.InviteStatus, "Accepted", StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiResponse<StaffInviteDetailsResponse>.Failed(
+                StatusCodes.Status409Conflict,
+                "Invite already accepted",
+                [new ApiError("AlreadyAccepted", "This staff member already accepted", "id")]);
+        }
+
+        var invite = await CreateAndSendInviteAsync(staff, business, userId, cancellationToken);
+        return ApiResponse<StaffInviteDetailsResponse>.Ok(new StaffInviteDetailsResponse
+        {
+            FullName = staff.FullName,
+            EmailAddress = staff.EmailAddress,
+            InvitedBy = business.BusinessName,
+            RoleName = staff.Role.Name,
+            ExpiresAt = invite.ExpiresAtUtc
+        }, "Invite resent");
+    }
+
+    private async Task<StaffInvite> CreateAndSendInviteAsync(
+        Staff staff, Business business, long invitedByUserId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        var active = await unitOfWork.Query<StaffInvite>()
+            .Where(x => x.StaffId == staff.Id && !x.IsDeleted && x.AcceptedAtUtc == null)
+            .ToListAsync(cancellationToken);
+        foreach (var old in active)
+        {
+            old.IsDeleted = true;
+            old.IsActive = false;
+            old.DateDeleted = now;
+            old.DateUpdated = now;
+            old.UpdatedBy = SystemActor;
+            unitOfWork.Update(old);
+        }
+
+        var invite = new StaffInvite
+        {
+            StaffId = staff.Id,
+            BusinessId = business.Id,
+            InvitedByUserId = invitedByUserId,
+            EmailAddress = staff.EmailAddress,
+            Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant(),
+            ExpiresAtUtc = now.AddDays(Math.Max(1, appOptions.Value.StaffInviteExpiryDays)),
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = now
+        };
+        await unitOfWork.CreateAsync(invite, cancellationToken);
+
+        staff.InviteStatus = "Pending";
+        staff.DateUpdated = now;
+        staff.UpdatedBy = SystemActor;
+        unitOfWork.Update(staff);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var baseUrl = string.IsNullOrWhiteSpace(appOptions.Value.FrontendBaseUrl)
+            ? "http://localhost:3000"
+            : appOptions.Value.FrontendBaseUrl.TrimEnd('/');
+        var inviteLink = $"{baseUrl}/invite/{invite.Token}";
+
+        try
+        {
+            await emailProvider.SendAsync(
+                EmailTemplates.StaffInvite(
+                    staff.EmailAddress,
+                    staff.FullName,
+                    business.BusinessName,
+                    inviteLink,
+                    invite.ExpiresAtUtc,
+                    emailOptions),
+                cancellationToken);
+        }
+        catch
+        {
+            // Invite remains valid even if email fails in non-strict environments.
+            if (emailOptions.Value.FailOnError) throw;
+        }
+
+        return invite;
+    }
+
+    private static bool IsBusinessOwnerStaff(Staff staff)
+    {
+        if (staff.Role?.Name.Equals("Owner", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return true;
+        }
+
+        return staff.UserId.HasValue && staff.UserId.Value == staff.Business.UserId;
+    }
+
     private static StaffResponse MapToResponse(Staff staff) => new()
     {
         StaffId = staff.Id,
@@ -699,6 +1085,7 @@ public sealed class StaffService(
             StoreName = x.Store.Name
         }).ToList(),
         Notes = staff.Notes,
+        InviteStatus = staff.InviteStatus,
         IsActive = staff.IsActive,
         CreatedAt = staff.DateCreated
     };

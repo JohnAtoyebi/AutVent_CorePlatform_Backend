@@ -19,5 +19,9 @@ public sealed class CreateBankAccountRequest
     [MaxLength(20)]
     public string? SortCode { get; init; }
 
+    public long? UnitId { get; init; }
+
+    public long? EventId { get; init; }
+
     public bool IsDefault { get; init; }
 }

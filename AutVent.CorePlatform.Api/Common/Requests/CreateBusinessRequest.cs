@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using AutVent.CorePlatform.Domain.Enums;
 
 namespace AutVent.CorePlatform.Api.Common.Requests;
 
@@ -8,11 +9,20 @@ public sealed class CreateBusinessRequest
     [MaxLength(200)]
     public string Name { get; init; } = string.Empty;
 
-    [Required]
-    public int IndustryId { get; init; }
+    /// <summary>
+    /// Workspace organization type. Defaults to Business when omitted.
+    /// </summary>
+    public OrganizationType? OrganizationType { get; init; }
 
-    [Required]
-    public int StaffRangeId { get; init; }
+    /// <summary>
+    /// Optional for non-commerce orgs; when omitted the first seeded industry is used.
+    /// </summary>
+    public int? IndustryId { get; init; }
+
+    /// <summary>
+    /// Optional for non-commerce orgs; when omitted the first seeded staff range is used.
+    /// </summary>
+    public int? StaffRangeId { get; init; }
 
     [MaxLength(1000)]
     public string? LogoUrl { get; init; }

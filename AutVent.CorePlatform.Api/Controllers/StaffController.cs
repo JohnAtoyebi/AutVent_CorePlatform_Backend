@@ -10,6 +10,27 @@ namespace AutVent.CorePlatform.Api.Controllers;
 [Authorize]
 public class StaffController(IStaffService staffService) : ApiControllerBase
 {
+    [AllowAnonymous]
+    [HttpGet("invites/{token}")]
+    [ProducesResponseType(typeof(ApiResponse<StaffInviteDetailsResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<StaffInviteDetailsResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetInvite(string token, CancellationToken cancellationToken)
+    {
+        var response = await staffService.GetInviteByTokenAsync(token, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("invites/{token}/accept")]
+    [ProducesResponseType(typeof(ApiResponse<VerifyOtpResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<VerifyOtpResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<VerifyOtpResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> AcceptInvite(string token, [FromBody] AcceptStaffInviteRequest request, CancellationToken cancellationToken)
+    {
+        var response = await staffService.AcceptInviteAsync(token, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpPost]
     [ProducesResponseType(typeof(ApiResponse<StaffResponse>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<StaffResponse>), StatusCodes.Status400BadRequest)]
@@ -18,6 +39,14 @@ public class StaffController(IStaffService staffService) : ApiControllerBase
     public async Task<IActionResult> Create([FromBody] CreateStaffRequest request, CancellationToken cancellationToken)
     {
         var response = await staffService.CreateAsync(request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("{id:long}/resend-invite")]
+    [ProducesResponseType(typeof(ApiResponse<StaffInviteDetailsResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ResendInvite(long id, CancellationToken cancellationToken)
+    {
+        var response = await staffService.ResendInviteAsync(id, CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -89,7 +118,7 @@ public class StaffController(IStaffService staffService) : ApiControllerBase
     [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetRoleById(long roleId, CancellationToken cancellationToken)
     {
-        var response = await staffService.GetRoleByIdAsync(roleId, cancellationToken);
+        var response = await staffService.GetRoleByIdAsync(roleId, CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -109,7 +138,7 @@ public class StaffController(IStaffService staffService) : ApiControllerBase
     [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ToggleRolePermission(long roleId, long permissionId, [FromQuery] bool isActive, CancellationToken cancellationToken)
     {
-        var response = await staffService.ToggleRolePermissionAsync(roleId, permissionId, isActive, cancellationToken);
+        var response = await staffService.ToggleRolePermissionAsync(roleId, permissionId, isActive, CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 }

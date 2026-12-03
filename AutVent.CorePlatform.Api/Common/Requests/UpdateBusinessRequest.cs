@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using AutVent.CorePlatform.Domain.Enums;
 
 namespace AutVent.CorePlatform.Api.Common.Requests;
 
@@ -6,6 +7,8 @@ public sealed class UpdateBusinessRequest
 {
     [MaxLength(200)]
     public string? Name { get; init; }
+
+    public OrganizationType? OrganizationType { get; init; }
 
     public int? IndustryId { get; init; }
 

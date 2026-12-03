@@ -2,6 +2,9 @@ namespace AutVent.CorePlatform.Api.Common.Email;
 
 public sealed class EmailOptions
 {
+    /// <summary>When true, failed sends throw instead of silently logging.</summary>
+    public bool FailOnError { get; set; }
+
     public string Provider { get; init; } = "Resend";
     public string FromAddress { get; init; } = string.Empty;
     public string FromName { get; init; } = string.Empty;
@@ -25,4 +28,5 @@ public sealed class ResendTemplates
     public string ContactSupport { get; init; } = string.Empty;
     public string WaitlistConfirmation { get; init; } = string.Empty;
     public string InvoiceNotification { get; init; } = string.Empty;
+    public string StaffInvite { get; init; } = string.Empty;
 }

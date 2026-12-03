@@ -1,0 +1,292 @@
+using System.ComponentModel.DataAnnotations;
+using AutVent.CorePlatform.Domain.Enums;
+
+namespace AutVent.CorePlatform.Api.Common.Requests;
+
+public sealed class CreateOrgPersonRequest
+{
+    [Required, MaxLength(200)]
+    public string FullName { get; init; } = string.Empty;
+
+    [EmailAddress, MaxLength(200)]
+    public string? Email { get; init; }
+
+    [MaxLength(40)]
+    public string? Phone { get; init; }
+
+    public OrgPersonRole Role { get; init; } = OrgPersonRole.Member;
+
+    public OrgRecordStatus Status { get; init; } = OrgRecordStatus.Active;
+
+    public OrgMembershipStatus? MembershipStatus { get; init; }
+
+    [MaxLength(500)]
+    public string? Tags { get; init; }
+
+    [MaxLength(2000)]
+    public string? Notes { get; init; }
+}
+
+public sealed class UpdateOrgPersonRequest
+{
+    [Required, MaxLength(200)]
+    public string FullName { get; init; } = string.Empty;
+
+    [EmailAddress, MaxLength(200)]
+    public string? Email { get; init; }
+
+    [MaxLength(40)]
+    public string? Phone { get; init; }
+
+    public OrgPersonRole Role { get; init; } = OrgPersonRole.Member;
+
+    public OrgRecordStatus Status { get; init; } = OrgRecordStatus.Active;
+
+    public OrgMembershipStatus? MembershipStatus { get; init; }
+
+    [MaxLength(500)]
+    public string? Tags { get; init; }
+
+    [MaxLength(2000)]
+    public string? Notes { get; init; }
+}
+
+public sealed class CreateOrgUnitRequest
+{
+    [Required, MaxLength(200)]
+    public string Name { get; init; } = string.Empty;
+
+    public OrgUnitKind Kind { get; init; } = OrgUnitKind.Department;
+
+    [MaxLength(1000)]
+    public string? Description { get; init; }
+
+    public OrgRecordStatus Status { get; init; } = OrgRecordStatus.Active;
+}
+
+public sealed class UpdateOrgUnitRequest
+{
+    [Required, MaxLength(200)]
+    public string Name { get; init; } = string.Empty;
+
+    public OrgUnitKind Kind { get; init; } = OrgUnitKind.Department;
+
+    [MaxLength(1000)]
+    public string? Description { get; init; }
+
+    public OrgRecordStatus Status { get; init; } = OrgRecordStatus.Active;
+}
+
+public sealed class CreateOrgEventRequest
+{
+    [Required, MaxLength(200)]
+    public string Title { get; init; } = string.Empty;
+
+    public OrgEventKind Kind { get; init; } = OrgEventKind.Event;
+
+    [Required]
+    public DateTime StartsAtUtc { get; init; }
+
+    public DateTime? EndsAtUtc { get; init; }
+
+    [MaxLength(300)]
+    public string? Location { get; init; }
+
+    public OrgEventStatus Status { get; init; } = OrgEventStatus.Scheduled;
+
+    [MaxLength(2000)]
+    public string? Notes { get; init; }
+}
+
+public sealed class UpdateOrgEventRequest
+{
+    [Required, MaxLength(200)]
+    public string Title { get; init; } = string.Empty;
+
+    public OrgEventKind Kind { get; init; } = OrgEventKind.Event;
+
+    [Required]
+    public DateTime StartsAtUtc { get; init; }
+
+    public DateTime? EndsAtUtc { get; init; }
+
+    [MaxLength(300)]
+    public string? Location { get; init; }
+
+    public OrgEventStatus Status { get; init; } = OrgEventStatus.Scheduled;
+
+    [MaxLength(2000)]
+    public string? Notes { get; init; }
+}
+
+public sealed class CreateOrgAttendanceRequest
+{
+    [Required]
+    public long PersonId { get; init; }
+
+    public bool Present { get; init; } = true;
+
+    [MaxLength(500)]
+    public string? Notes { get; init; }
+}
+
+public sealed class CreateOrgEventAssignmentRequest
+{
+    [Required]
+    public long PersonId { get; init; }
+
+    [MaxLength(120)]
+    public string? Duty { get; init; }
+
+    [MaxLength(500)]
+    public string? Notes { get; init; }
+}
+
+public sealed class CreateOrgUnitMembershipRequest
+{
+    [Required]
+    public long PersonId { get; init; }
+
+    [MaxLength(120)]
+    public string? RoleLabel { get; init; }
+
+    [MaxLength(500)]
+    public string? Notes { get; init; }
+}
+
+public sealed class CreateOrgLedgerEntryRequest
+{
+    public OrgLedgerEntryType EntryType { get; init; }
+
+    [Range(0.01, double.MaxValue)]
+    public decimal Amount { get; init; }
+
+    [MaxLength(10)]
+    public string Currency { get; init; } = "NGN";
+
+    public DateTime OccurredAtUtc { get; init; } = DateTime.UtcNow;
+
+    public long? PersonId { get; init; }
+
+    public long? EventId { get; init; }
+
+    public long? UnitId { get; init; }
+
+    [MaxLength(100)]
+    public string? Reference { get; init; }
+
+    [MaxLength(2000)]
+    public string? Notes { get; init; }
+
+    public OrgLedgerEntryStatus Status { get; init; } = OrgLedgerEntryStatus.Recorded;
+}
+
+/// <summary>
+/// Inbound bank transfer (e.g. Paystack dedicated virtual account) matched by account number.
+/// </summary>
+public sealed class InboundGivingRequest
+{
+    [Required, MaxLength(30)]
+    public string AccountNumber { get; init; } = string.Empty;
+
+    [Range(0.01, double.MaxValue)]
+    public decimal Amount { get; init; }
+
+    [MaxLength(10)]
+    public string Currency { get; init; } = "NGN";
+
+    [MaxLength(100)]
+    public string? Reference { get; init; }
+
+    [MaxLength(2000)]
+    public string? Notes { get; init; }
+
+    public DateTime? OccurredAtUtc { get; init; }
+}
+
+public sealed class UpdateOrgLedgerEntryRequest
+{
+    public OrgLedgerEntryType EntryType { get; init; }
+
+    [Range(0.01, double.MaxValue)]
+    public decimal Amount { get; init; }
+
+    [MaxLength(10)]
+    public string Currency { get; init; } = "NGN";
+
+    public DateTime OccurredAtUtc { get; init; } = DateTime.UtcNow;
+
+    public long? PersonId { get; init; }
+
+    public long? EventId { get; init; }
+
+    public long? UnitId { get; init; }
+
+    [MaxLength(100)]
+    public string? Reference { get; init; }
+
+    [MaxLength(2000)]
+    public string? Notes { get; init; }
+
+    public OrgLedgerEntryStatus Status { get; init; } = OrgLedgerEntryStatus.Recorded;
+}
+
+public sealed class CreateOrgProjectRequest
+{
+    [Required, MaxLength(200)]
+    public string Name { get; init; } = string.Empty;
+
+    [MaxLength(2000)]
+    public string? Description { get; init; }
+
+    public OrgProjectStatus Status { get; init; } = OrgProjectStatus.Planned;
+
+    public long? UnitId { get; init; }
+
+    public DateTime? StartDateUtc { get; init; }
+
+    public DateTime? EndDateUtc { get; init; }
+}
+
+public sealed class UpdateOrgProjectRequest
+{
+    [Required, MaxLength(200)]
+    public string Name { get; init; } = string.Empty;
+
+    [MaxLength(2000)]
+    public string? Description { get; init; }
+
+    public OrgProjectStatus Status { get; init; } = OrgProjectStatus.Planned;
+
+    public long? UnitId { get; init; }
+
+    public DateTime? StartDateUtc { get; init; }
+
+    public DateTime? EndDateUtc { get; init; }
+}
+
+public sealed class CreateOrgAnnouncementRequest
+{
+    [Required, MaxLength(200)]
+    public string Title { get; init; } = string.Empty;
+
+    [Required, MaxLength(4000)]
+    public string Body { get; init; } = string.Empty;
+
+    public DateTime? PublishedAtUtc { get; init; }
+
+    public OrgAnnouncementStatus Status { get; init; } = OrgAnnouncementStatus.Published;
+}
+
+public sealed class UpdateOrgAnnouncementRequest
+{
+    [Required, MaxLength(200)]
+    public string Title { get; init; } = string.Empty;
+
+    [Required, MaxLength(4000)]
+    public string Body { get; init; } = string.Empty;
+
+    public DateTime? PublishedAtUtc { get; init; }
+
+    public OrgAnnouncementStatus Status { get; init; } = OrgAnnouncementStatus.Published;
+}

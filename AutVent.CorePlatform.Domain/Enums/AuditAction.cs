@@ -21,5 +21,8 @@ public enum AuditAction
     StoreCreated = 16,
     StoreUpdated = 17,
     SubscriptionPaymentMade = 18,
+    OrgEntityCreated = 19,
+    OrgEntityUpdated = 20,
+    OrgEntityDeleted = 21,
 }
 

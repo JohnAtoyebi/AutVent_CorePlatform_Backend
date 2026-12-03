@@ -37,6 +37,12 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
         // Settings
         ("settings.access",             "Access business settings",                         "Settings"),
         ("settings.billing",            "Manage billing",                                   "Settings"),
+
+        // Organization (church / NGO / association)
+        ("org.view",                    "View organization records",                        "Organization"),
+        ("org.create",                  "Create organization records",                      "Organization"),
+        ("org.edit",                    "Edit organization records",                        "Organization"),
+        ("org.delete",                  "Delete organization records",                      "Organization"),
     ];
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)

@@ -35,8 +35,15 @@ public sealed class NotificationService(IUnitOfWork unitOfWork) : INotificationS
 
     public async Task<ApiResponse<PagedResponse<NotificationResponse>>> GetFeedAsync(long userId, long? storeId, NotificationFeedRequest request, CancellationToken cancellationToken = default)
     {
+        var prefs = await GetOrCreatePreferencesAsync(userId, cancellationToken);
+
         var query = unitOfWork.Query<Notification>()
             .Where(x => x.UserId == userId && !x.IsDeleted);
+
+        if (!prefs.InAppEnabled)
+            query = query.Where(_ => false);
+        else
+            query = ApplyPreferenceFilters(query, prefs);
 
         // Filter by store if provided
         if (storeId.HasValue && storeId.Value > 0)
@@ -70,8 +77,15 @@ public sealed class NotificationService(IUnitOfWork unitOfWork) : INotificationS
 
     public async Task<ApiResponse<UnreadCountResponse>> GetUnreadCountAsync(long userId, long? storeId, CancellationToken cancellationToken = default)
     {
+        var prefs = await GetOrCreatePreferencesAsync(userId, cancellationToken);
+
         var query = unitOfWork.Query<Notification>()
             .Where(x => x.UserId == userId && !x.IsRead && !x.IsDeleted);
+
+        if (!prefs.InAppEnabled)
+            query = query.Where(_ => false);
+        else
+            query = ApplyPreferenceFilters(query, prefs);
 
         // Filter by store if provided
         if (storeId.HasValue && storeId.Value > 0)
@@ -159,6 +173,84 @@ public sealed class NotificationService(IUnitOfWork unitOfWork) : INotificationS
 
         return ApiResponse<bool>.Ok(true, "Notification dismissed");
     }
+
+    public async Task<ApiResponse<NotificationPreferenceResponse>> GetPreferencesAsync(
+        long userId, CancellationToken cancellationToken = default)
+    {
+        var prefs = await GetOrCreatePreferencesAsync(userId, cancellationToken);
+        return ApiResponse<NotificationPreferenceResponse>.Ok(MapPreferences(prefs));
+    }
+
+    public async Task<ApiResponse<NotificationPreferenceResponse>> UpdatePreferencesAsync(
+        long userId,
+        UpdateNotificationPreferenceRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var prefs = await GetOrCreatePreferencesAsync(userId, cancellationToken);
+        prefs.EmailEnabled = request.EmailEnabled;
+        prefs.SmsEnabled = request.SmsEnabled;
+        prefs.InAppEnabled = request.InAppEnabled;
+        prefs.LowStockEnabled = request.LowStockEnabled;
+        prefs.WeeklySummaryEnabled = request.WeeklySummaryEnabled;
+        prefs.OrgActivityEnabled = request.OrgActivityEnabled;
+        prefs.DateUpdated = DateTime.UtcNow;
+        prefs.UpdatedBy = SystemActor;
+        unitOfWork.Update(prefs);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return ApiResponse<NotificationPreferenceResponse>.Ok(MapPreferences(prefs), "Preferences saved");
+    }
+
+    private async Task<UserNotificationPreference> GetOrCreatePreferencesAsync(
+        long userId, CancellationToken cancellationToken)
+    {
+        var existing = await unitOfWork.Query<UserNotificationPreference>()
+            .FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, cancellationToken);
+        if (existing is not null) return existing;
+
+        var created = new UserNotificationPreference
+        {
+            UserId = userId,
+            EmailEnabled = true,
+            SmsEnabled = false,
+            InAppEnabled = true,
+            LowStockEnabled = true,
+            WeeklySummaryEnabled = true,
+            OrgActivityEnabled = true,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = DateTime.UtcNow
+        };
+        await unitOfWork.CreateAsync(created, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return created;
+    }
+
+    private static IQueryable<Notification> ApplyPreferenceFilters(
+        IQueryable<Notification> query,
+        UserNotificationPreference prefs)
+    {
+        if (!prefs.LowStockEnabled)
+        {
+            query = query.Where(x =>
+                x.Type != NotificationType.LowStock &&
+                x.Type != NotificationType.OutOfStock);
+        }
+
+        if (!prefs.OrgActivityEnabled)
+            query = query.Where(x => x.Type != NotificationType.General);
+
+        return query;
+    }
+
+    private static NotificationPreferenceResponse MapPreferences(UserNotificationPreference prefs) => new()
+    {
+        EmailEnabled = prefs.EmailEnabled,
+        SmsEnabled = prefs.SmsEnabled,
+        InAppEnabled = prefs.InAppEnabled,
+        LowStockEnabled = prefs.LowStockEnabled,
+        WeeklySummaryEnabled = prefs.WeeklySummaryEnabled,
+        OrgActivityEnabled = prefs.OrgActivityEnabled
+    };
 
     private static NotificationResponse MapToResponse(Notification n) => new()
     {

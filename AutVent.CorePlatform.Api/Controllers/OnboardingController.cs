@@ -3,12 +3,14 @@ using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace AutVent.CorePlatform.Api.Controllers;
 
 [Route("api/[controller]")]
 [ApiController]
 [AllowAnonymous]
+[EnableRateLimiting("auth")]
 public class OnboardingController : ControllerBase
 {
     private readonly IOnboardingService onboardingService;

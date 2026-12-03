@@ -120,6 +120,42 @@ public static class EmailTemplates
         };
     }
 
+    public static EmailMessage StaffInvite(
+        string toEmail,
+        string fullName,
+        string organizationName,
+        string inviteLink,
+        DateTime expiresAtUtc,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.StaffInvite;
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            templateAlias = options.Value.Resend.Templates.ForgotPassword;
+        }
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("StaffInvite template alias is not configured.");
+        }
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = $"You're invited to join {organizationName} on AutVent",
+            TemplateAlias = templateAlias,
+            ExpiresAtUtc = expiresAtUtc,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = fullName.Split(' ')[0],
+                ["organizationName"] = organizationName,
+                ["inviteLink"] = inviteLink,
+                ["resetLink"] = inviteLink,
+                ["year"] = expiresAtUtc.Year
+            }
+        };
+    }
+
     public static EmailMessage ContactSupport(
         string supportEmail,
         string fullName,

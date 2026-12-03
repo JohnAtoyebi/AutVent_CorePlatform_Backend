@@ -22,4 +22,11 @@ public interface INotificationService
 
     /// <summary>Soft-delete / dismiss a single notification.</summary>
     Task<ApiResponse<bool>> DeleteAsync(long userId, long? storeId, long notificationId, CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<NotificationPreferenceResponse>> GetPreferencesAsync(long userId, CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<NotificationPreferenceResponse>> UpdatePreferencesAsync(
+        long userId,
+        UpdateNotificationPreferenceRequest request,
+        CancellationToken cancellationToken = default);
 }
