@@ -369,9 +369,7 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 
-# Deploy secrets (DigitalOcean / VPS)
-deploy/**/.env
-deploy/**/*.pem
+# Local env / secrets
 .env
 .env.*
 !.env.example

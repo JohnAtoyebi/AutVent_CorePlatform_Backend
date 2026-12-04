@@ -27,6 +27,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<Permission> Permissions => Set<Permission>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
+    public DbSet<UserPermission> UserPermissions => Set<UserPermission>();
     public DbSet<Staff> Staff => Set<Staff>();
     public DbSet<StaffStoreAccess> StaffStoreAccess => Set<StaffStoreAccess>();
     public DbSet<SupportRequest> SupportRequests => Set<SupportRequest>();
@@ -89,6 +90,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.City).HasMaxLength(100);
             entity.Property(x => x.State).HasMaxLength(100);
             entity.Property(x => x.Country).HasMaxLength(100);
+            entity.Property(x => x.AccessForce).HasMaxLength(32);
 
             entity.HasOne(x => x.User)
                 .WithMany()
@@ -445,6 +447,21 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.HasIndex(x => new { x.RoleId, x.PermissionId }).IsUnique();
         });
 
+        modelBuilder.Entity<UserPermission>(entity =>
+        {
+            entity.HasOne(x => x.User)
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(x => x.Permission)
+                .WithMany()
+                .HasForeignKey(x => x.PermissionId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(x => new { x.UserId, x.PermissionId }).IsUnique();
+        });
+
         modelBuilder.Entity<Staff>(entity =>
         {
             entity.Property(x => x.FullName).HasMaxLength(200).IsRequired();
@@ -516,7 +533,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
 
         modelBuilder.Entity<SubscriptionPlanDefinition>(entity =>
         {
-            entity.Property(x => x.Plan).HasConversion<string>().HasMaxLength(50).IsRequired();
+            entity.Property(x => x.Plan).HasMaxLength(50).IsRequired();
             entity.Property(x => x.Name).HasMaxLength(100).IsRequired();
             entity.Property(x => x.Description).HasMaxLength(500);
             entity.Property(x => x.MonthlyPrice).HasColumnType("decimal(18,2)");

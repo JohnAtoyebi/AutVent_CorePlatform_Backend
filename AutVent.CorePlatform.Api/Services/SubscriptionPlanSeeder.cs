@@ -46,14 +46,15 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
 
         foreach (var p in plans)
         {
+            var planKey = p.Plan.ToString();
             var exists = unitOfWork.Query<SubscriptionPlanDefinition>()
-                .Any(x => x.Plan == p.Plan);
+                .Any(x => x.Plan == planKey);
 
             if (!exists)
             {
                 await unitOfWork.CreateAsync(new SubscriptionPlanDefinition
                 {
-                    Plan = p.Plan,
+                    Plan = planKey,
                     Name = p.Name,
                     Description = p.Description,
                     MonthlyPrice = p.MonthlyPrice,

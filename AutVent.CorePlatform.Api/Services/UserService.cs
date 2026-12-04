@@ -45,7 +45,8 @@ public sealed class UserService(IUnitOfWork unitOfWork, IAuditLogService auditLo
             ReferralCode = user.ReferralCode,
             IsActive = user.IsActive,
             ProfilePhotoUrl = user.ProfilePhotoUrl,
-            MemberSince = user.DateCreated
+            MemberSince = user.DateCreated,
+            DateSuspended = user.DateSuspended
         };
 
         return ApiResponse<UserProfileResponse>.Ok(response);
@@ -137,7 +138,7 @@ public sealed class UserService(IUnitOfWork unitOfWork, IAuditLogService auditLo
                 [new ApiError("UserNotFound", "No user found for this id", "userId")]);
         }
 
-        if (!string.Equals(user.Password, PasswordHasher.Hash(request.CurrentPassword), StringComparison.Ordinal))
+        if (!PasswordHasher.Verify(user.Password, request.CurrentPassword))
         {
             return ApiResponse<ChangePasswordResponse>.Failed(
                 StatusCodes.Status401Unauthorized,
@@ -180,7 +181,7 @@ public sealed class UserService(IUnitOfWork unitOfWork, IAuditLogService auditLo
                 [new ApiError("UserNotFound", "No user found for this id", "userId")]);
         }
 
-        if (!string.Equals(user.Password, PasswordHasher.Hash(request.CurrentPassword), StringComparison.Ordinal))
+        if (!PasswordHasher.Verify(user.Password, request.CurrentPassword))
         {
             return ApiResponse<ChangeEmailResponse>.Failed(
                 StatusCodes.Status401Unauthorized,

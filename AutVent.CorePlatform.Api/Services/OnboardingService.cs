@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IJwtTokenService jwtTokenService, IAuditLogService auditLogService, INotificationService notificationService) : IOnboardingService
+public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IJwtTokenService jwtTokenService, IAuditLogService auditLogService, INotificationService notificationService, IConfiguration configuration) : IOnboardingService
 {
     private const string SystemActor = "system";
 
@@ -98,7 +98,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
             await unitOfWork.CreateAsync(referralRecord, cancellationToken);
         }
 
-        var otp = await CreateAndTrackOtpAsync(normalizedEmail, cancellationToken);
+        var (otp, plainCode) = await CreateAndTrackOtpAsync(normalizedEmail, cancellationToken);
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -122,7 +122,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
             cancellationToken);
 
         await emailProvider.SendAsync(
-            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, otp.Code, otp.DateExpired, emailOptions),
+            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, plainCode, otp.DateExpired, emailOptions),
             cancellationToken);
 
         var response = new RegisterUserResponse
@@ -184,7 +184,8 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
                 [new ApiError("OtpLocked", "OTP locked after too many attempts", nameof(request.Code))]);
         }
 
-        if (!string.Equals(otp.Code, request.Code, StringComparison.Ordinal))
+        var presented = SecretHasher.Hmac(request.Code.Trim(), OtpPepper());
+        if (!SecretHasher.Equals(otp.Code, presented) && !SecretHasher.Equals(otp.Code, request.Code.Trim()))
         {
             otp.FailedAttempts += 1;
             otp.DateUpdated = now;
@@ -236,7 +237,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
         var refreshToken = new RefreshToken
         {
             UserId = user.Id,
-            Token = rawRefreshToken,
+            Token = SecretHasher.Sha256(rawRefreshToken),
             DateExpired = refreshExpiresAt,
             IsUsed = false,
             IsRevoked = false,
@@ -295,11 +296,11 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
                 [new ApiError("OtpCooldown", $"Wait {resendCooldownSeconds} seconds between OTP requests", nameof(request.EmailAddress))]);
         }
 
-        var otp = await CreateAndTrackOtpAsync(normalizedEmail, cancellationToken);
+        var (otp, plainCode) = await CreateAndTrackOtpAsync(normalizedEmail, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await emailProvider.SendAsync(
-            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, otp.Code, otp.DateExpired, emailOptions),
+            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, plainCode, otp.DateExpired, emailOptions),
             cancellationToken);
 
         var response = new ResendOtpResponse
@@ -311,7 +312,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
         return ApiResponse<ResendOtpResponse>.Ok(response, "If an account needs verification, a new OTP has been sent.");
     }
 
-    private async Task<Otp> CreateAndTrackOtpAsync(string normalizedEmail, CancellationToken cancellationToken)
+    private async Task<(Otp Otp, string PlainCode)> CreateAndTrackOtpAsync(string normalizedEmail, CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
 
@@ -327,9 +328,10 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
             unitOfWork.Update(activeOtp);
         }
 
+        var plainCode = GenerateOtpCode();
         var otp = new Otp
         {
-            Code = GenerateOtpCode(),
+            Code = SecretHasher.Hmac(plainCode, OtpPepper()),
             EmailAddress = normalizedEmail,
             IsExpired = false,
             FailedAttempts = 0,
@@ -340,10 +342,15 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
         };
 
         await unitOfWork.CreateAsync(otp, cancellationToken);
-        return otp;
+        return (otp, plainCode);
     }
 
-    private static string GenerateOtpCode() => Random.Shared.Next(100000, 1000000).ToString();
+    private string OtpPepper() =>
+        configuration["Jwt:Key"]
+        ?? throw new InvalidOperationException("JWT key is required to protect OTP codes.");
+
+    private static string GenerateOtpCode() =>
+        System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 
     private async Task<string> GenerateUniqueReferralCodeAsync(CancellationToken cancellationToken)
     {

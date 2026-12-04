@@ -7,6 +7,8 @@ public interface IAdminBusinessService
 {
     Task<ApiResponse<bool>> ActivateAsync(long id, long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<bool>> DeactivateAsync(long id, long userId, CancellationToken cancellationToken = default);
+    Task<ApiResponse<bool>> UpdateModulesAsync(long id, UpdateBusinessModulesRequest request, long userId, CancellationToken cancellationToken = default);
+    Task<ApiResponse<bool>> UpdateAccessAsync(long id, UpdateBusinessAccessRequest request, long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<BusinessOverviewResponse>> GetOverviewAsync(CancellationToken cancellationToken = default);
     Task<ApiResponse<PagedResponse<BusinessStoreResponse>>> GetStoresAsync(long businessId, PagedQueryRequest request, long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<PagedResponse<BusinessProductResponse>>> GetProductsAsync(long businessId, PagedQueryRequest request, long userId, CancellationToken cancellationToken = default);
@@ -25,4 +27,9 @@ public interface IAdminBusinessService
     /// Get MRR analytics for dashboard with plan breakdown and optional date range filtering
     /// </summary>
     Task<ApiResponse<MrrAnalyticsDashboardResponse>> GetMrrAnalyticsDashboardAsync(DashboardAnalyticsRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Daily growth series (workspaces, users, waitlist) for overview charts.
+    /// </summary>
+    Task<ApiResponse<GrowthAnalyticsDashboardResponse>> GetGrowthAnalyticsDashboardAsync(DashboardAnalyticsRequest request, CancellationToken cancellationToken = default);
 }

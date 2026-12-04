@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
@@ -136,7 +137,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 FullName = user.FullName.Trim(),
                 EmailAddress = user.EmailAddress.Trim().ToLowerInvariant(),
                 PhoneNumber = user.PhoneNumber?.Trim(),
-                BusinessId = business.Id,
+                Business = business,
                 RoleId = ownerRole.Id,
                 UserId = user.Id,
                 HasAccessToAllStores = true,
@@ -153,7 +154,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             cancellationToken);
 
         var starterPlan = await unitOfWork.Query<SubscriptionPlanDefinition>()
-            .FirstAsync(x => x.Plan == SubscriptionPlan.Starter, cancellationToken);
+            .FirstAsync(x => x.Plan == nameof(SubscriptionPlan.Starter), cancellationToken);
 
         var subscription = new BusinessSubscription
         {
@@ -420,6 +421,9 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 State = x.State,
                 Country = x.Country,
                 IsActive = x.IsActive,
+                DateSuspended = x.DateSuspended,
+                EnabledModules = BusinessModulesJson.Deserialize(x.EnabledModulesJson),
+                AccessForce = x.AccessForce,
                 Owner = new UserProfileResponse
                 {
                     Id = x.User.Id,
@@ -429,7 +433,8 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                     ReferralCode = x.User.ReferralCode,
                     IsActive = x.User.IsActive,
                     ProfilePhotoUrl = x.User.ProfilePhotoUrl,
-                    MemberSince = x.User.DateCreated
+                    MemberSince = x.User.DateCreated,
+                    DateSuspended = x.User.DateSuspended
                 }
             })
             .ToListAsync(cancellationToken);
@@ -464,6 +469,9 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             State = business.State,
             Country = business.Country,
             IsActive = business.IsActive,
+            DateSuspended = business.DateSuspended,
+            EnabledModules = BusinessModulesJson.Deserialize(business.EnabledModulesJson),
+            AccessForce = business.AccessForce,
             Owner = business.User is null ? null : new UserProfileResponse
             {
                 Id = business.User.Id,
@@ -473,7 +481,8 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 ReferralCode = business.User.ReferralCode,
                 IsActive = business.User.IsActive,
                 ProfilePhotoUrl = business.User.ProfilePhotoUrl,
-                MemberSince = business.User.DateCreated
+                MemberSince = business.User.DateCreated,
+                DateSuspended = business.User.DateSuspended
             }
         };
     }
@@ -493,6 +502,9 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
         City = business.City,
         State = business.State,
         Country = business.Country,
-        IsActive = business.IsActive
+        IsActive = business.IsActive,
+        DateSuspended = business.DateSuspended,
+        EnabledModules = BusinessModulesJson.Deserialize(business.EnabledModulesJson),
+        AccessForce = business.AccessForce
     };
 }

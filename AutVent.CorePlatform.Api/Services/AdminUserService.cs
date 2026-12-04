@@ -91,7 +91,8 @@ public sealed class AdminUserService(
                 ReferralCode = x.ReferralCode,
                 IsActive = x.IsActive,
                 ProfilePhotoUrl = x.ProfilePhotoUrl,
-                MemberSince = x.DateCreated
+                MemberSince = x.DateCreated,
+                DateSuspended = x.DateSuspended
             })
             .ToListAsync(cancellationToken);
 
@@ -135,6 +136,7 @@ public sealed class AdminUserService(
         }
 
         user.IsActive = true;
+        user.DateSuspended = null;
         user.UpdatedBy = SystemActor;
         user.DateUpdated = DateTime.UtcNow;
 
@@ -191,10 +193,12 @@ public sealed class AdminUserService(
         }
 
         user.IsActive = false;
+        user.DateSuspended = DateTime.UtcNow;
         user.UpdatedBy = SystemActor;
         user.DateUpdated = DateTime.UtcNow;
 
         unitOfWork.Update(user);
+        await RefreshTokenRevocation.RevokeAllForUserAsync(unitOfWork, user.Id, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await auditLogService.LogAsync(

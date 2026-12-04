@@ -20,5 +20,11 @@ public class Business : BaseEntity
     public User User { get; set; } = null!;
     public long BusinessIndustryId { get; set; }
     public virtual BusinessIndustry BusinessIndustry { get; set; } = null!;
+    /// <summary>UTC time the business was suspended; null when active.</summary>
+    public DateTime? DateSuspended { get; set; }
+    /// <summary>JSON array of enabled module keys; null means use vertical defaults.</summary>
+    public string? EnabledModulesJson { get; set; }
+    /// <summary>inherit | trial | active | locked — admin access force for the merchant.</summary>
+    public string? AccessForce { get; set; }
     public virtual ICollection<Store> Stores { get; set; } = [];
 }

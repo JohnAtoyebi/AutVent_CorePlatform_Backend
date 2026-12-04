@@ -38,12 +38,21 @@ public sealed class AdminUserSeeder(IUnitOfWork unitOfWork, IConfiguration confi
             return;
         }
 
+        var adminPhone = configuration["AdminSeed:Phone"]?.Trim() ?? "08000000000";
+        var phoneTaken = await unitOfWork.Query<User>()
+            .AnyAsync(x => x.PhoneNumber == adminPhone, cancellationToken);
+        if (phoneTaken)
+        {
+            throw new InvalidOperationException(
+                $"AdminSeed:Phone is already used by another user. Set a unique AdminSeed:Phone to seed admin '{adminEmail}'.");
+        }
+
         var now = DateTime.UtcNow;
         var adminUser = new User
         {
             FullName = "System Admin",
             EmailAddress = adminEmail,
-            PhoneNumber = configuration["AdminSeed:Phone"] ?? "08000000000",
+            PhoneNumber = adminPhone,
             Password = PasswordHasher.Hash(adminPassword),
             IsEmailVerified = true,
             IsActive = true,

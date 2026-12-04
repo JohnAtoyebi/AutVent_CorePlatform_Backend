@@ -30,6 +30,9 @@ public static class DependencyInjection
         services.AddScoped<IPermissionAccessService, PermissionAccessService>();
         services.AddScoped<IOrgService, OrgService>();
         services.AddScoped<IAdminBusinessService, AdminBusinessService>();
+        services.AddScoped<IAdminWorkspaceService, AdminWorkspaceService>();
+        services.AddScoped<IAdminOperatorService, AdminOperatorService>();
+        services.AddScoped<IAdminMerchantService, AdminMerchantService>();
         services.AddScoped<IStoreService, StoreService>();
         services.AddScoped<IBankAccountService, BankAccountService>();
         services.AddScoped<IProductService, ProductService>();

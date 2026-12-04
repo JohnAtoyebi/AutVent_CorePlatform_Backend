@@ -12,45 +12,72 @@ namespace AutVent.CorePlatform.Api.Services;
 public sealed class SupportService(
     IUnitOfWork unitOfWork,
     IEmailProvider emailProvider,
-    IOptions<EmailOptions> emailOptions) : ISupportService
+    IOptions<EmailOptions> emailOptions,
+    ILogger<SupportService> logger) : ISupportService
 {
     public async Task<ApiResponse<string>> ContactAsync(ContactSupportRequest request, CancellationToken cancellationToken = default)
     {
-        var supportEmail = emailOptions.Value.SupportEmail;
+        var fullName = request.FullName.Trim();
+        var email = request.Email.Trim();
+        var message = request.Message.Trim();
 
-        if (string.IsNullOrWhiteSpace(supportEmail))
+        if (string.IsNullOrWhiteSpace(fullName) ||
+            string.IsNullOrWhiteSpace(email) ||
+            string.IsNullOrWhiteSpace(message))
+        {
             return ApiResponse<string>.Failed(
-                StatusCodes.Status503ServiceUnavailable,
-                "Support contact is not configured.");
+                StatusCodes.Status400BadRequest,
+                "Full name, email, and message are required.");
+        }
 
+        // Persist first so admin inbox always receives merchant / public requests,
+        // even when outbound email is misconfigured.
         var supportRequest = new SupportRequest
         {
-            FullName = request.FullName,
-            Email = request.Email,
-            Message = request.Message,
+            FullName = fullName,
+            Email = email,
+            Message = message,
             IsActive = true,
             IsResolved = false,
-            CreatedBy = request.Email,
+            CreatedBy = email,
             DateCreated = DateTime.UtcNow
         };
 
         await unitOfWork.CreateAsync(supportRequest, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        await emailProvider.SendAsync(
-            EmailTemplates.ContactSupport(
-                supportEmail,
-                request.FullName,
-                request.Email,
-                request.Message,
-                emailOptions),
-            cancellationToken);
+        var supportEmail = emailOptions.Value.SupportEmail;
+        if (!string.IsNullOrWhiteSpace(supportEmail))
+        {
+            try
+            {
+                await emailProvider.SendAsync(
+                    EmailTemplates.ContactSupport(
+                        supportEmail,
+                        fullName,
+                        email,
+                        message,
+                        emailOptions),
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Support request {Id} saved but notification email failed", supportRequest.Id);
+            }
+        }
+        else
+        {
+            logger.LogWarning("Support request {Id} saved; SupportEmail is not configured", supportRequest.Id);
+        }
 
         return ApiResponse<string>.Ok("Your message has been received. We will get back to you shortly.");
     }
 
     public async Task<ApiResponse<PagedResponse<SupportRequestResponse>>> GetAllAsync(PagedQueryRequest request, CancellationToken cancellationToken = default)
     {
+        var pageNumber = Math.Max(1, request.PageNumber);
+        var pageSize = Math.Clamp(request.PageSize <= 0 ? 20 : request.PageSize, 1, 100);
+
         var query = unitOfWork.Query<SupportRequest>()
             .Where(x => !x.IsDeleted);
 
@@ -59,7 +86,8 @@ public sealed class SupportService(
             var search = request.Search.Trim().ToLower();
             query = query.Where(x =>
                 x.FullName.ToLower().Contains(search) ||
-                x.Email.ToLower().Contains(search));
+                x.Email.ToLower().Contains(search) ||
+                x.Message.ToLower().Contains(search));
         }
 
         if (request.Filters is not null &&
@@ -78,8 +106,8 @@ public sealed class SupportService(
         };
 
         var items = await query
-            .Skip((request.PageNumber - 1) * request.PageSize)
-            .Take(request.PageSize)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
             .Select(x => new SupportRequestResponse
             {
                 Id = x.Id,
@@ -94,10 +122,10 @@ public sealed class SupportService(
 
         var paged = new PagedResponse<SupportRequestResponse>
         {
-            PageNumber = request.PageNumber,
-            PageSize = request.PageSize,
+            PageNumber = pageNumber,
+            PageSize = pageSize,
             TotalCount = totalCount,
-            TotalPages = (int)Math.Ceiling(totalCount / (double)request.PageSize),
+            TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize),
             Items = items
         };
 

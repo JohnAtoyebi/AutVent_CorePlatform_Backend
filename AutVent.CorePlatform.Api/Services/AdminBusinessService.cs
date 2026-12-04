@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Domain.Entities;
@@ -79,6 +80,7 @@ public sealed class AdminBusinessService(
         }
 
         business.IsActive = true;
+        business.DateSuspended = null;
         business.UpdatedBy = SystemActor;
         business.DateUpdated = DateTime.UtcNow;
 
@@ -137,10 +139,12 @@ public sealed class AdminBusinessService(
         }
 
         business.IsActive = false;
+        business.DateSuspended = DateTime.UtcNow;
         business.UpdatedBy = SystemActor;
         business.DateUpdated = DateTime.UtcNow;
 
         unitOfWork.Update(business);
+        await RefreshTokenRevocation.RevokeAllForUserAsync(unitOfWork, business.UserId, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await auditLogService.LogAsync(
@@ -163,6 +167,108 @@ public sealed class AdminBusinessService(
         }, cancellationToken);
 
         return ApiResponse<bool>.Ok(true, "Business deactivated successfully");
+    }
+
+    public async Task<ApiResponse<bool>> UpdateModulesAsync(
+        long id,
+        UpdateBusinessModulesRequest request,
+        long userId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!accessContext.IsPlatformAdmin)
+        {
+            return ApiResponse<bool>.Failed(
+                StatusCodes.Status403Forbidden,
+                "You do not have access to update modules",
+                [new ApiError("Forbidden", "Only platform admins can update modules", nameof(id))]);
+        }
+
+        var business = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+        if (business is null)
+        {
+            return ApiResponse<bool>.Failed(
+                StatusCodes.Status404NotFound,
+                "Business not found",
+                [new ApiError("BusinessNotFound", "No business found for this id", nameof(id))]);
+        }
+
+        business.EnabledModulesJson = BusinessModulesJson.Serialize(request.EnabledModules ?? []);
+        business.UpdatedBy = SystemActor;
+        business.DateUpdated = DateTime.UtcNow;
+        unitOfWork.Update(business);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await auditLogService.LogAsync(
+            userId,
+            AuditAction.BusinessUpdated,
+            nameof(Business),
+            $"Business '{business.BusinessName}' modules updated.",
+            businessId: business.Id,
+            entityId: business.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<bool>.Ok(true, "Modules updated successfully");
+    }
+
+    public async Task<ApiResponse<bool>> UpdateAccessAsync(
+        long id,
+        UpdateBusinessAccessRequest request,
+        long userId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!accessContext.IsPlatformAdmin)
+        {
+            return ApiResponse<bool>.Failed(
+                StatusCodes.Status403Forbidden,
+                "You do not have access to update access controls",
+                [new ApiError("Forbidden", "Only platform admins can update access", nameof(id))]);
+        }
+
+        var business = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+        if (business is null)
+        {
+            return ApiResponse<bool>.Failed(
+                StatusCodes.Status404NotFound,
+                "Business not found",
+                [new ApiError("BusinessNotFound", "No business found for this id", nameof(id))]);
+        }
+
+        var force = (request.AccessForce ?? "inherit").Trim().ToLowerInvariant();
+        if (force is not ("inherit" or "trial" or "active" or "locked"))
+        {
+            return ApiResponse<bool>.Failed(
+                StatusCodes.Status400BadRequest,
+                "Invalid access force",
+                [new ApiError("InvalidAccessForce", "Use inherit, trial, active, or locked", nameof(request.AccessForce))]);
+        }
+
+        business.AccessForce = force == "inherit" ? null : force;
+
+        if (!string.IsNullOrWhiteSpace(request.OrganizationTypeOverride) &&
+            Enum.TryParse<OrganizationType>(request.OrganizationTypeOverride.Trim(), ignoreCase: true, out var orgType))
+        {
+            business.OrganizationType = orgType;
+        }
+
+        business.UpdatedBy = SystemActor;
+        business.DateUpdated = DateTime.UtcNow;
+        unitOfWork.Update(business);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await auditLogService.LogAsync(
+            userId,
+            AuditAction.BusinessUpdated,
+            nameof(Business),
+            $"Business '{business.BusinessName}' access updated (force={force}).",
+            businessId: business.Id,
+            entityId: business.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<bool>.Ok(true, "Access updated successfully");
     }
 
     public async Task<ApiResponse<PagedResponse<BusinessStoreResponse>>> GetStoresAsync(long businessId, PagedQueryRequest request, long userId, CancellationToken cancellationToken = default)
@@ -488,6 +594,29 @@ public sealed class AdminBusinessService(
             .OrderByDescending(x => x.Mrr)
             .ToList();
 
+        // Prior-period MRR for change % (subscriptions that were active before fromDate).
+        var priorActive = await unitOfWork.Query<BusinessSubscription>()
+            .Include(x => x.SubscriptionPlan)
+            .Where(x =>
+                !x.IsDeleted &&
+                x.Status == SubscriptionStatus.Active &&
+                x.PlanStartDate < fromDate &&
+                (x.PlanEndDate == null || x.PlanEndDate >= fromDate.AddDays(-1)))
+            .ToListAsync(cancellationToken);
+
+        decimal priorMrr = 0;
+        foreach (var subscription in priorActive)
+        {
+            if (subscription.SubscriptionPlan?.MonthlyPrice > 0)
+                priorMrr += subscription.SubscriptionPlan.MonthlyPrice;
+            if (subscription.SubscriptionPlan?.AnnualPrice > 0)
+                priorMrr += subscription.SubscriptionPlan.AnnualPrice / 12;
+        }
+
+        decimal? mrrChange = priorMrr > 0
+            ? Math.Round(((totalMrr - priorMrr) / priorMrr) * 100, 1)
+            : null;
+
         return ApiResponse<MrrAnalyticsDashboardResponse>.Ok(new MrrAnalyticsDashboardResponse
         {
             TotalMrr = Math.Round(totalMrr, 2),
@@ -498,7 +627,96 @@ public sealed class AdminBusinessService(
             CancelledSubscriptions = cancelledSubscriptions,
             MrrByPlan = mrrByPlanList,
             FromDate = fromDate,
-            ToDate = toDate
+            ToDate = toDate,
+            MrrChangePercentage = mrrChange
         }, "MRR analytics retrieved successfully");
+    }
+
+    public async Task<ApiResponse<GrowthAnalyticsDashboardResponse>> GetGrowthAnalyticsDashboardAsync(
+        DashboardAnalyticsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!accessContext.IsPlatformAdmin)
+        {
+            return ApiResponse<GrowthAnalyticsDashboardResponse>.Failed(
+                StatusCodes.Status403Forbidden,
+                "You do not have access to dashboard data",
+                [new ApiError("Forbidden", "Only platform admins can view dashboard data")]);
+        }
+
+        var toDate = request.ToDate ?? DateTime.UtcNow;
+        var fromDate = request.FromDate ?? toDate.AddDays(-13);
+        var fromDay = DateOnly.FromDateTime(fromDate.ToUniversalTime());
+        var toDay = DateOnly.FromDateTime(toDate.ToUniversalTime());
+        if (toDay < fromDay)
+            (fromDay, toDay) = (toDay, fromDay);
+
+        var fromUtc = fromDay.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var toUtcExclusive = toDay.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+
+        var businessDates = await unitOfWork.Query<Business>()
+            .Where(x => !x.IsDeleted && x.DateCreated >= fromUtc && x.DateCreated < toUtcExclusive)
+            .Select(x => x.DateCreated)
+            .ToListAsync(cancellationToken);
+
+        var userDates = await unitOfWork.Query<User>()
+            .Where(x => !x.IsDeleted && x.DateCreated >= fromUtc && x.DateCreated < toUtcExclusive)
+            .Select(x => x.DateCreated)
+            .ToListAsync(cancellationToken);
+
+        var waitlistDates = await unitOfWork.Query<WaitlistEntry>()
+            .Where(x => !x.IsDeleted && x.DateCreated >= fromUtc && x.DateCreated < toUtcExclusive)
+            .Select(x => x.DateCreated)
+            .ToListAsync(cancellationToken);
+
+        var openSupport = await unitOfWork.Query<SupportRequest>()
+            .CountAsync(x => !x.IsDeleted && x.IsActive, cancellationToken);
+
+        var orgTypeCounts = await unitOfWork.Query<Business>()
+            .Where(x => !x.IsDeleted)
+            .GroupBy(x => x.OrganizationType)
+            .Select(g => new { Type = g.Key, Count = g.LongCount() })
+            .ToListAsync(cancellationToken);
+
+        var businessByDay = businessDates
+            .GroupBy(d => DateOnly.FromDateTime(d.ToUniversalTime()))
+            .ToDictionary(g => g.Key, g => (long)g.Count());
+        var userByDay = userDates
+            .GroupBy(d => DateOnly.FromDateTime(d.ToUniversalTime()))
+            .ToDictionary(g => g.Key, g => (long)g.Count());
+        var waitlistByDay = waitlistDates
+            .GroupBy(d => DateOnly.FromDateTime(d.ToUniversalTime()))
+            .ToDictionary(g => g.Key, g => (long)g.Count());
+
+        var days = new List<GrowthDayPoint>();
+        for (var day = fromDay; day <= toDay; day = day.AddDays(1))
+        {
+            days.Add(new GrowthDayPoint
+            {
+                Date = day,
+                NewBusinesses = businessByDay.GetValueOrDefault(day),
+                NewUsers = userByDay.GetValueOrDefault(day),
+                WaitlistJoins = waitlistByDay.GetValueOrDefault(day)
+            });
+        }
+
+        return ApiResponse<GrowthAnalyticsDashboardResponse>.Ok(new GrowthAnalyticsDashboardResponse
+        {
+            FromDate = fromUtc,
+            ToDate = toUtcExclusive.AddTicks(-1),
+            NewBusinessesInPeriod = businessDates.Count,
+            NewUsersInPeriod = userDates.Count,
+            WaitlistJoinsInPeriod = waitlistDates.Count,
+            OpenSupportRequests = openSupport,
+            Days = days,
+            BusinessesByOrganizationType = orgTypeCounts
+                .OrderByDescending(x => x.Count)
+                .Select(x => new OrgTypeCountPoint
+                {
+                    OrganizationType = x.Type.ToString(),
+                    Count = x.Count
+                })
+                .ToList()
+        }, "Growth analytics retrieved successfully");
     }
 }

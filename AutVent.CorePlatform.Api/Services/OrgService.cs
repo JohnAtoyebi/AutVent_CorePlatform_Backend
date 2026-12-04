@@ -792,6 +792,14 @@ public sealed class OrgService(
             return NotFoundEntity<OrgLedgerEntryResponse>("Virtual account");
         }
 
+        if (!bankAccount.IsActive)
+        {
+            return ApiResponse<OrgLedgerEntryResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "Virtual account is inactive",
+                [new ApiError("AccountInactive", "This virtual account has been deactivated", "accountNumber")]);
+        }
+
         var entryType = ResolveInboundLedgerType(bankAccount.SortCode);
         var activityHref = entryType == OrgLedgerEntryType.Dues ? "/dues" : "/giving";
         var activityLabel = entryType == OrgLedgerEntryType.Dues ? "Dues" : "Giving";
