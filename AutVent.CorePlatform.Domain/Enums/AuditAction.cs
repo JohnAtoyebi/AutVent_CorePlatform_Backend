@@ -38,7 +38,7 @@ public enum AuditAction
     JoinLinkCreated = 33,
     JoinLinkUpdated = 34,
     JoinLinkDisabled = 35,
-    JoinLinkPaid = 36,
-    JoinLinkJoined = 37,
+    JoinLinkPaid = 40,
+    JoinLinkJoined = 41,
 }
 
