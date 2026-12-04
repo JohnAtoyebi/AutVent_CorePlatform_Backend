@@ -1,0 +1,95 @@
+using AutVent.CorePlatform.Api.Common.Requests;
+using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Infrastructure;
+using AutVent.CorePlatform.Api.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace AutVent.CorePlatform.Api.Controllers;
+
+/// <summary>Inflows into workspace virtual accounts and payouts to their banks. Needs admin.payouts.</summary>
+[Route("api/admin/reconciliation")]
+[Authorize(Policy = "PlatformAdminOnly")]
+[RequireAdminPermission("admin.payouts")]
+public sealed class AdminReconciliationController(IReconciliationService reconciliationService) : ApiControllerBase
+{
+    [HttpGet("inflows")]
+    [ProducesResponseType(typeof(ApiResponse<InboundTransferListResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetInflows([FromQuery] InboundTransferQuery query, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.GetInflowsAsync(query, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("inflows/{id:long}/assign")]
+    [ProducesResponseType(typeof(ApiResponse<InboundTransferResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AssignInflow(long id, [FromBody] AssignInboundTransferRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.AssignInflowAsync(CurrentUserId, id, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("inflows/{id:long}/ignore")]
+    [ProducesResponseType(typeof(ApiResponse<InboundTransferResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> IgnoreInflow(long id, [FromBody] IgnoreInboundTransferRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.IgnoreInflowAsync(CurrentUserId, id, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("balances")]
+    [ProducesResponseType(typeof(ApiResponse<WorkspaceBalanceListResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetBalances([FromQuery] string? search, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.GetBalancesAsync(search, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("payouts")]
+    [ProducesResponseType(typeof(ApiResponse<PagedResponse<PayoutResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetPayouts([FromQuery] PayoutQuery query, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.GetPayoutsAsync(query, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("banks")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyCollection<BankOptionResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetBanks(CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.GetBanksAsync(cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("payouts/resolve-account")]
+    [ProducesResponseType(typeof(ApiResponse<ResolvedPayoutAccountResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ResolveAccount([FromBody] ResolvePayoutAccountRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.ResolvePayoutAccountAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("payouts")]
+    [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CreatePayout([FromBody] CreatePayoutRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.CreatePayoutAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("payouts/{id:long}/finalize")]
+    [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> FinalizePayout(long id, [FromBody] FinalizePayoutRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.FinalizePayoutAsync(CurrentUserId, id, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("payouts/{id:long}/refresh")]
+    [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RefreshPayout(long id, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.RefreshPayoutAsync(id, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+}

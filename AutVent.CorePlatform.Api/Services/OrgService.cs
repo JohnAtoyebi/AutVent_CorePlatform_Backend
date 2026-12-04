@@ -844,41 +844,95 @@ public sealed class OrgService(
                 [new ApiError("AccountRequired", "Account number is required", "accountNumber")]);
         }
 
+        var reference = NormalizeOptional(request.Reference);
+
+        // Same Paystack reference twice (webhook retry): answer with what we did the first time.
+        if (reference is not null)
+        {
+            var seen = await unitOfWork.Query<InboundTransfer>()
+                .Include(x => x.LedgerEntry)
+                .FirstOrDefaultAsync(x => x.Reference == reference && !x.IsDeleted, cancellationToken);
+            if (seen is not null)
+            {
+                return seen.LedgerEntry is not null
+                    ? ApiResponse<OrgLedgerEntryResponse>.Ok(MapLedger(seen.LedgerEntry), "Transfer already recorded")
+                    : ApiResponse<OrgLedgerEntryResponse>.Ok(null!, "Transfer already logged as unmatched");
+            }
+        }
+
         var bankAccount = await unitOfWork.Query<BusinessBankAccount>()
             .FirstOrDefaultAsync(
                 x => x.AccountNumber == accountNumber && !x.IsDeleted,
                 cancellationToken);
-        if (bankAccount is null)
-        {
-            return NotFoundEntity<OrgLedgerEntryResponse>("Virtual account");
-        }
 
-        if (!bankAccount.IsActive)
+        var occurredAt = request.OccurredAtUtc.HasValue
+            ? DateTime.SpecifyKind(request.OccurredAtUtc.Value, DateTimeKind.Utc)
+            : DateTime.UtcNow;
+        var currency = string.IsNullOrWhiteSpace(request.Currency) ? "NGN" : request.Currency.Trim().ToUpperInvariant();
+        var fee = Math.Clamp(request.Fee, 0m, request.Amount);
+
+        InboundTransfer? log = reference is null
+            ? null
+            : new InboundTransfer
+            {
+                Reference = reference,
+                AccountNumber = accountNumber,
+                Amount = request.Amount,
+                Fee = fee,
+                NetAmount = request.Amount - fee,
+                Currency = currency,
+                ReceivedAtUtc = occurredAt,
+                Channel = NormalizeOptional(request.Channel),
+                SenderName = NormalizeOptional(request.SenderName),
+                SenderBank = NormalizeOptional(request.SenderBank),
+                SenderAccountNumber = NormalizeOptional(request.SenderAccountNumber),
+                IsActive = true,
+                CreatedBy = SystemActor,
+                DateCreated = DateTime.UtcNow,
+            };
+
+        // No live account to put it against: keep it for an admin to assign, and answer 202 so
+        // Paystack stops retrying (a retry can't make it match).
+        if (bankAccount is null || !bankAccount.IsActive)
         {
-            return ApiResponse<OrgLedgerEntryResponse>.Failed(
-                StatusCodes.Status400BadRequest,
-                "Virtual account is inactive",
-                [new ApiError("AccountInactive", "This virtual account has been deactivated", "accountNumber")]);
+            if (log is null)
+            {
+                return bankAccount is null
+                    ? NotFoundEntity<OrgLedgerEntryResponse>("Virtual account")
+                    : ApiResponse<OrgLedgerEntryResponse>.Failed(
+                        StatusCodes.Status400BadRequest,
+                        "Virtual account is inactive",
+                        [new ApiError("AccountInactive", "This virtual account has been deactivated", "accountNumber")]);
+            }
+
+            log.Status = InboundTransferStatus.Unmatched;
+            log.BusinessId = bankAccount?.BusinessId;
+            log.BankAccountId = bankAccount?.Id;
+            log.Note = bankAccount is null
+                ? "No virtual account has this number."
+                : "The virtual account was switched off when the money arrived.";
+            await unitOfWork.CreateAsync(log, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            return new ApiResponse<OrgLedgerEntryResponse>
+            {
+                Success = true,
+                StatusCode = StatusCodes.Status202Accepted,
+                Message = "Transfer logged as unmatched for review",
+            };
         }
 
         var entryType = ResolveInboundLedgerType(bankAccount.SortCode);
-        var activityHref = entryType == OrgLedgerEntryType.Dues ? "/dues" : "/giving";
-        var activityLabel = entryType == OrgLedgerEntryType.Dues ? "Dues" : "Giving";
+        var (activityHref, activityLabel) = InboundActivity(entryType);
 
-        var reference = NormalizeOptional(request.Reference);
-        if (!string.IsNullOrWhiteSpace(reference))
+        // Transfers from before the log existed were only de-duplicated on the ledger.
+        if (reference is not null && log is null)
         {
             var existing = await unitOfWork.Query<OrgLedgerEntry>()
                 .FirstOrDefaultAsync(
-                    x =>
-                        x.BusinessId == bankAccount.BusinessId &&
-                        !x.IsDeleted &&
-                        x.Reference == reference,
+                    x => x.BusinessId == bankAccount.BusinessId && !x.IsDeleted && x.Reference == reference,
                     cancellationToken);
             if (existing is not null)
-            {
                 return ApiResponse<OrgLedgerEntryResponse>.Ok(MapLedger(existing), $"{activityLabel} already recorded");
-            }
         }
 
         var entity = new OrgLedgerEntry
@@ -886,10 +940,8 @@ public sealed class OrgService(
             BusinessId = bankAccount.BusinessId,
             EntryType = entryType,
             Amount = request.Amount,
-            Currency = string.IsNullOrWhiteSpace(request.Currency) ? "NGN" : request.Currency.Trim().ToUpperInvariant(),
-            OccurredAtUtc = request.OccurredAtUtc.HasValue
-                ? DateTime.SpecifyKind(request.OccurredAtUtc.Value, DateTimeKind.Utc)
-                : DateTime.UtcNow,
+            Currency = currency,
+            OccurredAtUtc = occurredAt,
             UnitId = bankAccount.UnitId,
             EventId = bankAccount.EventId,
             Reference = reference ?? $"Paystack {accountNumber}",
@@ -900,6 +952,16 @@ public sealed class OrgService(
             DateCreated = DateTime.UtcNow
         };
         await unitOfWork.CreateAsync(entity, cancellationToken);
+
+        if (log is not null)
+        {
+            log.Status = InboundTransferStatus.Matched;
+            log.BusinessId = bankAccount.BusinessId;
+            log.BankAccountId = bankAccount.Id;
+            log.LedgerEntry = entity;
+            await unitOfWork.CreateAsync(log, cancellationToken);
+        }
+
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         var ownerUserId = await unitOfWork.Query<Business>()
@@ -920,15 +982,25 @@ public sealed class OrgService(
         return ApiResponse<OrgLedgerEntryResponse>.Created(MapLedger(entity), $"Inbound {activityLabel.ToLowerInvariant()} recorded");
     }
 
-    private static OrgLedgerEntryType ResolveInboundLedgerType(string? sortCode)
+    /// <summary>The page and label a virtual-account transfer shows under, by ledger type.</summary>
+    internal static (string Href, string Label) InboundActivity(OrgLedgerEntryType type) => type switch
+    {
+        OrgLedgerEntryType.Dues => ("/dues", "Dues"),
+        OrgLedgerEntryType.Donation => ("/donations", "Donation"),
+        OrgLedgerEntryType.Contribution => ("/contributions", "Contribution"),
+        _ => ("/giving", "Giving"),
+    };
+
+    internal static OrgLedgerEntryType ResolveInboundLedgerType(string? sortCode)
     {
         var sort = (sortCode ?? string.Empty).Trim().ToLowerInvariant();
-        if (sort is "paystack-dva-dues")
+        return sort switch
         {
-            return OrgLedgerEntryType.Dues;
-        }
-
-        return OrgLedgerEntryType.Giving;
+            "paystack-dva-dues" => OrgLedgerEntryType.Dues,
+            "paystack-dva-donation" => OrgLedgerEntryType.Donation,
+            "paystack-dva-contribution" => OrgLedgerEntryType.Contribution,
+            _ => OrgLedgerEntryType.Giving,
+        };
     }
 
     public async Task<ApiResponse<OrgLedgerEntryResponse>> UpdateLedgerEntryAsync(

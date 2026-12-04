@@ -30,5 +30,10 @@ public enum AuditAction
     TrialCouponRedeemed = 25,
     TwoFactorEnabled = 26,
     TwoFactorDisabled = 27,
+    PayoutRequested = 28,
+    PayoutCompleted = 29,
+    PayoutFailed = 30,
+    InboundTransferAssigned = 31,
+    InboundTransferIgnored = 32,
 }
 

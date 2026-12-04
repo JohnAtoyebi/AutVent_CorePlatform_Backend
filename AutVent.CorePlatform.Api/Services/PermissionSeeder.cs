@@ -54,6 +54,7 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
         ("admin.support",               "Manage support inbox",                             "ControlPlane"),
         ("admin.operators",             "Invite and manage operators",                      "ControlPlane"),
         ("admin.merchants",             "Provision merchants",                              "ControlPlane"),
+        ("admin.payouts",               "Reconcile inflows and send payouts",               "ControlPlane"),
     ];
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)

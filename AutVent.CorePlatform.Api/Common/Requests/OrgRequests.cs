@@ -202,6 +202,22 @@ public sealed class InboundGivingRequest
     public string? Notes { get; init; }
 
     public DateTime? OccurredAtUtc { get; init; }
+
+    /// <summary>Paystack's fee for this transfer (naira, not kobo). Zero when not sent.</summary>
+    [Range(0, double.MaxValue)]
+    public decimal Fee { get; init; }
+
+    [MaxLength(50)]
+    public string? Channel { get; init; }
+
+    [MaxLength(200)]
+    public string? SenderName { get; init; }
+
+    [MaxLength(200)]
+    public string? SenderBank { get; init; }
+
+    [MaxLength(30)]
+    public string? SenderAccountNumber { get; init; }
 }
 
 public sealed class UpdateOrgLedgerEntryRequest

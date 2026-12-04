@@ -21,6 +21,8 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<SignInChallenge> SignInChallenges => Set<SignInChallenge>();
+    public DbSet<InboundTransfer> InboundTransfers => Set<InboundTransfer>();
+    public DbSet<OrgPayout> OrgPayouts => Set<OrgPayout>();
     public DbSet<ReferralRecord> ReferralRecords => Set<ReferralRecord>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
@@ -394,6 +396,48 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
                 .WithMany()
                 .HasForeignKey(x => x.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<InboundTransfer>(entity =>
+        {
+            entity.Property(x => x.Reference).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.AccountNumber).HasMaxLength(30).IsRequired();
+            entity.Property(x => x.Amount).HasColumnType("decimal(18,2)");
+            entity.Property(x => x.Fee).HasColumnType("decimal(18,2)");
+            entity.Property(x => x.NetAmount).HasColumnType("decimal(18,2)");
+            entity.Property(x => x.Currency).HasMaxLength(10).IsRequired();
+            entity.Property(x => x.Channel).HasMaxLength(50);
+            entity.Property(x => x.SenderName).HasMaxLength(200);
+            entity.Property(x => x.SenderBank).HasMaxLength(200);
+            entity.Property(x => x.SenderAccountNumber).HasMaxLength(30);
+            entity.Property(x => x.Note).HasMaxLength(500);
+            entity.HasIndex(x => x.Reference).IsUnique();
+            entity.HasIndex(x => new { x.Status, x.ReceivedAtUtc });
+            entity.HasIndex(x => x.BusinessId);
+
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.BankAccount).WithMany().HasForeignKey(x => x.BankAccountId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.LedgerEntry).WithMany().HasForeignKey(x => x.LedgerEntryId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrgPayout>(entity =>
+        {
+            entity.Property(x => x.BankName).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.BankCode).HasMaxLength(20).IsRequired();
+            entity.Property(x => x.AccountNumber).HasMaxLength(30).IsRequired();
+            entity.Property(x => x.AccountName).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Amount).HasColumnType("decimal(18,2)");
+            entity.Property(x => x.Currency).HasMaxLength(10).IsRequired();
+            entity.Property(x => x.Reference).HasMaxLength(60).IsRequired();
+            entity.Property(x => x.RecipientCode).HasMaxLength(60);
+            entity.Property(x => x.TransferCode).HasMaxLength(60);
+            entity.Property(x => x.FailureReason).HasMaxLength(500);
+            entity.Property(x => x.Note).HasMaxLength(500);
+            entity.HasIndex(x => x.Reference).IsUnique();
+            entity.HasIndex(x => new { x.BusinessId, x.Status });
+
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.BankAccount).WithMany().HasForeignKey(x => x.BankAccountId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<StockTransfer>(entity =>

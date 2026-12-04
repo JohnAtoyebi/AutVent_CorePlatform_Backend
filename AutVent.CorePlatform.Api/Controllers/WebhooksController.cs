@@ -10,6 +10,7 @@ namespace AutVent.CorePlatform.Api.Controllers;
 public sealed class WebhooksController(
     IOrgService orgService,
     IBillingService billingService,
+    IReconciliationService reconciliationService,
     IConfiguration configuration) : ControllerBase
 {
     /// <summary>
@@ -51,6 +52,25 @@ public sealed class WebhooksController(
         return result.Retry
             ? StatusCode(StatusCodes.Status503ServiceUnavailable, result.Response)
             : StatusCode(result.Response.StatusCode, result.Response);
+    }
+
+    /// <summary>
+    /// A Paystack transfer.success / transfer.failed / transfer.reversed for one of our payouts,
+    /// forwarded by the merchant app. We ask Paystack for the status rather than trusting the body.
+    /// 404 means the reference isn't ours; 503 means try again later.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("payout-status")]
+    public async Task<IActionResult> PayoutStatus(
+        [FromHeader(Name = "X-AutVent-Webhook-Secret")] string? secret,
+        [FromBody] PayoutWebhookRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!SecretMatches(secret))
+            return Unauthorized(new { message = "Invalid webhook secret" });
+
+        var response = await reconciliationService.SyncPayoutFromWebhookAsync(request.Reference, cancellationToken);
+        return StatusCode(response.StatusCode, response);
     }
 
     private bool SecretMatches(string? secret)
