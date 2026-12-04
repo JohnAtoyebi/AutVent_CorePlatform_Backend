@@ -23,7 +23,7 @@ public sealed class RoleSeeder(IUnitOfWork unitOfWork)
         foreach (var (name, description, isDefault) in defaultRoles)
         {
             var exists = unitOfWork.Query<Role>()
-                .Any(x => x.Name.ToLower() == name.ToLower());
+                .Any(x => x.BusinessId == null && x.Name.ToLower() == name.ToLower());
 
             if (!exists)
             {

@@ -44,7 +44,7 @@ public sealed class AdminMerchantService(
         if (existingUser is null)
         {
             var ownerRole = await unitOfWork.Query<Role>()
-                .FirstOrDefaultAsync(r => r.Name.ToLower() == "owner", cancellationToken);
+                .FirstOrDefaultAsync(r => r.Name.ToLower() == "owner" && r.BusinessId == null, cancellationToken);
 
             var generated = string.IsNullOrWhiteSpace(request.Password);
             var password = generated

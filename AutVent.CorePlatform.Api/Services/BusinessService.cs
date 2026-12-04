@@ -129,7 +129,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
         await unitOfWork.CreateAsync(business, cancellationToken);
 
         var ownerRole = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner", cancellationToken);
+            .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner" && x.BusinessId == null, cancellationToken);
         if (ownerRole is not null)
         {
             await unitOfWork.CreateAsync(new Staff

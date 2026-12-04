@@ -56,6 +56,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<TrialCoupon> TrialCoupons => Set<TrialCoupon>();
     public DbSet<TrialCouponRedemption> TrialCouponRedemptions => Set<TrialCouponRedemption>();
     public DbSet<StaffInvite> StaffInvites => Set<StaffInvite>();
+    public DbSet<StaffPermissionRestriction> StaffPermissionRestrictions => Set<StaffPermissionRestriction>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -481,7 +482,26 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.ToTable("Roles");
             entity.Property(x => x.Name).HasMaxLength(100).IsRequired();
             entity.Property(x => x.Description).HasMaxLength(300);
-            entity.HasIndex(x => x.Name).IsUnique();
+            // System role names are unique; each workspace's own role names are unique within it.
+            entity.HasIndex(x => x.Name).IsUnique().HasFilter("\"BusinessId\" IS NULL");
+            entity.HasIndex(x => new { x.BusinessId, x.Name }).IsUnique().HasFilter("\"BusinessId\" IS NOT NULL AND \"IsDeleted\" = false");
+            entity.HasOne(x => x.Business)
+                .WithMany()
+                .HasForeignKey(x => x.BusinessId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<StaffPermissionRestriction>(entity =>
+        {
+            entity.HasIndex(x => new { x.StaffId, x.PermissionId }).IsUnique();
+            entity.HasOne(x => x.Staff)
+                .WithMany()
+                .HasForeignKey(x => x.StaffId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Permission)
+                .WithMany()
+                .HasForeignKey(x => x.PermissionId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Permission>(entity =>

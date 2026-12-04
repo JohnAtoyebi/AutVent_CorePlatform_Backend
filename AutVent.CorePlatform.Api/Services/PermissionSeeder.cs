@@ -88,7 +88,7 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
     private async Task SeedOwnerRolePermissionsAsync(CancellationToken cancellationToken)
     {
         var ownerRole = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Name == "Owner", cancellationToken);
+            .FirstOrDefaultAsync(x => x.Name == "Owner" && x.BusinessId == null, cancellationToken);
 
         if (ownerRole is null) return;
 
@@ -111,7 +111,7 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
         async Task Bind(string roleName, params string[] permissionNames)
         {
             var role = await unitOfWork.Query<Role>()
-                .FirstOrDefaultAsync(x => x.Name == roleName, cancellationToken);
+                .FirstOrDefaultAsync(x => x.Name == roleName && x.BusinessId == null, cancellationToken);
             if (role is null) return;
 
             var ids = adminPerms

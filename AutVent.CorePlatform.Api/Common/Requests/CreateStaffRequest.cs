@@ -58,3 +58,33 @@ public sealed class UpdateRolePermissionsRequest
     [Required]
     public List<long> PermissionIds { get; init; } = [];
 }
+
+public sealed class CreateRoleRequest
+{
+    [Required]
+    [MaxLength(60)]
+    public string Name { get; init; } = string.Empty;
+
+    [MaxLength(300)]
+    public string? Description { get; init; }
+
+    /// <summary>Permissions the role starts with. Empty is fine; add them later.</summary>
+    public List<long>? PermissionIds { get; init; }
+}
+
+public sealed class UpdateRoleRequest
+{
+    [Required]
+    [MaxLength(60)]
+    public string Name { get; init; } = string.Empty;
+
+    [MaxLength(300)]
+    public string? Description { get; init; }
+}
+
+public sealed class SetStaffRestrictionsRequest
+{
+    /// <summary>Every permission to take away from this person. Anything not listed is given back.</summary>
+    [Required]
+    public List<long> PermissionIds { get; init; } = [];
+}

@@ -60,7 +60,7 @@ public sealed class AdminOperatorService(
         }
 
         var roles = await unitOfWork.Query<Role>()
-            .Where(r => !r.IsDeleted && r.IsActive && r.Name.StartsWith("BackOffice"))
+            .Where(r => !r.IsDeleted && r.IsActive && r.BusinessId == null && r.Name.StartsWith("BackOffice"))
             .OrderBy(r => r.Name)
             .ToListAsync(cancellationToken);
 
@@ -318,12 +318,12 @@ public sealed class AdminOperatorService(
         {
             return await unitOfWork.Query<Role>()
                 .FirstOrDefaultAsync(
-                    r => r.Id == id && !r.IsDeleted && r.IsActive && r.Name.StartsWith("BackOffice"),
+                    r => r.Id == id && !r.IsDeleted && r.IsActive && r.BusinessId == null && r.Name.StartsWith("BackOffice"),
                     cancellationToken);
         }
 
         return await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(r => r.Name == DefaultOperatorRoleName && !r.IsDeleted, cancellationToken);
+            .FirstOrDefaultAsync(r => r.Name == DefaultOperatorRoleName && r.BusinessId == null && !r.IsDeleted, cancellationToken);
     }
 
     private async Task ReplaceUserPermissionsAsync(

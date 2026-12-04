@@ -35,5 +35,10 @@ public enum AuditAction
     PayoutFailed = 30,
     InboundTransferAssigned = 31,
     InboundTransferIgnored = 32,
+    // 33-35 are kept for invite links.
+    RoleCreated = 36,
+    RoleUpdated = 37,
+    RoleDeleted = 38,
+    StaffPermissionsRestricted = 39,
 }
 
