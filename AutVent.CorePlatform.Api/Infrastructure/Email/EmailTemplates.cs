@@ -8,6 +8,44 @@ namespace AutVent.CorePlatform.Api.Infrastructure.Email;
 
 public static class EmailTemplates
 {
+    /// <summary>The code asked for at sign-in when two-step sign-in is on.</summary>
+    public static EmailMessage SignInCode(
+        string toEmail,
+        string fullName,
+        string code,
+        DateTime expiresAtUtc,
+        IOptions<EmailOptions> options)
+    {
+        var templates = options.Value.Resend.Templates;
+        // Falls back to the verification-code template until a dedicated one exists.
+        var templateAlias = string.IsNullOrWhiteSpace(templates.SignInCode)
+            ? templates.OtpVerification
+            : templates.SignInCode;
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("SignInCode template alias is not configured.");
+        }
+
+        var expiryMinutes = (int)Math.Ceiling((expiresAtUtc - DateTime.UtcNow).TotalMinutes);
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = $"{code} is your AutVent sign-in code",
+            TemplateAlias = templateAlias,
+            ExpiresAtUtc = expiresAtUtc,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = fullName.Split(' ')[0],
+                ["code"] = code,
+                ["otp"] = code,
+                ["expiryMinutes"] = expiryMinutes,
+                ["year"] = expiresAtUtc.Year
+            }
+        };
+    }
+
     public static EmailMessage OtpVerification(
         string toEmail,
         string fullName,

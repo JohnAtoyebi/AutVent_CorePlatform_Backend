@@ -24,6 +24,27 @@ public class AuthenticationController(IAuthenticationService authenticationServi
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>Second sign-in step: the challenge token from sign-in plus the emailed code.</summary>
+    [HttpPost("verify-two-factor")]
+    [ProducesResponseType(typeof(ApiResponse<SignInResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<SignInResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<SignInResponse>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiResponse<SignInResponse>), StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> VerifyTwoFactor([FromBody] VerifyTwoFactorRequest request, CancellationToken cancellationToken)
+    {
+        var response = await authenticationService.VerifyTwoFactorAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("resend-two-factor")]
+    [ProducesResponseType(typeof(ApiResponse<ResendTwoFactorResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<ResendTwoFactorResponse>), StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> ResendTwoFactor([FromBody] ResendTwoFactorRequest request, CancellationToken cancellationToken)
+    {
+        var response = await authenticationService.ResendTwoFactorAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpPost("send-reset-link")]
     [ProducesResponseType(typeof(ApiResponse<ForgotPasswordResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> SendResetLink([FromBody] ForgotPasswordRequest request, CancellationToken cancellationToken)

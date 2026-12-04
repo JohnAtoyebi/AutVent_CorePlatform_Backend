@@ -11,4 +11,5 @@ public sealed class UserProfileResponse
     public string? ProfilePhotoUrl { get; init; }
     public DateTimeOffset MemberSince { get; init; }
     public DateTime? DateSuspended { get; init; }
+    public bool TwoFactorEnabled { get; init; }
 }

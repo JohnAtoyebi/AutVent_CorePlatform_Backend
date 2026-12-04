@@ -52,6 +52,16 @@ public class UserController(
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>Turns the emailed sign-in code on or off. Turning it off needs the current password.</summary>
+    [HttpPut("me/two-factor")]
+    [ProducesResponseType(typeof(ApiResponse<TwoFactorSettingResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<TwoFactorSettingResponse>), StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> SetTwoFactor([FromBody] UpdateTwoFactorRequest request, CancellationToken cancellationToken)
+    {
+        var response = await userService.SetTwoFactorAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpPut("me/change-email")]
     [ProducesResponseType(typeof(ApiResponse<ChangeEmailResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<ChangeEmailResponse>), StatusCodes.Status401Unauthorized)]

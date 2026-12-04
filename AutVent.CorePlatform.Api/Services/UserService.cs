@@ -46,7 +46,8 @@ public sealed class UserService(IUnitOfWork unitOfWork, IAuditLogService auditLo
             IsActive = user.IsActive,
             ProfilePhotoUrl = user.ProfilePhotoUrl,
             MemberSince = user.DateCreated,
-            DateSuspended = user.DateSuspended
+            DateSuspended = user.DateSuspended,
+            TwoFactorEnabled = user.TwoFactorEnabled
         };
 
         return ApiResponse<UserProfileResponse>.Ok(response);
@@ -164,6 +165,55 @@ public sealed class UserService(IUnitOfWork unitOfWork, IAuditLogService auditLo
         return ApiResponse<ChangePasswordResponse>.Ok(
             new ChangePasswordResponse { UserId = user.Id },
             "Password changed successfully");
+    }
+
+    public async Task<ApiResponse<TwoFactorSettingResponse>> SetTwoFactorAsync(long userId, UpdateTwoFactorRequest request, CancellationToken cancellationToken = default)
+    {
+        var user = await unitOfWork.Query<User>()
+            .FirstOrDefaultAsync(x => x.Id == userId, cancellationToken);
+
+        if (user is null)
+        {
+            return ApiResponse<TwoFactorSettingResponse>.Failed(
+                StatusCodes.Status404NotFound,
+                "User not found",
+                [new ApiError("UserNotFound", "No user found for this id", "userId")]);
+        }
+
+        if (user.TwoFactorEnabled == request.Enabled)
+        {
+            return ApiResponse<TwoFactorSettingResponse>.Ok(
+                new TwoFactorSettingResponse { Enabled = user.TwoFactorEnabled },
+                request.Enabled ? "Two-step sign-in is already on" : "Two-step sign-in is already off");
+        }
+
+        // Turning protection off needs the password, so a borrowed session can't do it quietly.
+        if (!request.Enabled &&
+            (string.IsNullOrEmpty(request.CurrentPassword) || !PasswordHasher.Verify(user.Password, request.CurrentPassword)))
+        {
+            return ApiResponse<TwoFactorSettingResponse>.Failed(
+                StatusCodes.Status401Unauthorized,
+                "That password isn't right",
+                [new ApiError("InvalidPassword", "That password isn't right. Enter your current password to turn this off.", nameof(request.CurrentPassword))]);
+        }
+
+        user.TwoFactorEnabled = request.Enabled;
+        user.UpdatedBy = SystemActor;
+        user.DateUpdated = DateTime.UtcNow;
+        unitOfWork.Update(user);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await auditLogService.LogAsync(
+            userId,
+            request.Enabled ? AuditAction.TwoFactorEnabled : AuditAction.TwoFactorDisabled,
+            nameof(User),
+            $"User '{user.EmailAddress}' turned two-step sign-in {(request.Enabled ? "on" : "off")}.",
+            entityId: userId,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<TwoFactorSettingResponse>.Ok(
+            new TwoFactorSettingResponse { Enabled = user.TwoFactorEnabled },
+            request.Enabled ? "Two-step sign-in is on" : "Two-step sign-in is off");
     }
 
     public async Task<ApiResponse<ChangeEmailResponse>> ChangeEmailAsync(long userId, ChangeEmailRequest request, CancellationToken cancellationToken = default)
