@@ -58,6 +58,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
                 MaxStores = x.MaxStores,
                 MaxStaff = x.MaxStaff,
                 MaxProducts = x.MaxProducts,
+                MaxPeople = x.MaxPeople,
                 IsActive = x.IsActive
             })
             .ToListAsync(cancellationToken);
@@ -89,6 +90,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
                 MaxStores = x.MaxStores,
                 MaxStaff = x.MaxStaff,
                 MaxProducts = x.MaxProducts,
+                MaxPeople = x.MaxPeople,
                 IsActive = x.IsActive
             })
             .FirstOrDefaultAsync(cancellationToken);
@@ -130,6 +132,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
             MaxStores = request.MaxStores,
             MaxStaff = request.MaxStaff,
             MaxProducts = request.MaxProducts,
+            MaxPeople = request.MaxPeople,
             IsActive = request.IsActive,
             CreatedBy = actorUserId.ToString(),
             DateCreated = now
@@ -180,6 +183,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
         entity.MaxStores = request.MaxStores;
         entity.MaxStaff = request.MaxStaff;
         entity.MaxProducts = request.MaxProducts;
+        entity.MaxPeople = request.MaxPeople;
         entity.IsActive = request.IsActive;
         entity.UpdatedBy = actorUserId.ToString();
         entity.DateUpdated = DateTime.UtcNow;
@@ -280,6 +284,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
         MaxStores = x.MaxStores,
         MaxStaff = x.MaxStaff,
         MaxProducts = x.MaxProducts,
+        MaxPeople = x.MaxPeople,
         IsActive = x.IsActive
     };
 }

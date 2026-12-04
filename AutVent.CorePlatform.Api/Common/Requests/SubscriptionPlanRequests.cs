@@ -30,5 +30,8 @@ public sealed class UpsertSubscriptionPlanRequest
     [Range(0, int.MaxValue)]
     public int? MaxProducts { get; init; }
 
+    [Range(0, int.MaxValue)]
+    public int? MaxPeople { get; init; }
+
     public bool IsActive { get; init; } = true;
 }

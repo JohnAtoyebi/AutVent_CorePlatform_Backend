@@ -26,5 +26,7 @@ public class Business : BaseEntity
     public string? EnabledModulesJson { get; set; }
     /// <summary>inherit | trial | active | locked — admin access force for the merchant.</summary>
     public string? AccessForce { get; set; }
+    /// <summary>JSON of which automatic emails go to members (welcome, receipts...); null means defaults.</summary>
+    public string? MemberEmailSettingsJson { get; set; }
     public virtual ICollection<Store> Stores { get; set; } = [];
 }

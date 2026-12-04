@@ -1,4 +1,7 @@
+using System.Globalization;
+using System.Net;
 using AutVent.CorePlatform.Api.Common.Email;
+using AutVent.CorePlatform.Domain.Enums;
 using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Infrastructure.Email;
@@ -64,10 +67,18 @@ public static class EmailTemplates
         };
     }
 
+    /// <summary>
+    /// Sent to the owner when they create their workspace: what they signed up for, when the free
+    /// trial ends, and the first few things to do for their kind of organization.
+    /// </summary>
     public static EmailMessage BusinessWelcome(
         string toEmail,
         string fullName,
         string businessName,
+        OrganizationType organizationType,
+        string planName,
+        DateTime trialEndDateUtc,
+        string dashboardLink,
         IOptions<EmailOptions> options)
     {
         var templateAlias = options.Value.Resend.Templates.BusinessWelcome;
@@ -77,6 +88,35 @@ public static class EmailTemplates
             throw new InvalidOperationException("BusinessWelcome template alias is not configured.");
         }
 
+        var trialDays = Math.Max(1, (int)Math.Round((trialEndDateUtc - DateTime.UtcNow).TotalDays));
+        var steps = organizationType switch
+        {
+            OrganizationType.Church => new[]
+            {
+                "Add your members and workers, or import them from a spreadsheet.",
+                "Set up giving so members can give online and get a receipt.",
+                "Schedule your services and events, then take attendance.",
+            },
+            OrganizationType.Ngo => new[]
+            {
+                "Add your volunteers and the people you serve.",
+                "Record donations and track your programme spending.",
+                "Plan your programmes and events, and assign volunteers.",
+            },
+            OrganizationType.Association => new[]
+            {
+                "Add your members, or import them from a spreadsheet.",
+                "Set up dues so members get reminders and receipts.",
+                "Schedule your meetings and post announcements.",
+            },
+            _ => new[]
+            {
+                "Finish setting up your workspace details.",
+                "Invite your team and choose what each person can see.",
+                "Turn on the modules that match how you work.",
+            },
+        };
+
         return new EmailMessage
         {
             To = toEmail,
@@ -84,12 +124,89 @@ public static class EmailTemplates
             TemplateAlias = templateAlias,
             TemplateVariables = new Dictionary<string, object>
             {
-                ["fullName"] = fullName.Split(' ')[0],
-                // Template copy treats this as the organization / workspace name.
-                ["businessName"] = businessName,
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["businessName"] = Encode(businessName),
+                ["planName"] = Encode(planName),
+                ["trialDays"] = trialDays,
+                ["trialEndDate"] = Encode(FormatDate(trialEndDateUtc)),
+                ["stepsHtml"] = StepsHtml(steps),
+                ["dashboardLink"] = Encode(dashboardLink),
                 ["year"] = DateTime.UtcNow.Year
             }
         };
+    }
+
+    /// <summary>
+    /// Tells the owner their free trial or paid plan now runs longer, whether an admin extended it
+    /// or they redeemed a code.
+    /// </summary>
+    public static EmailMessage SubscriptionExtended(
+        string toEmail,
+        string fullName,
+        string businessName,
+        bool isTrial,
+        string planName,
+        int daysAdded,
+        DateTime newEndDateUtc,
+        string? note,
+        string? couponCode,
+        string billingLink,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.SubscriptionExtended;
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("SubscriptionExtended template alias is not configured.");
+        }
+
+        var heading = isTrial ? "Your free trial has been extended" : "Your plan has been extended";
+        var what = isTrial ? $"free trial of the {planName} plan" : $"{planName} plan";
+        var daysText = daysAdded == 1 ? "1 more day" : $"{daysAdded:N0} more days";
+        var intro = couponCode is not null
+            ? $"Your code {couponCode} worked. {businessName} now has {daysText} on its {what}."
+            : $"Good news: we've given {businessName} {daysText} on its {what}.";
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = heading,
+            TemplateAlias = templateAlias,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["businessName"] = Encode(businessName),
+                ["heading"] = Encode(heading),
+                ["introLine"] = Encode(intro),
+                ["planName"] = Encode(planName),
+                ["daysAdded"] = Encode(daysText),
+                ["newEndDate"] = Encode(FormatDate(newEndDateUtc)),
+                ["noteHtml"] = string.IsNullOrWhiteSpace(note)
+                    ? string.Empty
+                    : "<p class=\"av-body\" style=\"margin:20px 0 0 0;padding:14px 16px;background:#F8FAFC;border-left:3px solid #2563EB;border-radius:6px;font-family:'Inter', Arial, Helvetica, sans-serif;font-size:15px;line-height:24px;color:#334155\">"
+                      + Encode(note.Trim()) + "</p>",
+                ["billingLink"] = Encode(billingLink),
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
+    private static string Encode(string value) => WebUtility.HtmlEncode(value);
+
+    /// <summary>"Friday, 3 January 2027" in West Africa Time.</summary>
+    private static string FormatDate(DateTime utc) =>
+        DateTime.SpecifyKind(utc, DateTimeKind.Utc).AddHours(1).ToString("dddd, d MMMM yyyy", CultureInfo.InvariantCulture);
+
+    private static string StepsHtml(IEnumerable<string> steps)
+    {
+        var rows = steps.Select((step, i) =>
+            "<tr><td valign=\"top\" style=\"padding:8px 12px 8px 0;width:28px\">"
+            + "<span style=\"display:inline-block;width:24px;height:24px;border-radius:12px;background:#EFF6FF;color:#2563EB;font-family:'Inter', Arial, Helvetica, sans-serif;font-size:13px;font-weight:600;line-height:24px;text-align:center\">"
+            + (i + 1) + "</span></td>"
+            + "<td style=\"padding:8px 0;font-family:'Inter', Arial, Helvetica, sans-serif;font-size:15px;line-height:24px;color:#334155\">"
+            + Encode(step) + "</td></tr>");
+        return "<table width=\"100%\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\"><tbody>"
+               + string.Concat(rows) + "</tbody></table>";
     }
 
     public static EmailMessage ForgotPassword(

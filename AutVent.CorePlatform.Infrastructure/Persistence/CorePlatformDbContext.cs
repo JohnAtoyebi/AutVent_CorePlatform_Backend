@@ -49,6 +49,9 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<OrgLedgerEntry> OrgLedgerEntries => Set<OrgLedgerEntry>();
     public DbSet<OrgProject> OrgProjects => Set<OrgProject>();
     public DbSet<OrgAnnouncement> OrgAnnouncements => Set<OrgAnnouncement>();
+    public DbSet<OrgEmailLog> OrgEmailLogs => Set<OrgEmailLog>();
+    public DbSet<TrialCoupon> TrialCoupons => Set<TrialCoupon>();
+    public DbSet<TrialCouponRedemption> TrialCouponRedemptions => Set<TrialCouponRedemption>();
     public DbSet<StaffInvite> StaffInvites => Set<StaffInvite>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
 
@@ -692,6 +695,33 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Body).HasMaxLength(4000).IsRequired();
             entity.HasIndex(x => new { x.BusinessId, x.PublishedAtUtc });
             entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrgEmailLog>(entity =>
+        {
+            entity.Property(x => x.Kind).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.ToEmail).HasMaxLength(256).IsRequired();
+            entity.HasIndex(x => new { x.BusinessId, x.Kind, x.EntityId });
+        });
+
+        modelBuilder.Entity<TrialCoupon>(entity =>
+        {
+            entity.Property(x => x.Code).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(300);
+            entity.HasIndex(x => x.Code).IsUnique();
+        });
+
+        modelBuilder.Entity<TrialCouponRedemption>(entity =>
+        {
+            entity.HasOne(x => x.TrialCoupon)
+                .WithMany(x => x.Redemptions)
+                .HasForeignKey(x => x.TrialCouponId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Business)
+                .WithMany()
+                .HasForeignKey(x => x.BusinessId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.TrialCouponId, x.BusinessId }).IsUnique();
         });
     }
 

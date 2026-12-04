@@ -9,6 +9,7 @@ namespace AutVent.CorePlatform.Api.Controllers;
 [ApiController]
 public sealed class WebhooksController(
     IOrgService orgService,
+    IBillingService billingService,
     IConfiguration configuration) : ControllerBase
 {
     /// <summary>
@@ -22,18 +23,53 @@ public sealed class WebhooksController(
         [FromBody] InboundGivingRequest request,
         CancellationToken cancellationToken)
     {
-        var expected = configuration["Webhook:SharedSecret"]
-            ?? configuration["ORG_WEBHOOK_SECRET"]
-            ?? Environment.GetEnvironmentVariable("ORG_WEBHOOK_SECRET");
-
-        if (string.IsNullOrWhiteSpace(expected) ||
-            string.IsNullOrWhiteSpace(secret) ||
-            !string.Equals(secret, expected, StringComparison.Ordinal))
-        {
+        if (!SecretMatches(secret))
             return Unauthorized(new { message = "Invalid webhook secret" });
-        }
 
         var response = await orgService.RecordInboundGivingByAccountAsync(request, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
+
+    /// <summary>
+    /// A Paystack charge.success for a plan checkout (reference AUTVENT…), forwarded by the merchant app
+    /// after it checked Paystack's signature. Answers 503 when Paystack should send the event again.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("subscription-payment")]
+    public async Task<IActionResult> SubscriptionPayment(
+        [FromHeader(Name = "X-AutVent-Webhook-Secret")] string? secret,
+        [FromBody] SubscriptionPaymentWebhookRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!SecretMatches(secret))
+            return Unauthorized(new { message = "Invalid webhook secret" });
+
+        if (string.IsNullOrWhiteSpace(request.Reference))
+            return BadRequest(new { message = "Reference is required." });
+
+        var result = await billingService.ConfirmPaymentFromWebhookAsync(request.Reference.Trim(), cancellationToken);
+        return result.Retry
+            ? StatusCode(StatusCodes.Status503ServiceUnavailable, result.Response)
+            : StatusCode(result.Response.StatusCode, result.Response);
+    }
+
+    private bool SecretMatches(string? secret)
+    {
+        var expected = configuration["Webhook:SharedSecret"]
+            ?? configuration["ORG_WEBHOOK_SECRET"]
+            ?? Environment.GetEnvironmentVariable("ORG_WEBHOOK_SECRET");
+
+        if (string.IsNullOrWhiteSpace(expected) || string.IsNullOrWhiteSpace(secret))
+            return false;
+
+        // Constant-time compare so the secret can't be guessed from response timing.
+        var a = System.Text.Encoding.UTF8.GetBytes(secret);
+        var b = System.Text.Encoding.UTF8.GetBytes(expected);
+        return a.Length == b.Length && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(a, b);
+    }
+}
+
+public sealed class SubscriptionPaymentWebhookRequest
+{
+    public string Reference { get; set; } = string.Empty;
 }

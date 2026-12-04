@@ -17,6 +17,10 @@ public static class DependencyInjection
         services.AddScoped<IAccessContext, AccessContext>();
         services.AddScoped<IImageService, CloudinaryImageService>();
         services.AddHttpClient(nameof(ResendEmailProvider));
+        services.Configure<AutVent.CorePlatform.Api.Infrastructure.Payments.PaystackOptions>(
+            configuration.GetSection(AutVent.CorePlatform.Api.Infrastructure.Payments.PaystackOptions.SectionName));
+        services.AddHttpClient(nameof(AutVent.CorePlatform.Api.Infrastructure.Payments.PaystackClient), c => c.Timeout = TimeSpan.FromSeconds(20));
+        services.AddScoped<AutVent.CorePlatform.Api.Infrastructure.Payments.IPaystackClient, AutVent.CorePlatform.Api.Infrastructure.Payments.PaystackClient>();
         services.AddTransient<ResendEmailProvider>();
         services.AddScoped<IEmailProvider, EmailProviderFactory>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
@@ -29,9 +33,16 @@ public static class DependencyInjection
         services.AddScoped<IBusinessService, BusinessService>();
         services.AddScoped<IPermissionAccessService, PermissionAccessService>();
         services.AddScoped<IOrgService, OrgService>();
+        services.AddScoped<IOrgEmailService, OrgEmailService>();
+        services.AddSingleton<OrgEmailQueue>();
+        services.AddSingleton<IOrgEmailQueue>(sp => sp.GetRequiredService<OrgEmailQueue>());
+        services.AddHostedService<OrgEmailDispatcher>();
+        services.AddHostedService<OrgEmailScheduler>();
         services.AddScoped<IAdminBusinessService, AdminBusinessService>();
         services.AddScoped<IAdminWorkspaceService, AdminWorkspaceService>();
         services.AddScoped<IAdminOperatorService, AdminOperatorService>();
+        services.AddScoped<IAdminAccessService, AdminAccessService>();
+        services.AddScoped<ISubscriptionExtensionService, SubscriptionExtensionService>();
         services.AddScoped<IAdminMerchantService, AdminMerchantService>();
         services.AddScoped<IStoreService, StoreService>();
         services.AddScoped<IBankAccountService, BankAccountService>();

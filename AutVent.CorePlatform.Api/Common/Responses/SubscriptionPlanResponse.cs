@@ -11,5 +11,6 @@ public sealed class SubscriptionPlanResponse
     public int? MaxStores { get; init; }
     public int? MaxStaff { get; init; }
     public int? MaxProducts { get; init; }
+    public int? MaxPeople { get; init; }
     public bool IsActive { get; init; }
 }

@@ -15,32 +15,35 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
             (
                 Plan: SubscriptionPlan.Starter,
                 Name: "Starter",
-                Description: "Perfect for small businesses just getting started.",
+                Description: "For small organizations getting started.",
                 MonthlyPrice: 0m,
                 AnnualPrice: 0m,
                 MaxStores: 1,
                 MaxStaff: 3,
-                MaxProducts: 100
+                MaxProducts: 100,
+                MaxPeople: 100
             ),
             (
                 Plan: SubscriptionPlan.Growth,
                 Name: "Growth",
-                Description: "For growing businesses that need more power and flexibility.",
+                Description: "For growing organizations with more people and a bigger team.",
                 MonthlyPrice: 29.99m,
                 AnnualPrice: 299.99m,
                 MaxStores: 5,
                 MaxStaff: 15,
-                MaxProducts: 1000
+                MaxProducts: 1000,
+                MaxPeople: 1000
             ),
             (
                 Plan: SubscriptionPlan.Enterprise,
                 Name: "Enterprise",
-                Description: "Unlimited access for large-scale operations.",
+                Description: "Unlimited people and team for large organizations.",
                 MonthlyPrice: 99.99m,
                 AnnualPrice: 999.99m,
                 MaxStores: (int?)null,
                 MaxStaff: (int?)null,
-                MaxProducts: (int?)null
+                MaxProducts: (int?)null,
+                MaxPeople: (int?)null
             )
         };
 
@@ -62,6 +65,7 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
                     MaxStores = p.MaxStores,
                     MaxStaff = p.MaxStaff,
                     MaxProducts = p.MaxProducts,
+                    MaxPeople = p.MaxPeople,
                     IsActive = true,
                     CreatedBy = SystemActor,
                     DateCreated = DateTime.UtcNow

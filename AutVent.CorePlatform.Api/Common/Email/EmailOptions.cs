@@ -5,6 +5,12 @@ public sealed class EmailOptions
     /// <summary>When true, failed sends throw instead of silently logging.</summary>
     public bool FailOnError { get; set; }
 
+    /// <summary>
+    /// Development safety net: when set, every email goes to this address instead of the real
+    /// recipient (e.g. delivered@resend.dev). Leave empty in production.
+    /// </summary>
+    public string? RedirectAllTo { get; set; }
+
     public string Provider { get; init; } = "Resend";
     public string FromAddress { get; init; } = string.Empty;
     public string FromName { get; init; } = string.Empty;
@@ -31,4 +37,11 @@ public sealed class ResendTemplates
     public string StaffInvite { get; init; } = string.Empty;
     public string MerchantCredentials { get; init; } = string.Empty;
     public string OperatorInvite { get; init; } = string.Empty;
+    public string OrgMemberWelcome { get; init; } = "org-member-welcome";
+    public string OrgPaymentReceipt { get; init; } = "org-payment-receipt";
+    public string OrgDuesReminder { get; init; } = "org-dues-reminder";
+    public string OrgEventNotice { get; init; } = "org-event-notice";
+    public string OrgAnnouncement { get; init; } = "org-announcement";
+    public string OrgWeeklySummary { get; init; } = "org-weekly-summary";
+    public string SubscriptionExtended { get; init; } = "subscription-extended";
 }

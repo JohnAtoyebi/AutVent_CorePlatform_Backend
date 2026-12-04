@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Reflection;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Infrastructure;
 using AutVent.CorePlatform.Api.Services;
 using AutVent.CorePlatform.Domain.Enums;
 using AutVent.CorePlatform.Infrastructure.Persistence;
@@ -100,6 +101,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces", "admin.overview", "admin.support")]
     [HttpGet("business")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<CreateBusinessResponse>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetBusinesses([FromQuery] PagedQueryRequest request, CancellationToken cancellationToken)
@@ -109,6 +111,7 @@ public sealed class AdminController(
     }
 
     [Authorize(Policy = "PlatformAdminOnly")]
+    [RequireAdminPermission("admin.overview", "admin.workspaces")]
     [HttpGet("business/overview")]
     [ProducesResponseType(typeof(ApiResponse<BusinessOverviewResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<BusinessOverviewResponse>), StatusCodes.Status403Forbidden)]
@@ -119,6 +122,7 @@ public sealed class AdminController(
     }
 
     [Authorize(Policy = "PlatformAdminOnly")]
+    [RequireAdminPermission("admin.overview")]
     [HttpGet("dashboard/business-summary")]
     [ProducesResponseType(typeof(ApiResponse<BusinessSummaryDashboardResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<BusinessSummaryDashboardResponse>), StatusCodes.Status403Forbidden)]
@@ -129,6 +133,7 @@ public sealed class AdminController(
     }
 
     [Authorize(Policy = "PlatformAdminOnly")]
+    [RequireAdminPermission("admin.overview")]
     [HttpGet("dashboard/users-statistics")]
     [ProducesResponseType(typeof(ApiResponse<UserStatisticsDashboardResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<UserStatisticsDashboardResponse>), StatusCodes.Status403Forbidden)]
@@ -139,6 +144,7 @@ public sealed class AdminController(
     }
 
     [Authorize(Policy = "PlatformAdminOnly")]
+    [RequireAdminPermission("admin.overview")]
     [HttpGet("dashboard/mrr-analytics")]
     [ProducesResponseType(typeof(ApiResponse<MrrAnalyticsDashboardResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<MrrAnalyticsDashboardResponse>), StatusCodes.Status403Forbidden)]
@@ -149,6 +155,7 @@ public sealed class AdminController(
     }
 
     [Authorize(Policy = "PlatformAdminOnly")]
+    [RequireAdminPermission("admin.overview")]
     [HttpGet("dashboard/growth-analytics")]
     [ProducesResponseType(typeof(ApiResponse<GrowthAnalyticsDashboardResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<GrowthAnalyticsDashboardResponse>), StatusCodes.Status403Forbidden)]
@@ -159,6 +166,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces", "admin.support")]
     [HttpGet("business/{id:long}")]
     [ProducesResponseType(typeof(ApiResponse<CreateBusinessResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<CreateBusinessResponse>), StatusCodes.Status404NotFound)]
@@ -169,6 +177,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces")]
     [HttpPut("business/{id:long}")]
     [ProducesResponseType(typeof(ApiResponse<CreateBusinessResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<CreateBusinessResponse>), StatusCodes.Status400BadRequest)]
@@ -180,6 +189,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces")]
     [HttpPatch("business/{id:long}/activate")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
@@ -191,6 +201,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces")]
     [HttpPatch("business/{id:long}/deactivate")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
@@ -202,6 +213,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces")]
     [HttpPatch("business/{id:long}/modules")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status403Forbidden)]
@@ -215,6 +227,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces")]
     [HttpPatch("business/{id:long}/access")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
@@ -229,6 +242,63 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>Give a workspace more time on its free trial or paid plan.</summary>
+    [RequireAdminPermission("admin.workspaces")]
+    [HttpPost("business/{id:long}/subscription/extend")]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionExtensionResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionExtensionResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionExtensionResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ExtendBusinessSubscription(
+        long id,
+        [FromBody] ExtendSubscriptionRequest request,
+        [FromServices] ISubscriptionExtensionService extensions,
+        CancellationToken cancellationToken)
+    {
+        var response = await extensions.ExtendAsync(id, request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [RequireAdminPermission("admin.plans")]
+    [HttpGet("coupons")]
+    [ProducesResponseType(typeof(ApiResponse<List<TrialCouponResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetCoupons(
+        [FromServices] ISubscriptionExtensionService extensions,
+        CancellationToken cancellationToken)
+    {
+        var response = await extensions.ListCouponsAsync(cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [RequireAdminPermission("admin.plans")]
+    [HttpPost("coupons")]
+    [ProducesResponseType(typeof(ApiResponse<TrialCouponResponse>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<TrialCouponResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<TrialCouponResponse>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CreateCoupon(
+        [FromBody] CreateTrialCouponRequest request,
+        [FromServices] ISubscriptionExtensionService extensions,
+        CancellationToken cancellationToken)
+    {
+        var response = await extensions.CreateCouponAsync(request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [RequireAdminPermission("admin.plans")]
+    [HttpPatch("coupons/{id:long}")]
+    [ProducesResponseType(typeof(ApiResponse<TrialCouponResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<TrialCouponResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<TrialCouponResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateCoupon(
+        long id,
+        [FromBody] UpdateTrialCouponRequest request,
+        [FromServices] ISubscriptionExtensionService extensions,
+        CancellationToken cancellationToken)
+    {
+        var response = await extensions.UpdateCouponAsync(id, request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [RequireAdminPermission("admin.workspaces", "admin.support")]
     [HttpGet("business/{businessId:long}/stores")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<BusinessStoreResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<BusinessStoreResponse>>), StatusCodes.Status403Forbidden)]
@@ -239,6 +309,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces", "admin.support")]
     [HttpGet("business/{businessId:long}/products")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<BusinessProductResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<BusinessProductResponse>>), StatusCodes.Status403Forbidden)]
@@ -250,6 +321,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces", "admin.overview", "admin.support")]
     [HttpGet("billing/transactions")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<BillingTransactionResponse>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetBillingTransactions([FromQuery] PagedQueryRequest request, CancellationToken cancellationToken)
@@ -259,6 +331,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces", "admin.overview", "admin.support")]
     [HttpGet("billing/transactions/{id:long}")]
     [ProducesResponseType(typeof(ApiResponse<BillingTransactionResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<BillingTransactionResponse>), StatusCodes.Status404NotFound)]
@@ -269,6 +342,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces")]
     [HttpPut("billing/transactions/verify")]
     [ProducesResponseType(typeof(ApiResponse<BillingTransactionResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<BillingTransactionResponse>), StatusCodes.Status400BadRequest)]
@@ -281,6 +355,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces", "admin.overview", "admin.support")]
     [HttpGet("billing/businesses/{businessId:long}/subscriptions")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<BusinessSubscriptionResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<BusinessSubscriptionResponse>>), StatusCodes.Status403Forbidden)]
@@ -292,6 +367,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces", "admin.overview", "admin.support")]
     [HttpGet("billing/businesses/{businessId:long}/subscription")]
     [ProducesResponseType(typeof(ApiResponse<BusinessSubscriptionResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<BusinessSubscriptionResponse>), StatusCodes.Status403Forbidden)]
@@ -303,6 +379,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces", "admin.overview", "admin.support")]
     [HttpGet("billing/businesses/{businessId:long}/subscriptions/active")]
     [ProducesResponseType(typeof(ApiResponse<BusinessSubscriptionResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<BusinessSubscriptionResponse>), StatusCodes.Status403Forbidden)]
@@ -313,6 +390,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.users", "admin.overview")]
     [HttpGet("users/overview")]
     [ProducesResponseType(typeof(ApiResponse<UserOverviewResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<UserOverviewResponse>), StatusCodes.Status403Forbidden)]
@@ -322,6 +400,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.users", "admin.support")]
     [HttpGet("users")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<UserProfileResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<UserProfileResponse>>), StatusCodes.Status403Forbidden)]
@@ -331,6 +410,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.users")]
     [HttpPatch("users/{id:long}/activate")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
@@ -342,6 +422,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.users")]
     [HttpPatch("users/{id:long}/deactivate")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
@@ -350,6 +431,17 @@ public sealed class AdminController(
     public async Task<IActionResult> DeactivateUser(long id, CancellationToken cancellationToken)
     {
         var response = await adminUserService.DeactivateAsync(id, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>The signed-in operator's admin sections, so the admin app can show only what they may use.</summary>
+    [Authorize]
+    [HttpGet("me/access")]
+    [ProducesResponseType(typeof(ApiResponse<AdminAccessResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMyAccess([FromServices] IAdminAccessService adminAccessService, CancellationToken cancellationToken)
+    {
+        var access = await adminAccessService.GetAccessAsync(CurrentUserId, cancellationToken);
+        var response = ApiResponse<AdminAccessResponse>.Ok(access);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -1014,6 +1106,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces", "admin.support")]
     [HttpGet("business/{businessId:long}/bank-accounts")]
     [ProducesResponseType(typeof(ApiResponse<IList<BankAccountResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<IList<BankAccountResponse>>), StatusCodes.Status403Forbidden)]
@@ -1024,6 +1117,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces")]
     [HttpPatch("bank-accounts/{id:long}/activate")]
     [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status403Forbidden)]
@@ -1034,6 +1128,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces")]
     [HttpPatch("bank-accounts/{id:long}/deactivate")]
     [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<BankAccountResponse>), StatusCodes.Status403Forbidden)]
@@ -1044,6 +1139,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces", "admin.support")]
     [HttpGet("business/{businessId:long}/staff")]
     [ProducesResponseType(typeof(ApiResponse<IList<AdminWorkspaceStaffResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<IList<AdminWorkspaceStaffResponse>>), StatusCodes.Status403Forbidden)]
@@ -1054,6 +1150,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.workspaces")]
     [HttpPatch("business/{businessId:long}/staff/{staffId:long}/status")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status403Forbidden)]
@@ -1064,6 +1161,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.operators")]
     [HttpGet("operators")]
     [ProducesResponseType(typeof(ApiResponse<IList<AdminOperatorResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<IList<AdminOperatorResponse>>), StatusCodes.Status403Forbidden)]
@@ -1073,6 +1171,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.operators")]
     [HttpGet("operators/access-catalog")]
     [ProducesResponseType(typeof(ApiResponse<AdminOperatorAccessCatalogResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<AdminOperatorAccessCatalogResponse>), StatusCodes.Status403Forbidden)]
@@ -1082,6 +1181,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.operators")]
     [HttpPost("operators")]
     [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status409Conflict)]
@@ -1091,6 +1191,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.operators")]
     [HttpPut("operators/{id:long}/access")]
     [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status400BadRequest)]
@@ -1104,6 +1205,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.operators")]
     [HttpPatch("operators/{id:long}/activate")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
@@ -1113,6 +1215,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.operators")]
     [HttpPatch("operators/{id:long}/deactivate")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
@@ -1123,6 +1226,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.merchants")]
     [HttpPost("merchants")]
     [ProducesResponseType(typeof(ApiResponse<ProvisionMerchantResponse>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<ProvisionMerchantResponse>), StatusCodes.Status409Conflict)]
@@ -1132,6 +1236,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.plans", "admin.workspaces", "admin.overview", "admin.support")]
     [HttpGet("subscription-plans")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<SubscriptionPlanResponse>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetSubscriptionPlans([FromQuery] PagedQueryRequest request, CancellationToken cancellationToken)
@@ -1140,6 +1245,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.plans")]
     [HttpGet("subscription-plans/{id:long}")]
     [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status404NotFound)]
@@ -1149,6 +1255,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.plans")]
     [HttpPost("subscription-plans")]
     [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status400BadRequest)]
@@ -1158,6 +1265,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.plans")]
     [HttpPut("subscription-plans/{id:long}")]
     [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status400BadRequest)]
@@ -1168,6 +1276,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.plans")]
     [HttpPatch("subscription-plans/{id:long}/activate")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
@@ -1177,6 +1286,7 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [RequireAdminPermission("admin.plans")]
     [HttpPatch("subscription-plans/{id:long}/deactivate")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
@@ -1347,6 +1457,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.workspaces", "admin.support")]
     [HttpGet("auditlog/business/{businessId:long}")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<AuditLogResponse>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAuditLogsByBusiness(long businessId, [FromQuery] PagedQueryRequest request, CancellationToken cancellationToken)
@@ -1467,6 +1578,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.support")]
     [HttpGet("support")]
     public async Task<IActionResult> GetSupportRequests([FromQuery] PagedQueryRequest request, CancellationToken cancellationToken)
     {
@@ -1485,6 +1597,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.support")]
     [HttpGet("waitlist")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<WaitlistResponse>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetWaitlist([FromQuery] PagedQueryRequest request, CancellationToken cancellationToken)
@@ -1494,6 +1607,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.support")]
     [HttpPatch("waitlist/{id:long}/contacted")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
@@ -1504,6 +1618,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.support")]
     [HttpDelete("waitlist/{id:long}")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]

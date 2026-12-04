@@ -276,6 +276,9 @@ public sealed class CreateOrgAnnouncementRequest
     public DateTime? PublishedAtUtc { get; init; }
 
     public OrgAnnouncementStatus Status { get; init; } = OrgAnnouncementStatus.Published;
+
+    /// <summary>Also email this announcement to members who have an email address.</summary>
+    public bool EmailMembers { get; init; }
 }
 
 public sealed class UpdateOrgAnnouncementRequest
@@ -289,4 +292,7 @@ public sealed class UpdateOrgAnnouncementRequest
     public DateTime? PublishedAtUtc { get; init; }
 
     public OrgAnnouncementStatus Status { get; init; } = OrgAnnouncementStatus.Published;
+
+    /// <summary>Also email this announcement to members who have an email address.</summary>
+    public bool EmailMembers { get; init; }
 }
