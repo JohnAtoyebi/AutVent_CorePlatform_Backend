@@ -32,7 +32,10 @@ public sealed class JwtTokenService(IConfiguration configuration) : IJwtTokenSer
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
 
-        if (!string.IsNullOrWhiteSpace(user.Role?.Name))
+        // Only system roles go in the token. Workspace roles are checked against the database,
+        // and their names are chosen by workspace owners, so they must never read as a
+        // back-office role.
+        if (!string.IsNullOrWhiteSpace(user.Role?.Name) && user.Role.BusinessId is null)
         {
             claims.Add(new Claim(ClaimTypes.Role, user.Role.Name));
         }

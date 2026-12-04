@@ -105,11 +105,52 @@ public class StaffController(IStaffService staffService) : ApiControllerBase
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>What this person can do: their role's permissions, less any restrictions.</summary>
+    [HttpGet("{id:long}/permissions")]
+    [ProducesResponseType(typeof(ApiResponse<StaffPermissionsResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<StaffPermissionsResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetStaffPermissions(long id, CancellationToken cancellationToken)
+    {
+        var response = await staffService.GetStaffPermissionsAsync(id, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>Take permissions away from one person without changing their role.</summary>
+    [HttpPut("{id:long}/permissions/restrictions")]
+    [ProducesResponseType(typeof(ApiResponse<StaffPermissionsResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<StaffPermissionsResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<StaffPermissionsResponse>), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> SetStaffRestrictions(long id, [FromBody] SetStaffRestrictionsRequest request, CancellationToken cancellationToken)
+    {
+        var response = await staffService.SetStaffRestrictionsAsync(id, request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpGet("roles")]
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyCollection<RoleResponse>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetRoles(CancellationToken cancellationToken)
     {
-        var response = await staffService.GetRolesAsync(cancellationToken);
+        var response = await staffService.GetRolesAsync(CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>Permissions a workspace role can be given.</summary>
+    [HttpGet("roles/permissions")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyCollection<PermissionResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAssignablePermissions(CancellationToken cancellationToken)
+    {
+        var response = await staffService.GetAssignablePermissionsAsync(CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("roles")]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CreateRole([FromBody] CreateRoleRequest request, CancellationToken cancellationToken)
+    {
+        var response = await staffService.CreateRoleAsync(request, CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -122,13 +163,32 @@ public class StaffController(IStaffService staffService) : ApiControllerBase
         return StatusCode(response.StatusCode, response);
     }
 
+    [HttpPut("roles/{roleId:long}")]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateRole(long roleId, [FromBody] UpdateRoleRequest request, CancellationToken cancellationToken)
+    {
+        var response = await staffService.UpdateRoleAsync(roleId, request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpDelete("roles/{roleId:long}")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteRole(long roleId, CancellationToken cancellationToken)
+    {
+        var response = await staffService.DeleteRoleAsync(roleId, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpPut("roles/{roleId:long}/permissions")]
-    [ProducesResponseType(typeof(ApiResponse<RoleResponse>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<RoleResponse>), StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(typeof(ApiResponse<RoleResponse>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateRolePermissions(long roleId, [FromBody] UpdateRolePermissionsRequest request, CancellationToken cancellationToken)
     {
-        var response = await staffService.UpdateRolePermissionsAsync(roleId, request, cancellationToken);
+        var response = await staffService.UpdateRolePermissionsAsync(roleId, request, CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

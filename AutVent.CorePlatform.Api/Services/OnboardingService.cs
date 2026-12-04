@@ -67,7 +67,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
         }
 
         var ownerRole = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner", cancellationToken);
+            .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner" && x.BusinessId == null, cancellationToken);
 
         var user = new User
         {

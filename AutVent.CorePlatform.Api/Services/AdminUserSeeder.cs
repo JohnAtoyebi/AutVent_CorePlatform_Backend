@@ -12,7 +12,7 @@ public sealed class AdminUserSeeder(IUnitOfWork unitOfWork, IConfiguration confi
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
         var adminRole = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Name == "BackOfficeAdmin", cancellationToken);
+            .FirstOrDefaultAsync(x => x.Name == "BackOfficeAdmin" && x.BusinessId == null, cancellationToken);
 
         if (adminRole is null)
         {
