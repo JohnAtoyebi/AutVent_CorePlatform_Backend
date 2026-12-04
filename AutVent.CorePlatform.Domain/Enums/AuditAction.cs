@@ -35,5 +35,10 @@ public enum AuditAction
     PayoutFailed = 30,
     InboundTransferAssigned = 31,
     InboundTransferIgnored = 32,
+    JoinLinkCreated = 33,
+    JoinLinkUpdated = 34,
+    JoinLinkDisabled = 35,
+    JoinLinkPaid = 36,
+    JoinLinkJoined = 37,
 }
 

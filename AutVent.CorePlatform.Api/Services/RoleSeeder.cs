@@ -15,6 +15,8 @@ public sealed class RoleSeeder(IUnitOfWork unitOfWork)
             ("Admin", "Manages store operations, staff, and configurations", true),
             ("Staff", "Handles day-to-day store activities such as sales and inventory", true),
             ("Viewer", "Read-only access to store data and reports", true),
+            // People who joined with a workspace join link: a login, but no access to workspace records.
+            ("Member", "Joined with a workspace link; can sign in but sees no workspace records", false),
             ("BackOfficeAdmin", "Full AutVent control-plane access", false),
             ("BackOfficeSupport", "Support and tenant operations without operator management", false),
             ("BackOfficeAnalyst", "Read-focused control-plane access for reporting", false)

@@ -37,6 +37,9 @@ public interface IPaystackClient
     /// <summary>GET /transaction/verify/{reference}. Null when Paystack has no such transaction.</summary>
     Task<PaystackTransaction?> VerifyTransactionAsync(string reference, CancellationToken cancellationToken = default);
 
+    /// <summary>POST /transaction/initialize. Returns the checkout URL to send the payer to. Amount in kobo.</summary>
+    Task<string> InitializeTransactionAsync(string email, long amountMinor, string reference, string callbackUrl, IDictionary<string, string>? metadata = null, CancellationToken cancellationToken = default);
+
     /// <summary>True for an sk_live_ key: transfers would move real money.</summary>
     bool IsLiveMode { get; }
 
@@ -98,6 +101,23 @@ public sealed class PaystackClient(IHttpClientFactory httpClientFactory, Microso
             Currency: data.TryGetProperty("currency", out var c) ? c.GetString() ?? string.Empty : string.Empty,
             GatewayResponse: data.TryGetProperty("gateway_response", out var g) ? g.GetString() : null,
             Id: data.TryGetProperty("id", out var i) && i.TryGetInt64(out var id) ? id : null);
+    }
+
+    public async Task<string> InitializeTransactionAsync(
+        string email, long amountMinor, string reference, string callbackUrl,
+        IDictionary<string, string>? metadata = null, CancellationToken cancellationToken = default)
+    {
+        using var doc = await SendAsync(HttpMethod.Post, "/transaction/initialize", new
+        {
+            email,
+            amount = amountMinor,
+            currency = "NGN",
+            reference,
+            callback_url = callbackUrl,
+            metadata = metadata ?? new Dictionary<string, string>()
+        }, cancellationToken);
+        var data = doc.RootElement.GetProperty("data");
+        return data.TryGetProperty("authorization_url", out var url) ? url.GetString() ?? string.Empty : string.Empty;
     }
 
     public bool IsLiveMode => _options.SecretKey.Trim().StartsWith("sk_live_", StringComparison.Ordinal);
