@@ -311,7 +311,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.BankName).HasMaxLength(200).IsRequired();
             entity.Property(x => x.AccountNumber).HasMaxLength(50).IsRequired();
             entity.Property(x => x.AccountName).HasMaxLength(200).IsRequired();
-            entity.Property(x => x.SortCode).HasMaxLength(20);
+            entity.Property(x => x.SortCode).HasMaxLength(50);
 
             entity.HasOne(x => x.Business)
                 .WithMany()
