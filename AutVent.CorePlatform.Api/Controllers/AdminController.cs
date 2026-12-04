@@ -59,6 +59,28 @@ public sealed class AdminController(
 
     [AllowAnonymous]
     [EnableRateLimiting("auth")]
+    [HttpPost("authentication/verify-two-factor")]
+    [ProducesResponseType(typeof(ApiResponse<SignInResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<SignInResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<SignInResponse>), StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> VerifyTwoFactor([FromBody] VerifyTwoFactorRequest request, CancellationToken cancellationToken)
+    {
+        var response = await authenticationService.VerifyTwoFactorAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [HttpPost("authentication/resend-two-factor")]
+    [ProducesResponseType(typeof(ApiResponse<ResendTwoFactorResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ResendTwoFactor([FromBody] ResendTwoFactorRequest request, CancellationToken cancellationToken)
+    {
+        var response = await authenticationService.ResendTwoFactorAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("authentication/send-reset-link")]
     [ProducesResponseType(typeof(ApiResponse<ForgotPasswordResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> SendResetLink([FromBody] ForgotPasswordRequest request, CancellationToken cancellationToken)

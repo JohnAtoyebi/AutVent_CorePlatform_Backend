@@ -89,6 +89,260 @@ public sealed class AuthenticationService(
             unitOfWork.Update(user);
         }
 
+        if (user.TwoFactorEnabled)
+        {
+            return await StartTwoFactorAsync(user, cancellationToken);
+        }
+
+        var session = await IssueSessionAsync(user, business, cancellationToken);
+        return ApiResponse<SignInResponse>.Ok(session, "Sign in successful");
+    }
+
+    private const int TwoFactorCodeMinutes = 10;
+    private const int TwoFactorMaxAttempts = 5;
+    private const int TwoFactorMaxSends = 5;
+    private const int TwoFactorResendCooldownSeconds = 30;
+    private static readonly TimeSpan TwoFactorChallengeLifetime = TimeSpan.FromMinutes(30);
+
+    /// <summary>Password was right: email a code and hand back a challenge token instead of a session.</summary>
+    private async Task<ApiResponse<SignInResponse>> StartTwoFactorAsync(User user, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+
+        // One open challenge per user: a new sign-in attempt replaces older ones.
+        var open = await unitOfWork.Query<SignInChallenge>()
+            .Where(x => x.UserId == user.Id && !x.IsUsed)
+            .ToListAsync(cancellationToken);
+        foreach (var old in open)
+        {
+            old.IsUsed = true;
+            old.DateUpdated = now;
+            old.UpdatedBy = SystemActor;
+            unitOfWork.Update(old);
+        }
+
+        var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+        var code = GenerateTwoFactorCode();
+
+        var challenge = new SignInChallenge
+        {
+            UserId = user.Id,
+            TokenHash = SecretHasher.Sha256(rawToken),
+            CodeHash = SecretHasher.Hmac(code, TwoFactorPepper()),
+            DateExpired = now.AddMinutes(TwoFactorCodeMinutes),
+            LastSentAt = now,
+            SendCount = 1,
+            FailedAttempts = 0,
+            IsUsed = false,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = now
+        };
+
+        await unitOfWork.CreateAsync(challenge, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, cancellationToken))
+        {
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status503ServiceUnavailable,
+                "We couldn't email your sign-in code. Try again in a minute.",
+                [new ApiError("TwoFactorEmailFailed", "We couldn't email your sign-in code. Try again in a minute.")]);
+        }
+
+        return ApiResponse<SignInResponse>.Ok(new SignInResponse
+        {
+            UserId = user.Id,
+            FullName = user.FullName,
+            EmailAddress = user.EmailAddress,
+            RequiresTwoFactor = true,
+            TwoFactorToken = rawToken,
+            TwoFactorExpiresAtUtc = challenge.DateExpired
+        }, "Enter the code we emailed you");
+    }
+
+    public async Task<ApiResponse<SignInResponse>> VerifyTwoFactorAsync(VerifyTwoFactorRequest request, CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        var challenge = await FindOpenChallengeAsync(request.ChallengeToken, cancellationToken);
+
+        if (challenge is null || challenge.DateCreated.Add(TwoFactorChallengeLifetime) <= now)
+        {
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status401Unauthorized,
+                "This sign-in has expired. Sign in again.",
+                [new ApiError("TwoFactorExpired", "This sign-in has expired. Sign in again.")]);
+        }
+
+        if (challenge.FailedAttempts >= TwoFactorMaxAttempts)
+        {
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status429TooManyRequests,
+                "Too many wrong codes. Send a new code or sign in again.",
+                [new ApiError("TwoFactorLocked", "Too many wrong codes. Send a new code or sign in again.", nameof(request.Code))]);
+        }
+
+        var presented = SecretHasher.Hmac(new string(request.Code.Where(char.IsDigit).ToArray()), TwoFactorPepper());
+        if (!SecretHasher.Equals(challenge.CodeHash, presented))
+        {
+            challenge.FailedAttempts += 1;
+            challenge.DateUpdated = now;
+            challenge.UpdatedBy = SystemActor;
+            unitOfWork.Update(challenge);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "That code isn't right. Check the latest email and try again.",
+                [new ApiError("InvalidTwoFactorCode", "That code isn't right. Check the latest email and try again.", nameof(request.Code))]);
+        }
+
+        if (challenge.DateExpired <= now)
+        {
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "This code has expired. Send a new one.",
+                [new ApiError("TwoFactorCodeExpired", "This code has expired. Send a new one.", nameof(request.Code))]);
+        }
+
+        // Single use, even if two requests race with the same code.
+        var claimed = await unitOfWork.Query<SignInChallenge>()
+            .Where(x => x.Id == challenge.Id && !x.IsUsed)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(x => x.IsUsed, true)
+                .SetProperty(x => x.DateUpdated, now)
+                .SetProperty(x => x.UpdatedBy, SystemActor), cancellationToken);
+        if (claimed == 0)
+        {
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status401Unauthorized,
+                "This sign-in has expired. Sign in again.",
+                [new ApiError("TwoFactorExpired", "This sign-in has expired. Sign in again.")]);
+        }
+
+        // Role is needed: the access token carries it (admin routes check for BackOffice roles).
+        var user = await unitOfWork.Query<User>()
+            .Include(x => x.Role)
+            .FirstOrDefaultAsync(x => x.Id == challenge.UserId, cancellationToken);
+        if (user is null || !user.IsActive || user.DateSuspended is not null)
+        {
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Account suspended",
+                [new ApiError("AccountSuspended", "This account has been suspended. Contact support.")]);
+        }
+
+        var business = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.UserId == user.Id, cancellationToken);
+        if (business is not null && (!business.IsActive || business.DateSuspended is not null))
+        {
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Workspace suspended",
+                [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Contact support.")]);
+        }
+
+        var session = await IssueSessionAsync(user, business, cancellationToken);
+        return ApiResponse<SignInResponse>.Ok(session, "Sign in successful");
+    }
+
+    public async Task<ApiResponse<ResendTwoFactorResponse>> ResendTwoFactorAsync(ResendTwoFactorRequest request, CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        var challenge = await FindOpenChallengeAsync(request.ChallengeToken, cancellationToken);
+
+        if (challenge is null || challenge.DateCreated.Add(TwoFactorChallengeLifetime) <= now)
+        {
+            return ApiResponse<ResendTwoFactorResponse>.Failed(
+                StatusCodes.Status401Unauthorized,
+                "This sign-in has expired. Sign in again.",
+                [new ApiError("TwoFactorExpired", "This sign-in has expired. Sign in again.")]);
+        }
+
+        var wait = TwoFactorResendCooldownSeconds - (int)(now - challenge.LastSentAt).TotalSeconds;
+        if (wait > 0)
+        {
+            return ApiResponse<ResendTwoFactorResponse>.Failed(
+                StatusCodes.Status429TooManyRequests,
+                $"Wait {wait} seconds before asking for another code.",
+                [new ApiError("TwoFactorCooldown", $"Wait {wait} seconds before asking for another code.")]);
+        }
+
+        if (challenge.SendCount >= TwoFactorMaxSends)
+        {
+            return ApiResponse<ResendTwoFactorResponse>.Failed(
+                StatusCodes.Status429TooManyRequests,
+                "Too many codes sent. Sign in again.",
+                [new ApiError("TwoFactorTooManySends", "Too many codes sent. Sign in again.")]);
+        }
+
+        var user = await unitOfWork.Query<User>()
+            .FirstOrDefaultAsync(x => x.Id == challenge.UserId, cancellationToken);
+        if (user is null)
+        {
+            return ApiResponse<ResendTwoFactorResponse>.Failed(
+                StatusCodes.Status401Unauthorized,
+                "This sign-in has expired. Sign in again.",
+                [new ApiError("TwoFactorExpired", "This sign-in has expired. Sign in again.")]);
+        }
+
+        var code = GenerateTwoFactorCode();
+        challenge.CodeHash = SecretHasher.Hmac(code, TwoFactorPepper());
+        challenge.DateExpired = now.AddMinutes(TwoFactorCodeMinutes);
+        challenge.LastSentAt = now;
+        challenge.SendCount += 1;
+        challenge.FailedAttempts = 0;
+        challenge.DateUpdated = now;
+        challenge.UpdatedBy = SystemActor;
+        unitOfWork.Update(challenge);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, cancellationToken))
+        {
+            return ApiResponse<ResendTwoFactorResponse>.Failed(
+                StatusCodes.Status503ServiceUnavailable,
+                "We couldn't email your sign-in code. Try again in a minute.",
+                [new ApiError("TwoFactorEmailFailed", "We couldn't email your sign-in code. Try again in a minute.")]);
+        }
+
+        return ApiResponse<ResendTwoFactorResponse>.Ok(
+            new ResendTwoFactorResponse { TwoFactorExpiresAtUtc = challenge.DateExpired },
+            "We sent a new code");
+    }
+
+    private Task<SignInChallenge?> FindOpenChallengeAsync(string rawToken, CancellationToken cancellationToken)
+    {
+        var tokenHash = SecretHasher.Sha256(rawToken.Trim());
+        return unitOfWork.Query<SignInChallenge>()
+            .FirstOrDefaultAsync(x => x.TokenHash == tokenHash && !x.IsUsed, cancellationToken);
+    }
+
+    private async Task<bool> TrySendTwoFactorCodeAsync(User user, string code, DateTime expiresAtUtc, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await emailProvider.SendAsync(
+                EmailTemplates.SignInCode(user.EmailAddress, user.FullName, code, expiresAtUtc, emailOptions),
+                cancellationToken);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private string TwoFactorPepper() =>
+        configuration["Jwt:Key"]
+        ?? throw new InvalidOperationException("JWT key is required to protect sign-in codes.");
+
+    private static string GenerateTwoFactorCode() =>
+        RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+
+    /// <summary>Issues access and refresh tokens and records the sign-in.</summary>
+    private async Task<SignInResponse> IssueSessionAsync(User user, Business? business, CancellationToken cancellationToken)
+    {
         var (rawRefreshToken, refreshExpiresAt) = jwtTokenService.GenerateRefreshToken();
 
         var refreshToken = new RefreshToken
@@ -116,7 +370,7 @@ public sealed class AuthenticationService(
 
         var (accessToken, accessExpiresAt) = jwtTokenService.GenerateAccessTokenWithExpiry(user);
 
-        var response = new SignInResponse
+        return new SignInResponse
         {
             UserId = user.Id,
             FullName = user.FullName,
@@ -128,8 +382,6 @@ public sealed class AuthenticationService(
             IsBusinessCreated = business is not null,
             OrganizationType = business?.OrganizationType
         };
-
-        return ApiResponse<SignInResponse>.Ok(response, "Sign in successful");
     }
 
     public async Task<ApiResponse<ForgotPasswordResponse>> SendResetLinkAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)

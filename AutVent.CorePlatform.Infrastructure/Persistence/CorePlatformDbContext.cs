@@ -20,6 +20,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<SaleItem> SaleItems => Set<SaleItem>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<SignInChallenge> SignInChallenges => Set<SignInChallenge>();
     public DbSet<ReferralRecord> ReferralRecords => Set<ReferralRecord>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
@@ -376,6 +377,18 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
         modelBuilder.Entity<RefreshToken>(entity =>
         {
             entity.Property(x => x.Token).HasMaxLength(200).IsRequired();
+
+            entity.HasOne(x => x.User)
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SignInChallenge>(entity =>
+        {
+            entity.Property(x => x.TokenHash).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.CodeHash).HasMaxLength(200).IsRequired();
+            entity.HasIndex(x => x.TokenHash).IsUnique();
 
             entity.HasOne(x => x.User)
                 .WithMany()

@@ -28,5 +28,7 @@ public enum AuditAction
     TrialCouponCreated = 23,
     TrialCouponUpdated = 24,
     TrialCouponRedeemed = 25,
+    TwoFactorEnabled = 26,
+    TwoFactorDisabled = 27,
 }
 
