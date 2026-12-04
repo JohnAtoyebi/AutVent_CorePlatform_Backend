@@ -339,8 +339,8 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<string>("SortCode")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)");
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
 
                     b.Property<long?>("UnitId")
                         .HasColumnType("bigint");
