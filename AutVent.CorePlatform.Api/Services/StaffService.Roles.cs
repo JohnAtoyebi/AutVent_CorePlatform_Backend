@@ -511,6 +511,48 @@ public sealed partial class StaffService
         await unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task<Role> EnsureWorkspaceRoleAsync(
+        long businessId,
+        string name,
+        string? description,
+        IReadOnlyCollection<string> permissionNames,
+        CancellationToken cancellationToken = default)
+    {
+        var clean = name.Trim();
+        var lower = clean.ToLower();
+        var existing = await unitOfWork.Query<Role>()
+            .FirstOrDefaultAsync(r => r.BusinessId == businessId && !r.IsDeleted && r.Name.ToLower() == lower, cancellationToken);
+        if (existing is not null) return existing;
+
+        if (clean.Equals(OwnerRoleName, StringComparison.OrdinalIgnoreCase)
+            || clean.StartsWith("BackOffice", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"'{clean}' is a reserved role name.");
+        }
+
+        var now = DateTime.UtcNow;
+        var role = new Role
+        {
+            BusinessId = businessId,
+            Name = clean,
+            Description = description,
+            IsDefault = false,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = now
+        };
+        await unitOfWork.CreateAsync(role, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Only permissions a workspace role may hold, whatever the caller asks for.
+        var assignable = (await AssignablePermissionsAsync(cancellationToken))
+            .Where(p => permissionNames.Contains(p.Name))
+            .Select(p => p.Id);
+        await GrantAsync(role.Id, assignable, now, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return role;
+    }
+
     /// <summary>A role this workspace may give someone: one of its own, not deleted.</summary>
     private Task<Role?> AssignableRoleAsync(long roleId, long businessId, CancellationToken cancellationToken) =>
         unitOfWork.Query<Role>()
