@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Domain.Enums;
@@ -50,4 +51,8 @@ public interface IOrgService
     Task<ApiResponse<object>> DeleteAnnouncementAsync(long userId, long id, CancellationToken cancellationToken = default);
 
     Task<ApiResponse<OrgMetricsResponse>> GetMetricsAsync(long userId, CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<OrgEmailSettings>> GetEmailSettingsAsync(long userId, CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<OrgEmailSettings>> UpdateEmailSettingsAsync(long userId, OrgEmailSettings request, CancellationToken cancellationToken = default);
 }

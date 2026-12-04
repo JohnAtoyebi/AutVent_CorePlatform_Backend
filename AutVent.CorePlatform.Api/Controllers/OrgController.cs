@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Services;
@@ -239,6 +240,22 @@ public sealed class OrgController(IOrgService orgService) : ApiControllerBase
     public async Task<IActionResult> DeleteAnnouncement(long id, CancellationToken cancellationToken)
     {
         var response = await orgService.DeleteAnnouncementAsync(CurrentUserId, id, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("email-settings")]
+    [ProducesResponseType(typeof(ApiResponse<OrgEmailSettings>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailSettings(CancellationToken cancellationToken)
+    {
+        var response = await orgService.GetEmailSettingsAsync(CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPut("email-settings")]
+    [ProducesResponseType(typeof(ApiResponse<OrgEmailSettings>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateEmailSettings([FromBody] OrgEmailSettings request, CancellationToken cancellationToken)
+    {
+        var response = await orgService.UpdateEmailSettingsAsync(CurrentUserId, request, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

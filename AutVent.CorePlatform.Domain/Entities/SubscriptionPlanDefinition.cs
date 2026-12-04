@@ -11,4 +11,6 @@ public class SubscriptionPlanDefinition : BaseEntity
     public int? MaxStores { get; set; }
     public int? MaxStaff { get; set; }
     public int? MaxProducts { get; set; }
+    /// <summary>Cap on people records (members, beneficiaries, volunteers) for church, NGO and association workspaces. Null = unlimited.</summary>
+    public int? MaxPeople { get; set; }
 }

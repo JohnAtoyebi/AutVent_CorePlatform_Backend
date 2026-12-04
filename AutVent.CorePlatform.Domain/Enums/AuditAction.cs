@@ -24,5 +24,9 @@ public enum AuditAction
     OrgEntityCreated = 19,
     OrgEntityUpdated = 20,
     OrgEntityDeleted = 21,
+    SubscriptionExtended = 22,
+    TrialCouponCreated = 23,
+    TrialCouponUpdated = 24,
+    TrialCouponRedeemed = 25,
 }
 

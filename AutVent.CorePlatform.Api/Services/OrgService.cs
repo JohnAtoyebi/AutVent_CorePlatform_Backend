@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Domain.Entities;
@@ -11,9 +12,24 @@ public sealed class OrgService(
     IUnitOfWork unitOfWork,
     INotificationService notificationService,
     IAuditLogService auditLogService,
-    IPermissionAccessService permissionAccess) : IOrgService
+    IPermissionAccessService permissionAccess,
+    IOrgEmailService orgEmails,
+    ILogger<OrgService> logger) : IOrgService
 {
     private const string SystemActor = "system";
+
+    /// <summary>Emails never fail the request: the record is saved either way.</summary>
+    private async Task EmailSafelyAsync(Func<Task> send)
+    {
+        try
+        {
+            await send();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Organization email could not be queued.");
+        }
+    }
 
     private async Task NotifyAsync(
         long userId,
@@ -102,6 +118,29 @@ public sealed class OrgService(
         var (business, accessError) = await ResolveForAsync<OrgPersonResponse>(userId, OrgPermissionNames.Create, cancellationToken);
         if (accessError is not null) return accessError;
 
+        // Plan limit: MaxPeople caps how many people (members, volunteers,
+        // beneficiaries...) the organization can hold. Null means unlimited.
+        var maxPeople = await unitOfWork.Query<BusinessSubscription>()
+            .Where(x => x.BusinessId == business.Id && x.IsActive && !x.IsDeleted)
+            .OrderByDescending(x => x.Id)
+            .Select(x => x.SubscriptionPlan != null ? x.SubscriptionPlan.MaxPeople : null)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (maxPeople.HasValue)
+        {
+            var currentPeople = await unitOfWork.Query<OrgPerson>()
+                .CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+
+            if (currentPeople >= maxPeople.Value)
+            {
+                var limitMessage = $"Your plan allows up to {maxPeople.Value:N0} {(maxPeople.Value == 1 ? "person" : "people")}. Upgrade your plan to add more.";
+                return ApiResponse<OrgPersonResponse>.Failed(
+                    StatusCodes.Status409Conflict,
+                    limitMessage,
+                    [new ApiError("PeopleLimitExceeded", limitMessage, nameof(request.FullName))]);
+            }
+        }
+
         var entity = new OrgPerson
         {
             BusinessId = business.Id,
@@ -140,6 +179,8 @@ public sealed class OrgService(
             personHref,
             cancellationToken);
 
+        await EmailSafelyAsync(() => orgEmails.WelcomeAsync(business, entity, cancellationToken));
+
         return ApiResponse<OrgPersonResponse>.Created(MapPerson(entity), "Person created");
     }
 
@@ -153,6 +194,7 @@ public sealed class OrgService(
         if (entity is null) return NotFoundEntity<OrgPersonResponse>("Person");
 
         entity.FullName = request.FullName.Trim();
+        var hadEmail = !string.IsNullOrWhiteSpace(entity.Email);
         entity.Email = NormalizeOptional(request.Email);
         entity.Phone = NormalizeOptional(request.Phone);
         entity.Role = request.Role;
@@ -172,6 +214,11 @@ public sealed class OrgService(
             entity.Id,
             $"{entity.FullName} was updated.",
             cancellationToken);
+        if (!hadEmail && !string.IsNullOrWhiteSpace(entity.Email))
+        {
+            await EmailSafelyAsync(() => orgEmails.WelcomeAsync(business, entity, cancellationToken));
+        }
+
         return ApiResponse<OrgPersonResponse>.Ok(MapPerson(entity), "Person updated");
     }
 
@@ -431,6 +478,8 @@ public sealed class OrgService(
             entity.Kind == OrgEventKind.Meeting ? "/meetings" : "/events",
             cancellationToken);
 
+        await EmailSafelyAsync(() => orgEmails.EventNoticeAsync(business, entity, isReminder: false, cancellationToken));
+
         return ApiResponse<OrgEventResponse>.Created(MapEvent(entity, 0, 0), "Event created");
     }
 
@@ -450,6 +499,7 @@ public sealed class OrgService(
         entity.StartsAtUtc = DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc);
         entity.EndsAtUtc = request.EndsAtUtc.HasValue ? DateTime.SpecifyKind(request.EndsAtUtc.Value, DateTimeKind.Utc) : null;
         entity.Location = NormalizeOptional(request.Location);
+        var wasScheduled = entity.Status == OrgEventStatus.Scheduled;
         var requestedStatus = request.Status == default ? entity.Status : request.Status;
         entity.Status = ResolveEventStatus(requestedStatus, entity.StartsAtUtc, entity.EndsAtUtc);
         entity.Notes = NormalizeOptional(request.Notes);
@@ -465,6 +515,11 @@ public sealed class OrgService(
             entity.Id,
             $"{entity.Title} was updated.",
             cancellationToken);
+        if (!wasScheduled && entity.Status == OrgEventStatus.Scheduled)
+        {
+            await EmailSafelyAsync(() => orgEmails.EventNoticeAsync(business, entity, isReminder: false, cancellationToken));
+        }
+
         return ApiResponse<OrgEventResponse>.Ok(
             MapEvent(
                 entity,
@@ -630,6 +685,8 @@ public sealed class OrgService(
             "/events",
             cancellationToken);
 
+        await EmailSafelyAsync(() => orgEmails.VolunteerDutyAsync(business, orgEvent, person, entity.Duty, isReminder: false, cancellationToken));
+
         return ApiResponse<OrgEventAssignmentResponse>.Created(MapAssignment(entity), "Volunteer assigned");
     }
 
@@ -767,6 +824,10 @@ public sealed class OrgService(
             $"{reference} was saved.",
             ledgerHref,
             cancellationToken);
+
+        await EmailSafelyAsync(() => entity.Status == OrgLedgerEntryStatus.Pending
+            ? orgEmails.DuesReminderAsync(business, entity, cancellationToken)
+            : orgEmails.PaymentReceiptAsync(business, entity, cancellationToken));
 
         return ApiResponse<OrgLedgerEntryResponse>.Created(MapLedger(entity), "Ledger entry created");
     }
@@ -906,11 +967,16 @@ public sealed class OrgService(
         entity.UnitId = request.UnitId;
         entity.Reference = NormalizeOptional(request.Reference);
         entity.Notes = NormalizeOptional(request.Notes);
+        var wasRecorded = entity.Status == OrgLedgerEntryStatus.Recorded;
         entity.Status = request.Status == default ? entity.Status : request.Status;
         entity.DateUpdated = DateTime.UtcNow;
         entity.UpdatedBy = SystemActor;
         unitOfWork.Update(entity);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (!wasRecorded && entity.Status == OrgLedgerEntryStatus.Recorded)
+        {
+            await EmailSafelyAsync(() => orgEmails.PaymentReceiptAsync(business, entity, cancellationToken));
+        }
         await AuditAsync(
             userId,
             business.Id,
@@ -1079,7 +1145,15 @@ public sealed class OrgService(
             "/communication",
             cancellationToken);
 
-        return ApiResponse<OrgAnnouncementResponse>.Created(MapAnnouncement(entity), "Announcement created");
+        var emailed = 0;
+        if (request.EmailMembers && entity.Status == OrgAnnouncementStatus.Published)
+        {
+            await EmailSafelyAsync(async () => emailed = await orgEmails.AnnouncementAsync(business, entity, cancellationToken));
+        }
+
+        return ApiResponse<OrgAnnouncementResponse>.Created(
+            MapAnnouncement(entity),
+            emailed > 0 ? $"Announcement published and emailed to {emailed} {(emailed == 1 ? "person" : "people")}" : "Announcement created");
     }
 
     public async Task<ApiResponse<OrgAnnouncementResponse>> UpdateAnnouncementAsync(
@@ -1111,11 +1185,49 @@ public sealed class OrgService(
             entity.Id,
             $"{entity.Title} was updated.",
             cancellationToken);
-        return ApiResponse<OrgAnnouncementResponse>.Ok(MapAnnouncement(entity), "Announcement updated");
+        var emailed = 0;
+        if (request.EmailMembers && entity.Status == OrgAnnouncementStatus.Published)
+        {
+            // Only people who haven't had it yet.
+            await EmailSafelyAsync(async () => emailed = await orgEmails.AnnouncementAsync(business, entity, cancellationToken));
+        }
+
+        return ApiResponse<OrgAnnouncementResponse>.Ok(
+            MapAnnouncement(entity),
+            emailed > 0 ? $"Announcement updated and emailed to {emailed} {(emailed == 1 ? "person" : "people")}" : "Announcement updated");
     }
 
     public Task<ApiResponse<object>> DeleteAnnouncementAsync(long userId, long id, CancellationToken cancellationToken = default) =>
         SoftDeleteAsync<OrgAnnouncement>(userId, id, "Announcement", nameof(OrgAnnouncement), cancellationToken);
+
+    public async Task<ApiResponse<OrgEmailSettings>> GetEmailSettingsAsync(long userId, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgEmailSettings>(userId, OrgPermissionNames.View, cancellationToken);
+        if (accessError is not null) return accessError;
+        return ApiResponse<OrgEmailSettings>.Ok(OrgEmailSettings.Parse(business.MemberEmailSettingsJson));
+    }
+
+    public async Task<ApiResponse<OrgEmailSettings>> UpdateEmailSettingsAsync(
+        long userId, OrgEmailSettings request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgEmailSettings>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        business.MemberEmailSettingsJson = request.ToJson();
+        business.DateUpdated = DateTime.UtcNow;
+        business.UpdatedBy = userId.ToString();
+        unitOfWork.Update(business);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await AuditAsync(
+            userId,
+            business.Id,
+            AuditAction.OrgEntityUpdated,
+            nameof(Business),
+            business.Id,
+            "Member email settings were updated.",
+            cancellationToken);
+        return ApiResponse<OrgEmailSettings>.Ok(request, "Email settings saved");
+    }
 
     public async Task<ApiResponse<OrgMetricsResponse>> GetMetricsAsync(long userId, CancellationToken cancellationToken = default)
     {

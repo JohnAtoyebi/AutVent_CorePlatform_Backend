@@ -13,6 +13,10 @@ public sealed class ResendEmailProvider(
 {
     private readonly EmailOptions _options = options.Value;
 
+    /// <summary>Display names can't carry characters that break the "Name &lt;address&gt;" header.</summary>
+    private static string SafeDisplayName(string name) =>
+        new string(name.Where(c => c != '<' && c != '>' && c != '"' && !char.IsControl(c)).ToArray()).Trim();
+
     public async Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
     {
         try
@@ -53,8 +57,9 @@ public sealed class ResendEmailProvider(
 
             var payload = new
             {
-                from = $"{_options.FromName} <{_options.FromAddress}>",
-                to = new[] { message.To },
+                from = $"{SafeDisplayName(message.FromName ?? _options.FromName)} <{_options.FromAddress}>",
+                reply_to = string.IsNullOrWhiteSpace(message.ReplyTo) ? null : new[] { message.ReplyTo },
+                to = new[] { string.IsNullOrWhiteSpace(_options.RedirectAllTo) ? message.To : _options.RedirectAllTo.Trim() },
                 // Overrides the template's saved subject so the per-email copy in EmailTemplates wins.
                 subject = string.IsNullOrWhiteSpace(message.Subject) ? null : message.Subject,
                 template = new

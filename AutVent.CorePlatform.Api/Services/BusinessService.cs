@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext) : IBusinessService
+public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IOptions<AppOptions> appOptions, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext, ILogger<BusinessService> logger) : IBusinessService
 {
     private const string SystemActor = "system";
 
@@ -149,10 +149,6 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             }, cancellationToken);
         }
 
-        await emailProvider.SendAsync(
-            EmailTemplates.BusinessWelcome(user.EmailAddress, user.FullName, businessName, emailOptions),
-            cancellationToken);
-
         var starterPlan = await unitOfWork.Query<SubscriptionPlanDefinition>()
             .FirstAsync(x => x.Plan == nameof(SubscriptionPlan.Starter), cancellationToken);
 
@@ -194,6 +190,28 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 ActionUrl = "/business"
             },
             cancellationToken);
+
+        // After everything is saved, so the email can quote the real trial end date and a send
+        // failure can never undo the signup.
+        try
+        {
+            var dashboardLink = (appOptions.Value.FrontendBaseUrl ?? string.Empty).TrimEnd('/') + "/dashboard";
+            await emailProvider.SendAsync(
+                EmailTemplates.BusinessWelcome(
+                    user.EmailAddress,
+                    user.FullName,
+                    businessName,
+                    organizationType,
+                    starterPlan.Name,
+                    subscription.TrialEndDate,
+                    dashboardLink,
+                    emailOptions),
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Welcome email for business {BusinessId} could not be sent.", business.Id);
+        }
 
         var response = MapToResponse(business, industry.Name, staffRange.Name);
         return ApiResponse<CreateBusinessResponse>.Created(response, "Organization created successfully");
