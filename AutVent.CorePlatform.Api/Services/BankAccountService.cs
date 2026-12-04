@@ -6,9 +6,15 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext accessContext) : IBankAccountService
+public sealed class BankAccountService(
+    IUnitOfWork unitOfWork,
+    IAccessContext accessContext,
+    IPermissionAccessService permissionAccess) : IBankAccountService
 {
     private const string SystemActor = "system";
+
+    /// <summary>Owners always pass; team members need this permission to add or change accounts.</summary>
+    public const string ManagePermission = "org.virtual_accounts";
 
     public async Task<ApiResponse<IList<BankAccountResponse>>> GetAllAsync(long userId, CancellationToken cancellationToken = default)
     {
@@ -45,6 +51,9 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
         if (business is null)
             return ApiResponse<BankAccountResponse>.Failed(StatusCodes.Status404NotFound, "Business not found",
                 [new ApiError("BusinessNotFound", "Create a business before managing bank accounts", "userId")]);
+
+        if (!await CanManageAsync(userId, business.Id, cancellationToken))
+            return Denied<BankAccountResponse>();
 
         if (request.UnitId.HasValue && request.EventId.HasValue)
         {
@@ -261,8 +270,17 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
 
     // ── Helpers ────────────────────────────────────────────────────────────────
 
-    private async Task<Business?> ResolveBusinessAsync(long userId, CancellationToken ct) =>
-        await unitOfWork.Query<Business>().FirstOrDefaultAsync(b => b.UserId == userId, ct);
+    // The owner's business, or the one the user works in as active staff.
+    private Task<Business?> ResolveBusinessAsync(long userId, CancellationToken ct) =>
+        permissionAccess.ResolveBusinessAsync(userId, ct);
+
+    private Task<bool> CanManageAsync(long userId, long businessId, CancellationToken ct) =>
+        permissionAccess.HasPermissionAsync(userId, businessId, ManagePermission, ct);
+
+    private static ApiResponse<T> Denied<T>() =>
+        ApiResponse<T>.Failed(StatusCodes.Status403Forbidden,
+            "Only the owner or someone with permission to manage virtual accounts can do this.",
+            [new ApiError("PermissionDenied", $"Missing permission: {ManagePermission}", "permission")]);
 
     private async Task<(BusinessBankAccount? account, ApiResponse<T>? error)> ResolveAccountAsync<T>(long id, long userId, CancellationToken ct)
     {
@@ -274,9 +292,16 @@ public sealed class BankAccountService(IUnitOfWork unitOfWork, IAccessContext ac
             return (null, ApiResponse<T>.Failed(StatusCodes.Status404NotFound, "Bank account not found",
                 [new ApiError("NotFound", "Bank account not found", nameof(id))]));
 
-        if (!accessContext.IsPlatformAdmin && account.Business.UserId != userId)
-            return (null, ApiResponse<T>.Failed(StatusCodes.Status403Forbidden, "Access denied",
-                [new ApiError("Forbidden", "This bank account does not belong to your business", nameof(id))]));
+        if (!accessContext.IsPlatformAdmin)
+        {
+            var business = await ResolveBusinessAsync(userId, ct);
+            if (business is null || business.Id != account.BusinessId)
+                return (null, ApiResponse<T>.Failed(StatusCodes.Status403Forbidden, "Access denied",
+                    [new ApiError("Forbidden", "This bank account does not belong to your business", nameof(id))]));
+
+            if (!await CanManageAsync(userId, business.Id, ct))
+                return (null, Denied<T>());
+        }
 
         return (account, null);
     }

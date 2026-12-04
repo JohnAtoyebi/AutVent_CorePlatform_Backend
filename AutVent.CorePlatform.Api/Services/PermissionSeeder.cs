@@ -43,6 +43,7 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
         ("org.create",                  "Create organization records",                      "Organization"),
         ("org.edit",                    "Edit organization records",                        "Organization"),
         ("org.delete",                  "Delete organization records",                      "Organization"),
+        ("org.virtual_accounts",        "Create virtual accounts and manage bank details",  "Organization"),
 
         // Control plane (BackOffice*)
         ("admin.overview",              "View control-plane overview and analytics",        "ControlPlane"),
