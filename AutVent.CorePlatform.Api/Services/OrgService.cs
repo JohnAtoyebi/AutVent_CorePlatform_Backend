@@ -450,6 +450,8 @@ public sealed class OrgService(
 
         var (meetingUrl, recipients, meetingError) = await ReadMeetingAsync<OrgEventResponse>(business.Id, request.MeetingUrl, request.RecipientPersonIds, cancellationToken);
         if (meetingError is not null) return meetingError;
+        var sendTimeError = EventSendTimeError<OrgEventResponse>(request.NotifyAtUtc, DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc), current: null);
+        if (sendTimeError is not null) return sendTimeError;
 
         var entity = new OrgEvent
         {
@@ -506,6 +508,8 @@ public sealed class OrgService(
 
         var (meetingUrl, recipients, meetingError) = await ReadMeetingAsync<OrgEventResponse>(business.Id, request.MeetingUrl, request.RecipientPersonIds, cancellationToken);
         if (meetingError is not null) return meetingError;
+        var sendTimeError = EventSendTimeError<OrgEventResponse>(request.NotifyAtUtc, DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc), entity.NoticeAtUtc);
+        if (sendTimeError is not null) return sendTimeError;
         var linkChanged = !string.Equals(entity.MeetingUrl, meetingUrl, StringComparison.Ordinal);
         var timeChanged = entity.StartsAtUtc != DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc);
 
@@ -1221,6 +1225,10 @@ public sealed class OrgService(
     {
         var (business, accessError) = await ResolveForAsync<OrgAnnouncementResponse>(userId, OrgPermissionNames.Create, cancellationToken);
         if (accessError is not null) return accessError;
+        if (request.EmailMembers && PastSendTimeError<OrgAnnouncementResponse>(request.EmailAtUtc, current: null, "emailAtUtc") is { } pastError)
+        {
+            return pastError;
+        }
 
         var entity = new OrgAnnouncement
         {
@@ -1270,6 +1278,10 @@ public sealed class OrgService(
         var entity = await unitOfWork.Query<OrgAnnouncement>()
             .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
         if (entity is null) return NotFoundEntity<OrgAnnouncementResponse>("Announcement");
+        if (request.EmailMembers && PastSendTimeError<OrgAnnouncementResponse>(request.EmailAtUtc, entity.EmailAtUtc, "emailAtUtc") is { } pastError)
+        {
+            return pastError;
+        }
 
         entity.Title = request.Title.Trim();
         entity.Body = request.Body.Trim();
@@ -1698,6 +1710,35 @@ public sealed class OrgService(
         EmailAtUtc = x.EmailAtUtc,
         DateCreated = x.DateCreated
     };
+
+    /// <summary>
+    /// Emails can't be scheduled for a time that has passed. A minute's slack covers a time
+    /// picked "now", and a time already saved is left alone so editing other fields still works.
+    /// </summary>
+    private static ApiResponse<T>? PastSendTimeError<T>(DateTime? value, DateTime? current, string field)
+    {
+        if (!value.HasValue) return null;
+        var utc = AsUtc(value.Value);
+        if (current.HasValue && Math.Abs((utc - current.Value).TotalSeconds) < 1) return null;
+        if (utc >= DateTime.UtcNow.AddMinutes(-1)) return null;
+        return ApiResponse<T>.Failed(StatusCodes.Status400BadRequest,
+            "That time has already passed. Pick a time in the future, or leave it empty to send now.",
+            [new ApiError("SendTimeInPast", "Email send time must be in the future", field)]);
+    }
+
+    /// <summary>An event notice must go out in the future and before the event starts.</summary>
+    private static ApiResponse<T>? EventSendTimeError<T>(DateTime? value, DateTime startsAtUtc, DateTime? current)
+    {
+        if (PastSendTimeError<T>(value, current, "notifyAtUtc") is { } past) return past;
+        if (!value.HasValue || AsUtc(value.Value) < startsAtUtc) return null;
+        if (current.HasValue && Math.Abs((AsUtc(value.Value) - current.Value).TotalSeconds) < 1) return null;
+        return ApiResponse<T>.Failed(StatusCodes.Status400BadRequest,
+            "Pick an email time before the event starts.",
+            [new ApiError("SendTimeAfterStart", "Email send time must be before the event starts", "notifyAtUtc")]);
+    }
+
+    private static DateTime AsUtc(DateTime value) =>
+        value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     /// <summary>A send time worth waiting for: more than a minute ahead. Anything else means "now".</summary>
     private static DateTime? FutureUtc(DateTime? value)
