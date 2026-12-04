@@ -38,6 +38,10 @@ public enum AuditAction
     JoinLinkCreated = 33,
     JoinLinkUpdated = 34,
     JoinLinkDisabled = 35,
+    RoleCreated = 36,
+    RoleUpdated = 37,
+    RoleDeleted = 38,
+    StaffPermissionsRestricted = 39,
     JoinLinkPaid = 40,
     JoinLinkJoined = 41,
 }

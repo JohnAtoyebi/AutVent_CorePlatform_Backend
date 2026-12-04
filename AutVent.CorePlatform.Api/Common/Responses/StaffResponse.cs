@@ -28,6 +28,9 @@ public sealed class RoleResponse
     public string Name { get; init; } = string.Empty;
     public string? Description { get; init; }
     public bool IsDefault { get; init; }
+    /// <summary>True for Owner, which every workspace shares and nobody can change.</summary>
+    public bool IsSystem { get; init; }
+    public int MemberCount { get; init; }
     public List<PermissionResponse> Permissions { get; init; } = [];
 }
 
@@ -37,8 +40,22 @@ public sealed class RoleDetailResponse
     public string Name { get; init; } = string.Empty;
     public string? Description { get; init; }
     public bool IsDefault { get; init; }
+    public bool IsSystem { get; init; }
     public List<PermissionResponse> Permissions { get; init; } = [];
     public List<RoleMemberResponse> Members { get; init; } = [];
+}
+
+/// <summary>What one staff member can do: their role's permissions, less any taken away from them.</summary>
+public sealed class StaffPermissionsResponse
+{
+    public long StaffId { get; init; }
+    public long RoleId { get; init; }
+    public string RoleName { get; init; } = string.Empty;
+    /// <summary>The workspace owner: has everything and can't be restricted.</summary>
+    public bool IsOwner { get; init; }
+    /// <summary>Permissions the role gives. IsActive is false where this person is restricted.</summary>
+    public List<PermissionResponse> Permissions { get; init; } = [];
+    public List<long> RestrictedPermissionIds { get; init; } = [];
 }
 
 public sealed class RoleMemberResponse

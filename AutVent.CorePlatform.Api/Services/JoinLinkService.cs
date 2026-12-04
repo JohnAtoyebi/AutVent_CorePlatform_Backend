@@ -56,6 +56,7 @@ public sealed class JoinLinkService(
     private const string SystemActor = "system";
     private const string ManagePermission = "staff.manage";
     public const string MemberRoleName = "Member";
+    private const string MemberPermission = "dashboard.view";
     public const string ReferencePrefix = "avjoin_";
 
     /// <summary>The webhook and the payer's return page can arrive together; record each payment once.</summary>
@@ -532,9 +533,7 @@ public sealed class JoinLinkService(
 
         if (staff is null)
         {
-            var memberRole = await unitOfWork.Query<Role>()
-                .FirstOrDefaultAsync(x => x.Name == MemberRoleName && !x.IsDeleted, cancellationToken)
-                ?? throw new InvalidOperationException("The Member role is missing. Run the role seeder.");
+            var memberRole = await EnsureMemberRoleAsync(business.Id, now, cancellationToken);
 
             staff = new Staff
             {
@@ -842,4 +841,47 @@ public sealed class JoinLinkService(
     private static ApiResponse<T> LinkFull<T>() =>
         ApiResponse<T>.Failed(StatusCodes.Status410Gone, "This join link is full",
             [new ApiError("JoinLinkFull", "Join link has reached its limit", "token")]);
+
+    /// <summary>
+    /// The workspace's own Member role, made the first time someone joins with a login.
+    /// It only opens the dashboard; owners can widen it under roles like any other.
+    /// </summary>
+    private async Task<Role> EnsureMemberRoleAsync(long businessId, DateTime now, CancellationToken cancellationToken)
+    {
+        var role = await unitOfWork.Query<Role>()
+            .FirstOrDefaultAsync(x => x.BusinessId == businessId && x.Name == MemberRoleName && !x.IsDeleted, cancellationToken);
+        if (role is not null) return role;
+
+        role = new Role
+        {
+            BusinessId = businessId,
+            Name = MemberRoleName,
+            Description = "Joined with a workspace link. Can sign in and see the dashboard.",
+            IsDefault = false,
+            IsActive = true,
+            CreatedBy = SystemActor,
+            DateCreated = now
+        };
+        await unitOfWork.CreateAsync(role, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var permissionId = await unitOfWork.Query<Permission>()
+            .Where(x => x.Name == MemberPermission && x.IsActive && !x.IsDeleted)
+            .Select(x => (long?)x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (permissionId is not null)
+        {
+            await unitOfWork.CreateAsync(new RolePermission
+            {
+                RoleId = role.Id,
+                PermissionId = permissionId.Value,
+                IsActive = true,
+                CreatedBy = SystemActor,
+                DateCreated = now
+            }, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return role;
+    }
 }

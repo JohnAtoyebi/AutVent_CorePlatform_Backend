@@ -25,11 +25,23 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                 maxLength: 500,
                 nullable: true);
 
+            migrationBuilder.AddColumn<DateTime>(
+                name: "NoticeAtUtc",
+                table: "OrgEvents",
+                type: "timestamp with time zone",
+                nullable: true);
+
             migrationBuilder.AddColumn<string>(
                 name: "RecipientPersonIds",
                 table: "OrgEvents",
                 type: "character varying(4000)",
                 maxLength: 4000,
+                nullable: true);
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "EmailAtUtc",
+                table: "OrgAnnouncements",
+                type: "timestamp with time zone",
                 nullable: true);
 
             migrationBuilder.CreateTable(
@@ -171,8 +183,16 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                 table: "OrgEvents");
 
             migrationBuilder.DropColumn(
+                name: "NoticeAtUtc",
+                table: "OrgEvents");
+
+            migrationBuilder.DropColumn(
                 name: "RecipientPersonIds",
                 table: "OrgEvents");
+
+            migrationBuilder.DropColumn(
+                name: "EmailAtUtc",
+                table: "OrgAnnouncements");
         }
     }
 }

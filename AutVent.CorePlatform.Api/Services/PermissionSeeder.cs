@@ -82,14 +82,13 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
 
         await SeedOwnerRolePermissionsAsync(cancellationToken);
         await SeedBackOfficeRolePermissionsAsync(cancellationToken);
-        await SeedMemberRolePermissionsAsync(cancellationToken);
     }
 
     // Grant the Owner role all permissions by default
     private async Task SeedOwnerRolePermissionsAsync(CancellationToken cancellationToken)
     {
         var ownerRole = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Name == "Owner", cancellationToken);
+            .FirstOrDefaultAsync(x => x.Name == "Owner" && x.BusinessId == null, cancellationToken);
 
         if (ownerRole is null) return;
 
@@ -98,24 +97,6 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
             .ToListAsync(cancellationToken);
 
         await EnsureRolePermissionsAsync(ownerRole.Id, allPermissions, cancellationToken);
-    }
-
-    // Join-link members only get the dashboard. Owners can widen the role later.
-    private async Task SeedMemberRolePermissionsAsync(CancellationToken cancellationToken)
-    {
-        var memberRole = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Name == "Member", cancellationToken);
-        if (memberRole is null) return;
-
-        var alreadyBound = await unitOfWork.Query<RolePermission>()
-            .AnyAsync(x => x.RoleId == memberRole.Id && !x.IsDeleted, cancellationToken);
-        if (alreadyBound) return;
-
-        var ids = await unitOfWork.Query<Permission>()
-            .Where(x => x.Name == "dashboard.view" && x.IsActive && !x.IsDeleted)
-            .Select(x => x.Id)
-            .ToListAsync(cancellationToken);
-        await EnsureRolePermissionsAsync(memberRole.Id, ids, cancellationToken);
     }
 
     private async Task SeedBackOfficeRolePermissionsAsync(CancellationToken cancellationToken)
@@ -130,7 +111,7 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
         async Task Bind(string roleName, params string[] permissionNames)
         {
             var role = await unitOfWork.Query<Role>()
-                .FirstOrDefaultAsync(x => x.Name == roleName, cancellationToken);
+                .FirstOrDefaultAsync(x => x.Name == roleName && x.BusinessId == null, cancellationToken);
             if (role is null) return;
 
             var ids = adminPerms

@@ -12,8 +12,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(CorePlatformDbContext))]
-    [Migration("20261204175029_ScheduledOrgEmails")]
-    partial class ScheduledOrgEmails
+    [Migration("20261204175230_StaffPermissionRestrictions")]
+    partial class StaffPermissionRestrictions
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -982,9 +982,6 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("DateUpdated")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<DateTime?>("EmailAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -1175,20 +1172,9 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
-                    b.Property<string>("MeetingUrl")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
-
                     b.Property<string>("Notes")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
-
-                    b.Property<DateTime?>("NoticeAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("RecipientPersonIds")
-                        .HasMaxLength(4000)
-                        .HasColumnType("character varying(4000)");
 
                     b.Property<DateTime>("StartsAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -2171,6 +2157,9 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<long?>("BusinessId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -2210,7 +2199,12 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Name")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"BusinessId\" IS NULL");
+
+                    b.HasIndex("BusinessId", "Name")
+                        .IsUnique()
+                        .HasFilter("\"BusinessId\" IS NOT NULL AND \"IsDeleted\" = false");
 
                     b.ToTable("Roles", (string)null);
                 });
@@ -2617,9 +2611,6 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<long?>("JoinRequestId")
-                        .HasColumnType("bigint");
-
                     b.Property<long>("StaffId")
                         .HasColumnType("bigint");
 
@@ -2642,6 +2633,54 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("StaffInvites");
+                });
+
+            modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.StaffPermissionRestriction", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime>("DateCreated")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DateDeleted")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DateUpdated")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<long>("PermissionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("StaffId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PermissionId");
+
+                    b.HasIndex("StaffId", "PermissionId")
+                        .IsUnique();
+
+                    b.ToTable("StaffPermissionRestrictions");
                 });
 
             modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.StaffRange", b =>
@@ -3549,187 +3588,6 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.ToTable("WaitlistEntries");
                 });
 
-            modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.WorkspaceInviteLink", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
-
-                    b.Property<long>("BusinessId")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("CreatedBy")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<long>("CreatedByUserId")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("Currency")
-                        .IsRequired()
-                        .HasMaxLength(3)
-                        .HasColumnType("character varying(3)");
-
-                    b.Property<DateTime>("DateCreated")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime?>("DateDeleted")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime?>("DateUpdated")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("Description")
-                        .HasMaxLength(1000)
-                        .HasColumnType("character varying(1000)");
-
-                    b.Property<DateTime>("ExpiresAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<decimal?>("FeeAmount")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)");
-
-                    b.Property<int>("FeeEntryType")
-                        .HasColumnType("integer");
-
-                    b.Property<bool>("GrantsLogin")
-                        .HasColumnType("boolean");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean");
-
-                    b.Property<int>("JoinedCount")
-                        .HasColumnType("integer");
-
-                    b.Property<int?>("MaxJoins")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("PersonRole")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Title")
-                        .IsRequired()
-                        .HasMaxLength(150)
-                        .HasColumnType("character varying(150)");
-
-                    b.Property<string>("Token")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("BusinessId");
-
-                    b.HasIndex("Token")
-                        .IsUnique();
-
-                    b.ToTable("WorkspaceInviteLinks");
-                });
-
-            modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.WorkspaceJoinRequest", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
-
-                    b.Property<decimal?>("AmountPaid")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)");
-
-                    b.Property<long>("BusinessId")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("CreatedBy")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<DateTime>("DateCreated")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime?>("DateDeleted")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime?>("DateUpdated")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("EmailAddress")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<string>("FullName")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean");
-
-                    b.Property<DateTime?>("JoinedAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<long?>("LedgerEntryId")
-                        .HasColumnType("bigint");
-
-                    b.Property<long>("LinkId")
-                        .HasColumnType("bigint");
-
-                    b.Property<DateTime?>("PaidAtUtc")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("PaymentReference")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
-                    b.Property<long?>("PersonId")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("PhoneNumber")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)");
-
-                    b.Property<long?>("StaffId")
-                        .HasColumnType("bigint");
-
-                    b.Property<int>("Status")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("BusinessId");
-
-                    b.HasIndex("PaymentReference")
-                        .IsUnique();
-
-                    b.HasIndex("PersonId");
-
-                    b.HasIndex("LinkId", "EmailAddress");
-
-                    b.ToTable("WorkspaceJoinRequests");
-                });
-
             modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.AuditLog", b =>
                 {
                     b.HasOne("AutVent.CorePlatform.Domain.Entities.Business", "Business")
@@ -4224,6 +4082,16 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.Role", b =>
+                {
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.Business", "Business")
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Business");
+                });
+
             modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.RolePermission", b =>
                 {
                     b.HasOne("AutVent.CorePlatform.Domain.Entities.Permission", "Permission")
@@ -4339,6 +4207,25 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Business");
+
+                    b.Navigation("Staff");
+                });
+
+            modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.StaffPermissionRestriction", b =>
+                {
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.Permission", "Permission")
+                        .WithMany()
+                        .HasForeignKey("PermissionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.Staff", "Staff")
+                        .WithMany()
+                        .HasForeignKey("StaffId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Permission");
 
                     b.Navigation("Staff");
                 });
@@ -4495,43 +4382,6 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Navigation("User");
                 });
 
-            modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.WorkspaceInviteLink", b =>
-                {
-                    b.HasOne("AutVent.CorePlatform.Domain.Entities.Business", "Business")
-                        .WithMany()
-                        .HasForeignKey("BusinessId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Business");
-                });
-
-            modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.WorkspaceJoinRequest", b =>
-                {
-                    b.HasOne("AutVent.CorePlatform.Domain.Entities.Business", "Business")
-                        .WithMany()
-                        .HasForeignKey("BusinessId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("AutVent.CorePlatform.Domain.Entities.WorkspaceInviteLink", "Link")
-                        .WithMany("Requests")
-                        .HasForeignKey("LinkId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("AutVent.CorePlatform.Domain.Entities.OrgPerson", "Person")
-                        .WithMany()
-                        .HasForeignKey("PersonId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.Navigation("Business");
-
-                    b.Navigation("Link");
-
-                    b.Navigation("Person");
-                });
-
             modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.Business", b =>
                 {
                     b.Navigation("Stores");
@@ -4596,11 +4446,6 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.TrialCoupon", b =>
                 {
                     b.Navigation("Redemptions");
-                });
-
-            modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.WorkspaceInviteLink", b =>
-                {
-                    b.Navigation("Requests");
                 });
 #pragma warning restore 612, 618
         }

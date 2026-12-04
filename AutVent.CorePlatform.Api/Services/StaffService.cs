@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class StaffService(
+public sealed partial class StaffService(
     IUnitOfWork unitOfWork,
     IAuditLogService auditLogService,
     INotificationService notificationService,
@@ -39,8 +39,9 @@ public sealed class StaffService(
                 [new ApiError("BusinessNotFound", "Create a business before adding staff", nameof(userId))]);
         }
 
-        var role = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Id == request.RoleId, cancellationToken);
+        await EnsureWorkspaceRolesAsync(business, cancellationToken);
+        var role = await AssignableRoleAsync(request.RoleId, business.Id, cancellationToken)
+                   ?? await unitOfWork.Query<Role>().FirstOrDefaultAsync(x => x.Id == request.RoleId && x.BusinessId == null && x.Name == OwnerRoleName, cancellationToken);
 
         if (role is null)
         {
@@ -247,8 +248,8 @@ public sealed class StaffService(
 
         if (request.RoleId.HasValue && request.RoleId.Value != staff.RoleId)
         {
-            var role = await unitOfWork.Query<Role>()
-                .FirstOrDefaultAsync(x => x.Id == request.RoleId.Value, cancellationToken);
+            var role = await AssignableRoleAsync(request.RoleId.Value, staff.BusinessId, cancellationToken)
+                       ?? await unitOfWork.Query<Role>().FirstOrDefaultAsync(x => x.Id == request.RoleId.Value && x.BusinessId == null && x.Name == OwnerRoleName, cancellationToken);
 
             if (role is null)
             {
@@ -405,8 +406,8 @@ public sealed class StaffService(
             return ApiResponse<StaffResponse>.Ok(MapToResponse(staff), "Staff role is already set to the requested role");
         }
 
-        var role = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Id == roleId, cancellationToken);
+        var role = await AssignableRoleAsync(roleId, staff.BusinessId, cancellationToken)
+                   ?? await unitOfWork.Query<Role>().FirstOrDefaultAsync(x => x.Id == roleId && x.BusinessId == null && x.Name == OwnerRoleName, cancellationToken);
 
         if (role is null)
         {
@@ -554,275 +555,6 @@ public sealed class StaffService(
         }, cancellationToken);
 
         return ApiResponse<bool>.Ok(true, "Staff member deleted successfully");
-    }
-
-    public async Task<ApiResponse<IReadOnlyCollection<RoleResponse>>> GetRolesAsync(CancellationToken cancellationToken = default)
-    {
-        var roles = await unitOfWork.Query<Role>()
-            .Include(x => x.RolePermissions).ThenInclude(x => x.Permission)
-            .OrderBy(x => x.Id)
-            .ToListAsync(cancellationToken);
-
-        var result = roles.Select(x => new RoleResponse
-        {
-            RoleId = x.Id,
-            Name = x.Name,
-            Description = x.Description,
-            IsDefault = x.IsDefault,
-            Permissions = x.RolePermissions.Select(rp => new PermissionResponse
-            {
-                PermissionId = rp.Permission.Id,
-                Name = rp.Permission.Name,
-                Description = rp.Permission.Description,
-                Group = rp.Permission.Group,
-                IsActive = rp.IsActive
-            }).ToList()
-        }).ToList();
-
-        return ApiResponse<IReadOnlyCollection<RoleResponse>>.Ok(result);
-    }
-
-    public async Task<ApiResponse<RoleDetailResponse>> GetRoleByIdAsync(long roleId, long userId, CancellationToken cancellationToken = default)
-    {
-        var business = await unitOfWork.Query<Business>()
-            .Include(x => x.User)
-            .FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, cancellationToken);
-
-        var role = await unitOfWork.Query<Role>()
-            .Include(x => x.RolePermissions).ThenInclude(x => x.Permission)
-            .Include(x => x.StaffMembers.Where(s => !s.IsDeleted))
-            .FirstOrDefaultAsync(x => x.Id == roleId, cancellationToken);
-
-        if (role is null)
-        {
-            return ApiResponse<RoleDetailResponse>.Failed(
-                StatusCodes.Status404NotFound,
-                "Role not found",
-                [new ApiError("RoleNotFound", "No role found for the provided id", nameof(roleId))]);
-        }
-
-        if (business is not null && role.Name.Equals("Owner", StringComparison.OrdinalIgnoreCase))
-        {
-            await EnsureOwnerStaffAsync(business, cancellationToken);
-            // Reload members after possible backfill.
-            role = await unitOfWork.Query<Role>()
-                .Include(x => x.RolePermissions).ThenInclude(x => x.Permission)
-                .Include(x => x.StaffMembers.Where(s => !s.IsDeleted))
-                .FirstAsync(x => x.Id == roleId, cancellationToken);
-        }
-
-        // Roles are global; member counts must stay scoped to this business.
-        var members = role.StaffMembers
-            .Where(s => business is null || s.BusinessId == business.Id)
-            .Select(s => new RoleMemberResponse
-            {
-                StaffId = s.Id,
-                FullName = s.FullName,
-                EmailAddress = s.EmailAddress,
-                PhoneNumber = s.PhoneNumber,
-                IsActive = s.IsActive
-            })
-            .ToList();
-
-        return ApiResponse<RoleDetailResponse>.Ok(new RoleDetailResponse
-        {
-            RoleId = role.Id,
-            Name = role.Name,
-            Description = role.Description,
-            IsDefault = role.IsDefault,
-            Permissions = role.RolePermissions.Select(rp => new PermissionResponse
-            {
-                PermissionId = rp.Permission.Id,
-                Name = rp.Permission.Name,
-                Description = rp.Permission.Description,
-                Group = rp.Permission.Group,
-                IsActive = rp.IsActive
-            }).ToList(),
-            Members = members
-        });
-    }
-
-    /// <summary>
-    /// Ensures the business creator exists as an Owner staff row (backfill for older orgs).
-    /// </summary>
-    private async Task EnsureOwnerStaffAsync(Business business, CancellationToken cancellationToken)
-    {
-        var ownerRole = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner", cancellationToken);
-        if (ownerRole is null || business.User is null) return;
-
-        var ownerUser = business.User;
-        var existing = await unitOfWork.Query<Staff>()
-            .FirstOrDefaultAsync(
-                x =>
-                    x.BusinessId == business.Id &&
-                    !x.IsDeleted &&
-                    (x.UserId == ownerUser.Id ||
-                     x.EmailAddress.ToLower() == ownerUser.EmailAddress.ToLower()),
-                cancellationToken);
-
-        if (existing is not null)
-        {
-            var changed = false;
-            if (existing.RoleId != ownerRole.Id)
-            {
-                existing.RoleId = ownerRole.Id;
-                changed = true;
-            }
-            if (existing.UserId != ownerUser.Id)
-            {
-                existing.UserId = ownerUser.Id;
-                changed = true;
-            }
-            if (!existing.IsActive)
-            {
-                existing.IsActive = true;
-                changed = true;
-            }
-            if (changed)
-            {
-                existing.DateUpdated = DateTime.UtcNow;
-                existing.UpdatedBy = SystemActor;
-                unitOfWork.Update(existing);
-                await unitOfWork.SaveChangesAsync(cancellationToken);
-            }
-            return;
-        }
-
-        await unitOfWork.CreateAsync(new Staff
-        {
-            FullName = ownerUser.FullName.Trim(),
-            EmailAddress = ownerUser.EmailAddress.Trim().ToLowerInvariant(),
-            PhoneNumber = ownerUser.PhoneNumber?.Trim(),
-            BusinessId = business.Id,
-            RoleId = ownerRole.Id,
-            UserId = ownerUser.Id,
-            HasAccessToAllStores = true,
-            InviteStatus = "Accepted",
-            Notes = "Business owner",
-            IsActive = true,
-            CreatedBy = SystemActor,
-            DateCreated = DateTime.UtcNow
-        }, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-    }
-
-    public async Task<ApiResponse<RoleDetailResponse>> ToggleRolePermissionAsync(long roleId, long permissionId, bool isActive, long userId, CancellationToken cancellationToken = default)
-    {
-        var role = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Id == roleId, cancellationToken);
-
-        if (role is null)
-        {
-            return ApiResponse<RoleDetailResponse>.Failed(
-                StatusCodes.Status404NotFound,
-                "Role not found",
-                [new ApiError("RoleNotFound", "No role found for the provided id", nameof(roleId))]);
-        }
-
-        if (role.Name.Equals("Owner", StringComparison.OrdinalIgnoreCase))
-        {
-            return ApiResponse<RoleDetailResponse>.Failed(
-                StatusCodes.Status403Forbidden,
-                "Owner permissions cannot be modified.",
-                [new ApiError("OwnerPermissionsProtected", "The Owner role has fixed permissions and cannot be changed", nameof(roleId))]);
-        }
-
-        var rolePermission = await unitOfWork.Query<RolePermission>()
-            .FirstOrDefaultAsync(x => x.RoleId == roleId && x.PermissionId == permissionId, cancellationToken);
-
-        if (rolePermission is null)
-        {
-            return ApiResponse<RoleDetailResponse>.Failed(
-                StatusCodes.Status404NotFound,
-                "Permission is not assigned to this role",
-                [new ApiError("PermissionNotAssigned", "The permission is not part of this role", nameof(permissionId))]);
-        }
-
-        rolePermission.IsActive = isActive;
-        rolePermission.DateUpdated = DateTime.UtcNow;
-        rolePermission.UpdatedBy = SystemActor;
-
-        unitOfWork.Update(rolePermission);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        return await GetRoleByIdAsync(roleId, userId, cancellationToken);
-    }
-
-    public async Task<ApiResponse<RoleResponse>> UpdateRolePermissionsAsync(long roleId, UpdateRolePermissionsRequest request, CancellationToken cancellationToken = default)
-    {
-        var role = await unitOfWork.Query<Role>()
-            .Include(x => x.RolePermissions)
-            .FirstOrDefaultAsync(x => x.Id == roleId, cancellationToken);
-
-        if (role is null)
-        {
-            return ApiResponse<RoleResponse>.Failed(
-                StatusCodes.Status404NotFound,
-                "Role not found",
-                [new ApiError("RoleNotFound", "No role found for the provided id", nameof(roleId))]);
-        }
-
-        if (role.Name.Equals("Owner", StringComparison.OrdinalIgnoreCase))
-        {
-            return ApiResponse<RoleResponse>.Failed(
-                StatusCodes.Status403Forbidden,
-                "Owner permissions cannot be modified.",
-                [new ApiError("OwnerPermissionsProtected", "The Owner role has fixed permissions and cannot be changed", nameof(roleId))]);
-        }
-
-        // Validate all provided permission IDs exist
-        var validPermissionIds = await unitOfWork.Query<Permission>()
-            .Where(x => request.PermissionIds.Contains(x.Id))
-            .Select(x => x.Id)
-            .ToListAsync(cancellationToken);
-
-        var invalidIds = request.PermissionIds.Except(validPermissionIds).ToList();
-        if (invalidIds.Count > 0)
-        {
-            return ApiResponse<RoleResponse>.Failed(
-                StatusCodes.Status404NotFound,
-                "One or more permission IDs are invalid",
-                invalidIds.Select(pid => new ApiError("PermissionNotFound", $"Permission {pid} does not exist", "permissionIds")));
-        }
-
-        // Replace permissions: remove all existing, add the new set
-        var existing = role.RolePermissions.ToList();
-        unitOfWork.DeleteRange(existing);
-
-        var now = DateTime.UtcNow;
-        var newPermissions = validPermissionIds.Select(pid => new RolePermission
-        {
-            RoleId = role.Id,
-            PermissionId = pid,
-            IsActive = true,
-            CreatedBy = SystemActor,
-            DateCreated = now
-        }).ToList();
-
-        await unitOfWork.CreateRangeAsync(newPermissions, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        // Reload with updated permissions
-        var updated = await unitOfWork.Query<Role>()
-            .Include(x => x.RolePermissions).ThenInclude(x => x.Permission)
-            .FirstOrDefaultAsync(x => x.Id == roleId, cancellationToken);
-
-        return ApiResponse<RoleResponse>.Ok(new RoleResponse
-        {
-            RoleId = updated!.Id,
-            Name = updated.Name,
-            Description = updated.Description,
-            IsDefault = updated.IsDefault,
-            Permissions = updated.RolePermissions.Select(rp => new PermissionResponse
-            {
-                PermissionId = rp.Permission.Id,
-                Name = rp.Permission.Name,
-                Description = rp.Permission.Description,
-                Group = rp.Permission.Group,
-                IsActive = rp.IsActive
-            }).ToList()
-        }, "Role permissions updated successfully");
     }
 
     private Task<Staff?> LoadStaffWithIncludes(long id, CancellationToken cancellationToken) =>

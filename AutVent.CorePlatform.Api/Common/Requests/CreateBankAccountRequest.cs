@@ -16,7 +16,7 @@ public sealed class CreateBankAccountRequest
     [MaxLength(200)]
     public string AccountName { get; init; } = string.Empty;
 
-    [MaxLength(20)]
+    [MaxLength(50)]
     public string? SortCode { get; init; }
 
     public long? UnitId { get; init; }

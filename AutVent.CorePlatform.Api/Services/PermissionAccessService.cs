@@ -40,7 +40,9 @@ public sealed class PermissionAccessService(IUnitOfWork unitOfWork) : IPermissio
                 x.BusinessId == businessId &&
                 !x.IsDeleted &&
                 x.IsActive)
-            .SelectMany(x => x.Role.RolePermissions)
+            .SelectMany(x => x.Role.RolePermissions
+                .Where(rp => !unitOfWork.Query<StaffPermissionRestriction>()
+                    .Any(r => r.StaffId == x.Id && r.PermissionId == rp.PermissionId && !r.IsDeleted)))
             .Where(rp => rp.IsActive && !rp.IsDeleted && rp.Permission != null && rp.Permission.IsActive)
             .AnyAsync(rp => rp.Permission.Name.ToLower() == normalized, cancellationToken);
     }
@@ -67,7 +69,9 @@ public sealed class PermissionAccessService(IUnitOfWork unitOfWork) : IPermissio
                 x.BusinessId == business.Id &&
                 !x.IsDeleted &&
                 x.IsActive)
-            .SelectMany(x => x.Role.RolePermissions)
+            .SelectMany(x => x.Role.RolePermissions
+                .Where(rp => !unitOfWork.Query<StaffPermissionRestriction>()
+                    .Any(r => r.StaffId == x.Id && r.PermissionId == rp.PermissionId && !r.IsDeleted)))
             .Where(rp => rp.IsActive && !rp.IsDeleted && rp.Permission != null && rp.Permission.IsActive)
             .Select(rp => rp.Permission.Name)
             .Distinct()

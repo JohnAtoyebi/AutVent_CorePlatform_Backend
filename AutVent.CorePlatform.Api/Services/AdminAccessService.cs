@@ -28,7 +28,7 @@ public sealed class AdminAccessService(IUnitOfWork unitOfWork) : IAdminAccessSer
         var user = await unitOfWork.Query<User>()
             .Include(u => u.Role)
             .Where(u => u.Id == userId && !u.IsDeleted)
-            .Select(u => new { u.RoleId, RoleName = u.Role != null ? u.Role.Name : "" })
+            .Select(u => new { u.RoleId, RoleName = u.Role != null && u.Role.BusinessId == null ? u.Role.Name : "" })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (user is null || !user.RoleName.StartsWith("BackOffice", StringComparison.Ordinal))
