@@ -14,6 +14,12 @@ public sealed class EmailMessage
 
     /// <summary>Where replies go, e.g. the organization's own email.</summary>
     public string? ReplyTo { get; init; }
+
+    /// <summary>What this email is, for the delivery log, e.g. "staff-invite". Never sent to the provider.</summary>
+    public string? Kind { get; init; }
+
+    /// <summary>The workspace it is sent for, when there is one. Never sent to the provider.</summary>
+    public long? BusinessId { get; init; }
 }
 
 public sealed class EmailAttachment

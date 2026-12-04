@@ -23,6 +23,7 @@ public static class DependencyInjection
         services.AddScoped<AutVent.CorePlatform.Api.Infrastructure.Payments.IPaystackClient, AutVent.CorePlatform.Api.Infrastructure.Payments.PaystackClient>();
         services.AddTransient<ResendEmailProvider>();
         services.AddScoped<IEmailProvider, EmailProviderFactory>();
+        services.AddSingleton<IEmailDeliveryRecorder, EmailDeliveryRecorder>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddScoped<IOnboardingService, OnboardingService>();
         services.AddScoped<IOnboardingProgressService, OnboardingProgressService>();
@@ -47,6 +48,7 @@ public static class DependencyInjection
         services.AddScoped<IStoreService, StoreService>();
         services.AddScoped<IBankAccountService, BankAccountService>();
         services.AddScoped<IReconciliationService, ReconciliationService>();
+        services.AddScoped<IAdminActivityService, AdminActivityService>();
         services.AddScoped<IProductService, ProductService>();
         services.AddScoped<ICategoryService, CategoryService>();
         services.AddScoped<IStaffRangeService, StaffRangeService>();

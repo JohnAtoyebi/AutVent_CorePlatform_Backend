@@ -34,6 +34,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = $"{code} is your AutVent sign-in code",
             TemplateAlias = templateAlias,
+            Kind = "sign-in-code",
             ExpiresAtUtc = expiresAtUtc,
             TemplateVariables = new Dictionary<string, object>
             {
@@ -67,6 +68,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "Verify your email",
             TemplateAlias = templateAlias,
+            Kind = "email-verification",
             ExpiresAtUtc = expiresAtUtc,
             TemplateVariables = new Dictionary<string, object>
             {
@@ -96,6 +98,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "Password Reset Successful",
             TemplateAlias = templateAlias,
+            Kind = "password-reset",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = fullName.Split(' ')[0],
@@ -160,6 +163,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "Welcome to AutVent",
             TemplateAlias = templateAlias,
+            Kind = "business-welcome",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = Encode(FirstNameOrFallback(fullName)),
@@ -210,6 +214,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = heading,
             TemplateAlias = templateAlias,
+            Kind = "subscription-extended",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = Encode(FirstNameOrFallback(fullName)),
@@ -266,6 +271,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "Reset your password",
             TemplateAlias = templateAlias,
+            Kind = "forgot-password",
             ExpiresAtUtc = expiresAtUtc,
             TemplateVariables = new Dictionary<string, object>
             {
@@ -297,6 +303,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = $"You're invited to join {organizationName} on AutVent",
             TemplateAlias = templateAlias,
+            Kind = "staff-invite",
             ExpiresAtUtc = expiresAtUtc,
             TemplateVariables = new Dictionary<string, object>
             {
@@ -354,6 +361,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "Your AutVent merchant account is ready",
             TemplateAlias = templateAlias,
+            Kind = "merchant-credentials",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = fullName.Split(' ')[0],
@@ -386,6 +394,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "You're invited to AutVent Admin",
             TemplateAlias = templateAlias,
+            Kind = "operator-invite",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = fullName.Split(' ')[0],
@@ -417,6 +426,7 @@ public static class EmailTemplates
             To = supportEmail,
             Subject = $"Support Request from {fullName}",
             TemplateAlias = templateAlias,
+            Kind = "contact-support",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = fullName,
@@ -445,6 +455,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "You're on the waitlist!",
             TemplateAlias = templateAlias,
+            Kind = "waitlist-confirmation",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = fullName.Split(' ')[0],
@@ -475,6 +486,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = $"Invoice {invoiceNumber} - Payment",
             TemplateAlias = templateAlias,
+            Kind = "invoice",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["customerName"] = customerName,
