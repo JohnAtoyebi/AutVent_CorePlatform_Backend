@@ -31,14 +31,20 @@ public sealed class AdminUserService(
         var activeUsers = await unitOfWork.Query<User>()
             .CountAsync(x => !x.IsDeleted && x.IsActive, cancellationToken);
 
+        // New sign-ups stay inactive until they verify their email; count them apart
+        // from accounts an admin suspended.
+        var unverifiedUsers = await unitOfWork.Query<User>()
+            .CountAsync(x => !x.IsDeleted && !x.IsActive && !x.IsEmailVerified && x.DateSuspended == null, cancellationToken);
+
         var suspendedUsers = await unitOfWork.Query<User>()
-            .CountAsync(x => !x.IsDeleted && !x.IsActive, cancellationToken);
+            .CountAsync(x => !x.IsDeleted && !x.IsActive && (x.IsEmailVerified || x.DateSuspended != null), cancellationToken);
 
         return ApiResponse<UserOverviewResponse>.Ok(new UserOverviewResponse
         {
             TotalUsers = totalUsers,
             ActiveUsers = activeUsers,
-            SuspendedUsers = suspendedUsers
+            SuspendedUsers = suspendedUsers,
+            UnverifiedUsers = unverifiedUsers
         });
     }
 
@@ -90,6 +96,7 @@ public sealed class AdminUserService(
                 PhoneNumber = x.PhoneNumber,
                 ReferralCode = x.ReferralCode,
                 IsActive = x.IsActive,
+                IsEmailVerified = x.IsEmailVerified,
                 ProfilePhotoUrl = x.ProfilePhotoUrl,
                 MemberSince = x.DateCreated,
                 DateSuspended = x.DateSuspended

@@ -44,6 +44,7 @@ public sealed class UserService(IUnitOfWork unitOfWork, IAuditLogService auditLo
             PhoneNumber = user.PhoneNumber,
             ReferralCode = user.ReferralCode,
             IsActive = user.IsActive,
+            IsEmailVerified = user.IsEmailVerified,
             ProfilePhotoUrl = user.ProfilePhotoUrl,
             MemberSince = user.DateCreated,
             DateSuspended = user.DateSuspended,
