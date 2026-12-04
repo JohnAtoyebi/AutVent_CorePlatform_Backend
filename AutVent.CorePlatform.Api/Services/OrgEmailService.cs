@@ -287,6 +287,8 @@ public sealed class OrgEmailService(
             To = owner.EmailAddress,
             Subject = $"Your week at {business.BusinessName}",
             TemplateAlias = Templates.OrgWeeklySummary,
+            Kind = "weekly-summary",
+            BusinessId = business.Id,
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = Encode(FirstName(owner.FullName)),
@@ -332,6 +334,8 @@ public sealed class OrgEmailService(
             To = person.Email!.Trim(),
             Subject = subject,
             TemplateAlias = templateAlias,
+            Kind = kind,
+            BusinessId = business.Id,
             TemplateVariables = variables,
             FromName = $"{business.BusinessName} via AutVent",
             ReplyTo = string.IsNullOrWhiteSpace(business.Email) ? null : business.Email.Trim()

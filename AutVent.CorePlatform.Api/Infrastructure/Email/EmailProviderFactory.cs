@@ -3,20 +3,29 @@ using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Infrastructure.Email;
 
-public sealed class EmailProviderFactory(IServiceProvider serviceProvider, IOptions<EmailOptions> options) : IEmailProvider
+/// <summary>
+/// The one door every email goes through. It sends with the configured provider and writes
+/// the outcome to the delivery log the admin console reads.
+/// </summary>
+public sealed class EmailProviderFactory(
+    IServiceProvider serviceProvider,
+    IOptions<EmailOptions> options,
+    IEmailDeliveryRecorder recorder) : IEmailProvider
 {
     private readonly EmailOptions _options = options.Value;
 
-    public Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
+    public async Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
     {
         var provider = ResolveProvider();
-        return provider.SendAsync(message, cancellationToken);
+        var outcome = await provider.DeliverAsync(message, cancellationToken);
+        await recorder.RecordAsync(message, outcome);
+        ResendEmailProvider.ThrowIfRequired(outcome, _options);
     }
 
-    private IEmailProvider ResolveProvider() =>
+    private ResendEmailProvider ResolveProvider() =>
         _options.Provider?.ToLowerInvariant() switch
         {
-            "resend" => (IEmailProvider)serviceProvider.GetRequiredService<ResendEmailProvider>(),
+            "resend" => serviceProvider.GetRequiredService<ResendEmailProvider>(),
             _ => throw new InvalidOperationException($"Email provider '{_options.Provider}' is not supported.")
         };
 }

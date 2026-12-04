@@ -53,6 +53,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<OrgProject> OrgProjects => Set<OrgProject>();
     public DbSet<OrgAnnouncement> OrgAnnouncements => Set<OrgAnnouncement>();
     public DbSet<OrgEmailLog> OrgEmailLogs => Set<OrgEmailLog>();
+    public DbSet<EmailDelivery> EmailDeliveries => Set<EmailDelivery>();
     public DbSet<TrialCoupon> TrialCoupons => Set<TrialCoupon>();
     public DbSet<TrialCouponRedemption> TrialCouponRedemptions => Set<TrialCouponRedemption>();
     public DbSet<StaffInvite> StaffInvites => Set<StaffInvite>();
@@ -821,6 +822,19 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Kind).HasMaxLength(40).IsRequired();
             entity.Property(x => x.ToEmail).HasMaxLength(256).IsRequired();
             entity.HasIndex(x => new { x.BusinessId, x.Kind, x.EntityId });
+        });
+
+        modelBuilder.Entity<EmailDelivery>(entity =>
+        {
+            entity.Property(x => x.Kind).HasMaxLength(60).IsRequired();
+            entity.Property(x => x.ToEmail).HasMaxLength(256).IsRequired();
+            entity.Property(x => x.DeliveredTo).HasMaxLength(256);
+            entity.Property(x => x.Subject).HasMaxLength(300).IsRequired();
+            entity.Property(x => x.Error).HasMaxLength(1000);
+            entity.Property(x => x.ProviderMessageId).HasMaxLength(100);
+            entity.HasIndex(x => x.AttemptedAtUtc);
+            entity.HasIndex(x => new { x.Status, x.AttemptedAtUtc });
+            entity.HasIndex(x => x.BusinessId);
         });
 
         modelBuilder.Entity<TrialCoupon>(entity =>

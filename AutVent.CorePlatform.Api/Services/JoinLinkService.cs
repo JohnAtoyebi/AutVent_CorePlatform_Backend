@@ -794,6 +794,8 @@ public sealed class JoinLinkService(
             To = owner.EmailAddress,
             Subject = subject,
             TemplateAlias = template,
+            Kind = "join-link-owner",
+            BusinessId = business.Id,
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = WebUtility.HtmlEncode(first),

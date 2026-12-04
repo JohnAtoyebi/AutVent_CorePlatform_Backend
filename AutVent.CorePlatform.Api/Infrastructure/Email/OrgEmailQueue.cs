@@ -21,6 +21,9 @@ public sealed class OrgEmailQueue : IOrgEmailQueue
     public ChannelReader<EmailMessage> Reader => _channel.Reader;
 
     public void Enqueue(EmailMessage message) => _channel.Writer.TryWrite(message);
+
+    /// <summary>Emails waiting to be handed to the provider.</summary>
+    public int Pending => _channel.Reader.CanCount ? _channel.Reader.Count : 0;
 }
 
 /// <summary>Sends queued organization emails one at a time, paced under Resend's rate limit.</summary>

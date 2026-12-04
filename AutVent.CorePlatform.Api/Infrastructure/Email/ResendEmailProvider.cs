@@ -1,10 +1,19 @@
 using AutVent.CorePlatform.Api.Common.Email;
+using AutVent.CorePlatform.Domain.Enums;
 using Microsoft.Extensions.Options;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 
 namespace AutVent.CorePlatform.Api.Infrastructure.Email;
+
+/// <summary>What happened to one send, for the delivery log.</summary>
+public sealed record EmailSendOutcome(
+    EmailDeliveryStatus Status,
+    string? Error = null,
+    string? ProviderMessageId = null,
+    string? DeliveredTo = null,
+    Exception? Exception = null);
 
 public sealed class ResendEmailProvider(
     IOptions<EmailOptions> options,
@@ -19,6 +28,24 @@ public sealed class ResendEmailProvider(
 
     public async Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
     {
+        var outcome = await DeliverAsync(message, cancellationToken);
+        ThrowIfRequired(outcome, _options);
+    }
+
+    /// <summary>With FailOnError on, anything but a send throws, as it always has.</summary>
+    public static void ThrowIfRequired(EmailSendOutcome outcome, EmailOptions options)
+    {
+        if (outcome.Status == EmailDeliveryStatus.Sent || !options.FailOnError) return;
+        if (outcome.Exception is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(outcome.Exception).Throw();
+        }
+        throw new InvalidOperationException(outcome.Error ?? "Email was not sent.");
+    }
+
+    /// <summary>Sends one email and says what happened. Never throws.</summary>
+    public async Task<EmailSendOutcome> DeliverAsync(EmailMessage message, CancellationToken cancellationToken = default)
+    {
         try
         {
             var resend = _options.Resend;
@@ -27,22 +54,14 @@ public sealed class ResendEmailProvider(
             {
                 var missingKey = $"Resend API key is not configured. Email to {message.To} was not sent.";
                 logger.LogWarning(missingKey);
-                if (_options.FailOnError)
-                {
-                    throw new InvalidOperationException(missingKey);
-                }
-                return;
+                return new EmailSendOutcome(EmailDeliveryStatus.Skipped, "Resend API key is not configured.");
             }
 
             if (string.IsNullOrWhiteSpace(message.TemplateAlias))
             {
                 var missingTemplate = $"No template alias provided. Email to {message.To} was not sent.";
                 logger.LogWarning(missingTemplate);
-                if (_options.FailOnError)
-                {
-                    throw new InvalidOperationException(missingTemplate);
-                }
-                return;
+                return new EmailSendOutcome(EmailDeliveryStatus.Skipped, "No email template is configured for this email.");
             }
 
             var client = httpClientFactory.CreateClient(nameof(ResendEmailProvider));
@@ -55,11 +74,12 @@ public sealed class ResendEmailProvider(
                 content_type = a.ContentType
             }).ToList();
 
+            var redirect = string.IsNullOrWhiteSpace(_options.RedirectAllTo) ? null : _options.RedirectAllTo.Trim();
             var payload = new
             {
                 from = $"{SafeDisplayName(message.FromName ?? _options.FromName)} <{_options.FromAddress}>",
                 reply_to = string.IsNullOrWhiteSpace(message.ReplyTo) ? null : new[] { message.ReplyTo },
-                to = new[] { string.IsNullOrWhiteSpace(_options.RedirectAllTo) ? message.To : _options.RedirectAllTo.Trim() },
+                to = new[] { redirect ?? message.To },
                 // Overrides the template's saved subject so the per-email copy in EmailTemplates wins.
                 subject = string.IsNullOrWhiteSpace(message.Subject) ? null : message.Subject,
                 template = new
@@ -77,36 +97,57 @@ public sealed class ResendEmailProvider(
 
             var content = new StringContent(json, Encoding.UTF8, "application/json");
             var httpResponse = await client.PostAsync($"{resend.BaseUrl}/emails", content, cancellationToken);
+            var responseBody = await httpResponse.Content.ReadAsStringAsync(cancellationToken);
 
             if (!httpResponse.IsSuccessStatusCode)
             {
-                var responseBody = await httpResponse.Content.ReadAsStringAsync(cancellationToken);
                 logger.LogError(
                     "Resend returned {StatusCode} for email to {To}. Response: {Body}",
                     (int)httpResponse.StatusCode, message.To, responseBody);
 
-                if (_options.FailOnError)
-                {
-                    throw new InvalidOperationException(
-                        $"Failed to send email to {message.To}. Provider returned {(int)httpResponse.StatusCode}.");
-                }
+                return new EmailSendOutcome(
+                    EmailDeliveryStatus.Failed,
+                    $"Failed to send email to {message.To}. Provider returned {(int)httpResponse.StatusCode}: {ProviderError(responseBody)}",
+                    DeliveredTo: redirect);
             }
-            else
-            {
-                logger.LogInformation("Email sent successfully to {To} using template '{Template}'.", message.To, message.TemplateAlias);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            throw;
+
+            logger.LogInformation("Email sent successfully to {To} using template '{Template}'.", message.To, message.TemplateAlias);
+            return new EmailSendOutcome(EmailDeliveryStatus.Sent, ProviderMessageId: ProviderId(responseBody), DeliveredTo: redirect);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Unexpected error sending email to {To}.", message.To);
-            if (_options.FailOnError)
+            return new EmailSendOutcome(EmailDeliveryStatus.Failed, ex.Message, Exception: ex);
+        }
+    }
+
+    private static string? ProviderId(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.TryGetProperty("id", out var id) ? id.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Resend's own message, e.g. "The gmail.con domain is not verified".</summary>
+    private static string ProviderError(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("message", out var message) && message.GetString() is { Length: > 0 } text)
             {
-                throw;
+                return text;
             }
         }
+        catch (JsonException)
+        {
+        }
+        return body.Length > 300 ? body[..300] : body;
     }
 }
