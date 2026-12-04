@@ -21,6 +21,20 @@ var builder = WebApplication.CreateBuilder(args);
 var jwtSettings = builder.Configuration.GetSection("Jwt").Get<JwtOptions>()
     ?? throw new InvalidOperationException("JWT settings are missing.");
 
+// A weak or placeholder signing key lets anyone mint valid tokens (including admin
+// ones). Refuse to boot with one anywhere but local development.
+if (!builder.Environment.IsDevelopment())
+{
+    var jwtKey = jwtSettings.Key ?? string.Empty;
+    var looksPlaceholder = System.Text.RegularExpressions.Regex.IsMatch(
+        jwtKey, "change|your|placeholder|example|secret-key|super", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    if (Encoding.UTF8.GetByteCount(jwtKey) < 32 || looksPlaceholder)
+    {
+        throw new InvalidOperationException(
+            "Jwt:Key must be a random secret of at least 32 bytes (set it via environment/secret store, not appsettings.json).");
+    }
+}
+
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -69,25 +83,43 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("PlatformAdminOnly", policy =>
-        policy.RequireRole("BackOfficeAdmin"));
+        policy.RequireAssertion(ctx =>
+            ctx.User.Claims.Any(c =>
+                (c.Type == System.Security.Claims.ClaimTypes.Role || c.Type == "role") &&
+                c.Value.StartsWith("BackOffice", StringComparison.Ordinal))));
 });
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddFixedWindowLimiter("fixed", limiterOptions =>
+    // Per signed-in user, falling back to client IP. A single global window
+    // throttled the whole platform at 100 calls a minute, and every server-side
+    // call arrives from the web app's one IP, so the user id is the real key.
+    options.AddPolicy("fixed", httpContext =>
     {
-        limiterOptions.PermitLimit = 100;
-        limiterOptions.Window = TimeSpan.FromMinutes(1);
-        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiterOptions.QueueLimit = 0;
+        var userId = httpContext.User.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub)?.Value
+            ?? httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var key = userId is not null
+            ? $"user:{userId}"
+            : $"ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = userId is not null ? 600 : 200,
+            Window = TimeSpan.FromMinutes(1),
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = 0
+        });
     });
-    options.AddFixedWindowLimiter("auth", limiterOptions =>
-    {
-        limiterOptions.PermitLimit = 20;
-        limiterOptions.Window = TimeSpan.FromMinutes(1);
-        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiterOptions.QueueLimit = 0;
-    });
+    // Per client IP, so one caller brute-forcing credentials can't lock everyone else out.
+    options.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 20,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            }));
 });
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
@@ -198,9 +230,11 @@ if (!app.Environment.IsProduction())
     app.UseHttpsRedirection();
 }
 app.UseCors("AppCors");
-app.UseRateLimiter();
 app.UseAuthentication();
+// After authentication so the "fixed" policy can partition by user.
+app.UseRateLimiter();
 app.UseAuthorization();
+app.UseMiddleware<AutVent.CorePlatform.Api.Infrastructure.ActiveAccountMiddleware>();
 
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => true });
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = check => check.Tags.Contains("live") });

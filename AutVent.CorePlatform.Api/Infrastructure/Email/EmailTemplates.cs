@@ -80,11 +80,12 @@ public static class EmailTemplates
         return new EmailMessage
         {
             To = toEmail,
-            Subject = "Welcome to AutVent!",
+            Subject = "Welcome to AutVent",
             TemplateAlias = templateAlias,
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = fullName.Split(' ')[0],
+                // Template copy treats this as the organization / workspace name.
                 ["businessName"] = businessName,
                 ["year"] = DateTime.UtcNow.Year
             }
@@ -113,8 +114,9 @@ public static class EmailTemplates
             ExpiresAtUtc = expiresAtUtc,
             TemplateVariables = new Dictionary<string, object>
             {
-                ["fullName"] = fullName.Split(' ')[0],
+                ["fullName"] = FirstNameOrFallback(fullName),
                 ["resetLink"] = resetLink,
+                ["expiresIn"] = DescribeExpiry(expiresAtUtc),
                 ["year"] = expiresAtUtc.Year
             }
         };
@@ -129,10 +131,6 @@ public static class EmailTemplates
         IOptions<EmailOptions> options)
     {
         var templateAlias = options.Value.Resend.Templates.StaffInvite;
-        if (string.IsNullOrWhiteSpace(templateAlias))
-        {
-            templateAlias = options.Value.Resend.Templates.ForgotPassword;
-        }
 
         if (string.IsNullOrWhiteSpace(templateAlias))
         {
@@ -147,11 +145,100 @@ public static class EmailTemplates
             ExpiresAtUtc = expiresAtUtc,
             TemplateVariables = new Dictionary<string, object>
             {
-                ["fullName"] = fullName.Split(' ')[0],
+                ["fullName"] = FirstNameOrFallback(fullName),
                 ["organizationName"] = organizationName,
                 ["inviteLink"] = inviteLink,
-                ["resetLink"] = inviteLink,
+                ["expiresIn"] = DescribeExpiry(expiresAtUtc),
                 ["year"] = expiresAtUtc.Year
+            }
+        };
+    }
+
+    /// <summary>First word of the name, or "there" so greetings never render as "Hi ,".</summary>
+    private static string FirstNameOrFallback(string? fullName)
+    {
+        var first = fullName?.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        return string.IsNullOrWhiteSpace(first) || first.Contains('@') ? "there" : first;
+    }
+
+    /// <summary>Human-readable time left, e.g. "30 minutes" or "7 days", for "This link expires in …".</summary>
+    private static string DescribeExpiry(DateTime expiresAtUtc)
+    {
+        var left = expiresAtUtc - DateTime.UtcNow;
+        if (left.TotalHours >= 23.5)
+        {
+            var days = (int)Math.Round(left.TotalDays);
+            return days == 1 ? "1 day" : $"{days} days";
+        }
+        if (left.TotalMinutes >= 59.5)
+        {
+            var hours = (int)Math.Round(left.TotalHours);
+            return hours == 1 ? "1 hour" : $"{hours} hours";
+        }
+        var minutes = Math.Max(1, (int)Math.Round(left.TotalMinutes));
+        return minutes == 1 ? "1 minute" : $"{minutes} minutes";
+    }
+
+    public static EmailMessage MerchantCredentials(
+        string toEmail,
+        string fullName,
+        string businessName,
+        string temporaryPassword,
+        string loginLink,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.MerchantCredentials;
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("MerchantCredentials template alias is not configured.");
+        }
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = "Your AutVent merchant account is ready",
+            TemplateAlias = templateAlias,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = fullName.Split(' ')[0],
+                ["businessName"] = businessName,
+                ["emailAddress"] = toEmail,
+                ["temporaryPassword"] = temporaryPassword,
+                ["loginLink"] = loginLink,
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
+    public static EmailMessage OperatorInvite(
+        string toEmail,
+        string fullName,
+        string roleName,
+        string temporaryPassword,
+        string loginLink,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.OperatorInvite;
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("OperatorInvite template alias is not configured.");
+        }
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = "You're invited to AutVent Admin",
+            TemplateAlias = templateAlias,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = fullName.Split(' ')[0],
+                ["roleName"] = roleName,
+                ["emailAddress"] = toEmail,
+                ["temporaryPassword"] = temporaryPassword,
+                ["loginLink"] = loginLink,
+                ["year"] = DateTime.UtcNow.Year
             }
         };
     }

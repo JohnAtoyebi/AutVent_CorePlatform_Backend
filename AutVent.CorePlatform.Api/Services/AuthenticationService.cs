@@ -27,16 +27,23 @@ public sealed class AuthenticationService(
 {
     private const string SystemActor = "system";
 
+    /// <summary>Hash of a random throwaway value, verified against when the email is unknown.</summary>
+    private static readonly string TimingDummyHash =
+        PasswordHasher.Hash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+
     public async Task<ApiResponse<SignInResponse>> SignInAsync(SignInRequest request, CancellationToken cancellationToken = default)
     {
         var normalizedEmail = request.EmailAddress.Trim().ToLowerInvariant();
-        var hashedPassword = PasswordHasher.Hash(request.Password);
 
         var user = await unitOfWork.Query<User>()
             .Include(x => x.Role)
             .FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == normalizedEmail, cancellationToken);
 
-        if (user is null || !string.Equals(user.Password, hashedPassword, StringComparison.Ordinal))
+        // Always run a full hash check so response time doesn't reveal whether the email exists.
+        var passwordOk = PasswordHasher.Verify(user?.Password ?? TimingDummyHash, request.Password, out var needsRehash)
+            && user is not null;
+
+        if (user is null || !passwordOk)
         {
             return ApiResponse<SignInResponse>.Failed(
                 StatusCodes.Status401Unauthorized,
@@ -44,7 +51,28 @@ public sealed class AuthenticationService(
                 [new ApiError("InvalidCredentials", "Email or password is incorrect")]);
         }
 
-        if (!user.IsActive)
+        // Suspend checks before email verification so merchants never get a
+        // misleading "verify your email" prompt after admin deactivation.
+        if (!user.IsActive || user.DateSuspended is not null)
+        {
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Account suspended",
+                [new ApiError("AccountSuspended", "This account has been suspended. Contact support.", nameof(request.EmailAddress))]);
+        }
+
+        var business = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.UserId == user.Id, cancellationToken);
+
+        if (business is not null && (!business.IsActive || business.DateSuspended is not null))
+        {
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Workspace suspended",
+                [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Contact support.", nameof(request.EmailAddress))]);
+        }
+
+        if (!user.IsEmailVerified)
         {
             return ApiResponse<SignInResponse>.Failed(
                 StatusCodes.Status403Forbidden,
@@ -52,15 +80,21 @@ public sealed class AuthenticationService(
                 [new ApiError("EmailNotVerified", "Verify your email before signing in", nameof(request.EmailAddress))]);
         }
 
-        var business = await unitOfWork.Query<Business>()
-            .FirstOrDefaultAsync(x => x.UserId == user.Id, cancellationToken);
+        if (needsRehash)
+        {
+            // Transparently upgrade legacy unsalted SHA-256 hashes on successful sign-in.
+            user.Password = PasswordHasher.Hash(request.Password);
+            user.DateUpdated = DateTime.UtcNow;
+            user.UpdatedBy = SystemActor;
+            unitOfWork.Update(user);
+        }
 
         var (rawRefreshToken, refreshExpiresAt) = jwtTokenService.GenerateRefreshToken();
 
         var refreshToken = new RefreshToken
         {
             UserId = user.Id,
-            Token = rawRefreshToken,
+            Token = SecretHasher.Sha256(rawRefreshToken),
             DateExpired = refreshExpiresAt,
             IsUsed = false,
             IsRevoked = false,
@@ -139,7 +173,7 @@ public sealed class AuthenticationService(
         var resetToken = new PasswordResetToken
         {
             UserId = user.Id,
-            Token = rawToken,
+            Token = SecretHasher.Sha256(rawToken),
             DateExpired = expiresAt,
             IsUsed = false,
             IsActive = true,
@@ -172,9 +206,10 @@ public sealed class AuthenticationService(
     {
         var now = DateTime.UtcNow;
 
+        var resetHash = SecretHasher.Sha256(request.Token);
         var resetToken = await unitOfWork.Query<PasswordResetToken>()
             .Include(x => x.User)
-            .FirstOrDefaultAsync(x => x.Token == request.Token, cancellationToken);
+            .FirstOrDefaultAsync(x => x.Token == resetHash || x.Token == request.Token, cancellationToken);
 
         if (resetToken is null)
         {
@@ -199,9 +234,7 @@ public sealed class AuthenticationService(
         }
 
         var user = resetToken.User;
-        var newHashedPassword = PasswordHasher.Hash(request.NewPassword);
-
-        if (string.Equals(user.Password, newHashedPassword, StringComparison.Ordinal))
+        if (PasswordHasher.Verify(user.Password, request.NewPassword))
         {
             return ApiResponse<ResetPasswordResponse>.Failed(
                 StatusCodes.Status409Conflict,
@@ -209,7 +242,7 @@ public sealed class AuthenticationService(
                 [new ApiError("PasswordReuse", "Use a different password", nameof(request.NewPassword))]);
         }
 
-        user.Password = newHashedPassword;
+        user.Password = PasswordHasher.Hash(request.NewPassword);
         user.UpdatedBy = SystemActor;
         user.DateUpdated = now;
 
@@ -257,6 +290,39 @@ public sealed class AuthenticationService(
                 StatusCodes.Status401Unauthorized,
                 "Refresh token has expired or already been used",
                 [new ApiError("ExpiredRefreshToken", "Please sign in again", nameof(request.RefreshToken))]);
+        }
+
+        var refreshUser = storedToken.User;
+        if (refreshUser is null || !refreshUser.IsActive || refreshUser.DateSuspended is not null || !refreshUser.IsEmailVerified)
+        {
+            storedToken.IsRevoked = true;
+            storedToken.IsActive = false;
+            storedToken.DateUpdated = now;
+            storedToken.UpdatedBy = SystemActor;
+            unitOfWork.Update(storedToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+            return ApiResponse<RefreshTokenResponse>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Account suspended",
+                [new ApiError("AccountSuspended", "This account has been suspended. Please sign in again.", nameof(request.RefreshToken))]);
+        }
+
+        var refreshBusiness = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.UserId == refreshUser.Id, cancellationToken);
+        if (refreshBusiness is not null && (!refreshBusiness.IsActive || refreshBusiness.DateSuspended is not null))
+        {
+            storedToken.IsRevoked = true;
+            storedToken.IsActive = false;
+            storedToken.DateUpdated = now;
+            storedToken.UpdatedBy = SystemActor;
+            unitOfWork.Update(storedToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+            return ApiResponse<RefreshTokenResponse>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Workspace suspended",
+                [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Please sign in again.", nameof(request.RefreshToken))]);
         }
 
         storedToken.IsUsed = true;

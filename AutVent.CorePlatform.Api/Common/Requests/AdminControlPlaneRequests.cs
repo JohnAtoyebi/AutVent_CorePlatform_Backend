@@ -21,6 +21,20 @@ public sealed class CreateAdminOperatorRequest
 
     [MaxLength(100)]
     public string? Password { get; init; }
+
+    /// <summary>BackOffice* role id. Defaults to BackOfficeAdmin when omitted.</summary>
+    public long? RoleId { get; init; }
+
+    /// <summary>Optional explicit ControlPlane permission ids (overrides role defaults when set).</summary>
+    public IReadOnlyList<long>? PermissionIds { get; init; }
+}
+
+public sealed class UpdateAdminOperatorAccessRequest
+{
+    public long? RoleId { get; init; }
+
+    /// <summary>When provided (including empty), replaces the operator's explicit permissions.</summary>
+    public IReadOnlyList<long>? PermissionIds { get; init; }
 }
 
 public sealed class ProvisionMerchantRequest

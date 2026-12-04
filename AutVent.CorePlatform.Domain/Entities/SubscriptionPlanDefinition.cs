@@ -1,10 +1,9 @@
-using AutVent.CorePlatform.Domain.Enums;
-
 namespace AutVent.CorePlatform.Domain.Entities;
 
 public class SubscriptionPlanDefinition : BaseEntity
 {
-    public SubscriptionPlan Plan { get; set; }
+    /// <summary>Stable catalogue key (e.g. Starter, Growth, or a slug for custom plans).</summary>
+    public string Plan { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public decimal MonthlyPrice { get; set; }

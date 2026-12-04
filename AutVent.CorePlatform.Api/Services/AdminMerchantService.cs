@@ -1,17 +1,24 @@
 using System.Security.Cryptography;
+using AutVent.CorePlatform.Api.Common;
+using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Common.Security;
+using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
 public sealed class AdminMerchantService(
     IUnitOfWork unitOfWork,
     IBusinessService businessService,
-    IAccessContext accessContext) : IAdminMerchantService
+    IAccessContext accessContext,
+    IEmailProvider emailProvider,
+    IOptions<EmailOptions> emailOptions,
+    IOptions<AppOptions> appOptions) : IAdminMerchantService
 {
     public async Task<ApiResponse<ProvisionMerchantResponse>> ProvisionAsync(
         ProvisionMerchantRequest request,
@@ -33,14 +40,20 @@ public sealed class AdminMerchantService(
             .FirstOrDefaultAsync(u => u.EmailAddress.ToLower() == normalizedEmail, cancellationToken);
 
         long userId;
+        string? temporaryPassword = null;
         if (existingUser is null)
         {
             var ownerRole = await unitOfWork.Query<Role>()
                 .FirstOrDefaultAsync(r => r.Name.ToLower() == "owner", cancellationToken);
 
-            var password = string.IsNullOrWhiteSpace(request.Password)
+            var generated = string.IsNullOrWhiteSpace(request.Password);
+            var password = generated
                 ? GenerateTemporaryPassword()
-                : request.Password.Trim();
+                : request.Password!.Trim();
+            if (generated)
+            {
+                temporaryPassword = password;
+            }
 
             var now = DateTime.UtcNow;
             var user = new User
@@ -108,12 +121,37 @@ public sealed class AdminMerchantService(
                 createResult.Errors);
         }
 
+        if (!string.IsNullOrWhiteSpace(temporaryPassword))
+        {
+            var loginLink = string.IsNullOrWhiteSpace(appOptions.Value.AutVentLoginUrl)
+                ? "http://localhost:3000/"
+                : appOptions.Value.AutVentLoginUrl;
+
+            try
+            {
+                await emailProvider.SendAsync(
+                    EmailTemplates.MerchantCredentials(
+                        normalizedEmail,
+                        request.FullName.Trim(),
+                        createResult.Data.Name,
+                        temporaryPassword,
+                        loginLink,
+                        emailOptions),
+                    cancellationToken);
+            }
+            catch
+            {
+                if (emailOptions.Value.FailOnError) throw;
+            }
+        }
+
         return ApiResponse<ProvisionMerchantResponse>.Created(new ProvisionMerchantResponse
         {
             UserId = userId,
             BusinessId = createResult.Data.BusinessId,
             BusinessName = createResult.Data.Name,
-            Email = normalizedEmail
+            Email = normalizedEmail,
+            TemporaryPassword = temporaryPassword
         }, "Merchant provisioned successfully");
     }
 

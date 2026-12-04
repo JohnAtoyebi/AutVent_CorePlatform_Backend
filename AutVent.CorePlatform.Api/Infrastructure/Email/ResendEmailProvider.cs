@@ -55,6 +55,8 @@ public sealed class ResendEmailProvider(
             {
                 from = $"{_options.FromName} <{_options.FromAddress}>",
                 to = new[] { message.To },
+                // Overrides the template's saved subject so the per-email copy in EmailTemplates wins.
+                subject = string.IsNullOrWhiteSpace(message.Subject) ? null : message.Subject,
                 template = new
                 {
                     id = message.TemplateAlias,

@@ -8,7 +8,7 @@ public static class ReferralCodeGenerator
     {
         return new string(Enumerable
             .Range(0, length)
-            .Select(_ => Chars[Random.Shared.Next(Chars.Length)])
+            .Select(_ => Chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(Chars.Length)])
             .ToArray());
     }
 }

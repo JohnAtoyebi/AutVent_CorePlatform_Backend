@@ -29,4 +29,6 @@ public sealed class ResendTemplates
     public string WaitlistConfirmation { get; init; } = string.Empty;
     public string InvoiceNotification { get; init; } = string.Empty;
     public string StaffInvite { get; init; } = string.Empty;
+    public string MerchantCredentials { get; init; } = string.Empty;
+    public string OperatorInvite { get; init; } = string.Empty;
 }

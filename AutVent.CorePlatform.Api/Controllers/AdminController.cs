@@ -7,6 +7,7 @@ using AutVent.CorePlatform.Domain.Enums;
 using AutVent.CorePlatform.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace AutVent.CorePlatform.Api.Controllers;
 
@@ -39,9 +40,11 @@ public sealed class AdminController(
     ISupportService supportService,
     IWaitlistService waitlistService,
     IOnboardingProgressService onboardingProgressService,
+    ISubscriptionPlanService subscriptionPlanService,
     IUnitOfWork unitOfWork) : ApiControllerBase
 {
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("authentication/sign-in")]
     [ProducesResponseType(typeof(ApiResponse<SignInResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<SignInResponse>), StatusCodes.Status401Unauthorized)]
@@ -54,6 +57,7 @@ public sealed class AdminController(
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("authentication/send-reset-link")]
     [ProducesResponseType(typeof(ApiResponse<ForgotPasswordResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> SendResetLink([FromBody] ForgotPasswordRequest request, CancellationToken cancellationToken)
@@ -63,6 +67,7 @@ public sealed class AdminController(
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("authentication/resend-reset-link")]
     [ProducesResponseType(typeof(ApiResponse<ForgotPasswordResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ResendResetLink([FromBody] ForgotPasswordRequest request, CancellationToken cancellationToken)
@@ -72,6 +77,7 @@ public sealed class AdminController(
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("authentication/reset-password")]
     [ProducesResponseType(typeof(ApiResponse<ResetPasswordResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<ResetPasswordResponse>), StatusCodes.Status400BadRequest)]
@@ -83,6 +89,7 @@ public sealed class AdminController(
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("authentication/refresh-token")]
     [ProducesResponseType(typeof(ApiResponse<RefreshTokenResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<RefreshTokenResponse>), StatusCodes.Status401Unauthorized)]
@@ -141,6 +148,16 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [Authorize(Policy = "PlatformAdminOnly")]
+    [HttpGet("dashboard/growth-analytics")]
+    [ProducesResponseType(typeof(ApiResponse<GrowthAnalyticsDashboardResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<GrowthAnalyticsDashboardResponse>), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetGrowthAnalyticsDashboard([FromQuery] DashboardAnalyticsRequest request, CancellationToken cancellationToken)
+    {
+        var response = await adminBusinessService.GetGrowthAnalyticsDashboardAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [Authorize]
     [HttpGet("business/{id:long}")]
     [ProducesResponseType(typeof(ApiResponse<CreateBusinessResponse>), StatusCodes.Status200OK)]
@@ -182,6 +199,33 @@ public sealed class AdminController(
     public async Task<IActionResult> DeactivateBusiness(long id, CancellationToken cancellationToken)
     {
         var response = await adminBusinessService.DeactivateAsync(id, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("business/{id:long}/modules")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateBusinessModules(
+        long id,
+        [FromBody] UpdateBusinessModulesRequest request,
+        CancellationToken cancellationToken)
+    {
+        var response = await adminBusinessService.UpdateModulesAsync(id, request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("business/{id:long}/access")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateBusinessAccess(
+        long id,
+        [FromBody] UpdateBusinessAccessRequest request,
+        CancellationToken cancellationToken)
+    {
+        var response = await adminBusinessService.UpdateAccessAsync(id, request, CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -1029,12 +1073,34 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    [HttpGet("operators/access-catalog")]
+    [ProducesResponseType(typeof(ApiResponse<AdminOperatorAccessCatalogResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<AdminOperatorAccessCatalogResponse>), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetOperatorAccessCatalog(CancellationToken cancellationToken)
+    {
+        var response = await adminOperatorService.GetAccessCatalogAsync(cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpPost("operators")]
     [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CreateOperator([FromBody] CreateAdminOperatorRequest request, CancellationToken cancellationToken)
     {
         var response = await adminOperatorService.CreateAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPut("operators/{id:long}/access")]
+    [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<AdminOperatorResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateOperatorAccess(
+        long id,
+        [FromBody] UpdateAdminOperatorAccessRequest request,
+        CancellationToken cancellationToken)
+    {
+        var response = await adminOperatorService.UpdateAccessAsync(id, request, CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -1063,6 +1129,60 @@ public sealed class AdminController(
     public async Task<IActionResult> ProvisionMerchant([FromBody] ProvisionMerchantRequest request, CancellationToken cancellationToken)
     {
         var response = await adminMerchantService.ProvisionAsync(request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("subscription-plans")]
+    [ProducesResponseType(typeof(ApiResponse<PagedResponse<SubscriptionPlanResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetSubscriptionPlans([FromQuery] PagedQueryRequest request, CancellationToken cancellationToken)
+    {
+        var response = await subscriptionPlanService.GetAllAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("subscription-plans/{id:long}")]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetSubscriptionPlanById(long id, CancellationToken cancellationToken)
+    {
+        var response = await subscriptionPlanService.GetByIdAsync(id, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("subscription-plans")]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> CreateSubscriptionPlan([FromBody] UpsertSubscriptionPlanRequest request, CancellationToken cancellationToken)
+    {
+        var response = await subscriptionPlanService.CreateAsync(request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPut("subscription-plans/{id:long}")]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<SubscriptionPlanResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateSubscriptionPlan(long id, [FromBody] UpsertSubscriptionPlanRequest request, CancellationToken cancellationToken)
+    {
+        var response = await subscriptionPlanService.UpdateAsync(id, request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("subscription-plans/{id:long}/activate")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ActivateSubscriptionPlan(long id, CancellationToken cancellationToken)
+    {
+        var response = await subscriptionPlanService.SetActiveAsync(id, true, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("subscription-plans/{id:long}/deactivate")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeactivateSubscriptionPlan(long id, CancellationToken cancellationToken)
+    {
+        var response = await subscriptionPlanService.SetActiveAsync(id, false, CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

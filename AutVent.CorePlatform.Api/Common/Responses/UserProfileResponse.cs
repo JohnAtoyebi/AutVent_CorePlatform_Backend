@@ -10,4 +10,5 @@ public sealed class UserProfileResponse
     public bool IsActive { get; init; }
     public string? ProfilePhotoUrl { get; init; }
     public DateTimeOffset MemberSince { get; init; }
+    public DateTime? DateSuspended { get; init; }
 }

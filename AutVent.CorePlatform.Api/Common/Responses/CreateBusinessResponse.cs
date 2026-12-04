@@ -18,5 +18,8 @@ public sealed class CreateBusinessResponse
     public string? State { get; init; }
     public string? Country { get; init; }
     public bool IsActive { get; init; }
+    public DateTime? DateSuspended { get; init; }
+    public string[]? EnabledModules { get; init; }
+    public string? AccessForce { get; init; }
     public UserProfileResponse? Owner { get; init; }
 }
