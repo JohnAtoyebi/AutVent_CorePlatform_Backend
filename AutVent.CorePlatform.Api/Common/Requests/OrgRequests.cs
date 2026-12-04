@@ -96,6 +96,17 @@ public sealed class CreateOrgEventRequest
 
     [MaxLength(2000)]
     public string? Notes { get; init; }
+
+    /// <summary>Zoom, Google Meet or other https link. The meeting runs there, not in AutVent.</summary>
+    [MaxLength(500)]
+    public string? MeetingUrl { get; init; }
+
+    /// <summary>People to email. Empty means everyone who usually hears about events.</summary>
+    [MaxLength(2000)]
+    public List<long>? RecipientPersonIds { get; init; }
+
+    /// <summary>Send the email about it at this time instead of now. Empty sends it straight away.</summary>
+    public DateTime? NotifyAtUtc { get; init; }
 }
 
 public sealed class UpdateOrgEventRequest
@@ -117,6 +128,20 @@ public sealed class UpdateOrgEventRequest
 
     [MaxLength(2000)]
     public string? Notes { get; init; }
+
+    /// <summary>Zoom, Google Meet or other https link. The meeting runs there, not in AutVent.</summary>
+    [MaxLength(500)]
+    public string? MeetingUrl { get; init; }
+
+    /// <summary>People to email. Empty means everyone who usually hears about events.</summary>
+    [MaxLength(2000)]
+    public List<long>? RecipientPersonIds { get; init; }
+
+    /// <summary>Send the email about it at this time instead of now. Empty sends it straight away.</summary>
+    public DateTime? NotifyAtUtc { get; init; }
+
+    /// <summary>Email the people on the list again, e.g. after changing the time or link.</summary>
+    public bool NotifyAgain { get; init; }
 }
 
 public sealed class CreateOrgAttendanceRequest
@@ -295,6 +320,9 @@ public sealed class CreateOrgAnnouncementRequest
 
     /// <summary>Also email this announcement to members who have an email address.</summary>
     public bool EmailMembers { get; init; }
+
+    /// <summary>With EmailMembers: send the email at this time instead of now.</summary>
+    public DateTime? EmailAtUtc { get; init; }
 }
 
 public sealed class UpdateOrgAnnouncementRequest
@@ -311,4 +339,7 @@ public sealed class UpdateOrgAnnouncementRequest
 
     /// <summary>Also email this announcement to members who have an email address.</summary>
     public bool EmailMembers { get; init; }
+
+    /// <summary>With EmailMembers: send the email at this time instead of now.</summary>
+    public DateTime? EmailAtUtc { get; init; }
 }

@@ -7,23 +7,24 @@ using Microsoft.EntityFrameworkCore;
 namespace AutVent.CorePlatform.Api.Infrastructure.Email;
 
 /// <summary>
-/// Every 15 minutes, sends the time-based organization emails:
+/// Every 5 minutes, sends the time-based organization emails:
 /// - event/meeting reminders to members, and duty reminders to volunteers, for anything starting in the next 24 hours;
 /// - dues reminders for dues/contributions still pending, at most every 7 days and 3 times in all;
-/// - the weekly summary to each owner, from Monday 8am WAT.
+/// - the weekly summary to each owner, from Monday 8am WAT;
+/// - "new event" notices and announcement emails the owner scheduled for later, once they're due.
 /// OrgEmailLog makes each step safe to repeat, so a restart never double-sends.
 /// </summary>
 public sealed class OrgEmailScheduler(
     IServiceScopeFactory scopeFactory,
     ILogger<OrgEmailScheduler> logger) : BackgroundService
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan DuesReminderGap = TimeSpan.FromDays(7);
     private const int MaxDuesReminders = 3;
 
     // A List, not an array: with C# 14 an array's Contains binds to the span overload, which EF can't translate.
     private static readonly List<OrganizationType> OrgTypes =
-        [OrganizationType.Church, OrganizationType.Ngo, OrganizationType.Association];
+        [OrganizationType.Church, OrganizationType.Ngo, OrganizationType.Association, OrganizationType.Company];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -61,9 +62,42 @@ public sealed class OrgEmailScheduler(
         var byId = businesses.ToDictionary(b => b.Id);
         var ids = byId.Keys.ToList();
 
+        await SendScheduledAsync(db, emails, byId, ids, cancellationToken);
         await SendEventRemindersAsync(db, emails, byId, ids, cancellationToken);
         await SendDuesRemindersAsync(db, emails, byId, ids, cancellationToken);
         await SendWeeklySummariesAsync(emails, businesses, cancellationToken);
+    }
+
+    /// <summary>Notices and announcements whose send time has come. Each is cleared after sending.</summary>
+    private static async Task SendScheduledAsync(
+        IUnitOfWork db, IOrgEmailService emails, Dictionary<long, Business> byId, List<long> ids, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+
+        var events = await db.Query<OrgEvent>()
+            .Where(e => ids.Contains(e.BusinessId) && !e.IsDeleted && e.NoticeAtUtc != null && e.NoticeAtUtc <= now)
+            .ToListAsync(ct);
+        foreach (var orgEvent in events)
+        {
+            await emails.EventNoticeAsync(byId[orgEvent.BusinessId], orgEvent, isReminder: false, ct);
+            orgEvent.NoticeAtUtc = null;
+            db.Update(orgEvent);
+            await db.SaveChangesAsync(ct);
+        }
+
+        var announcements = await db.Query<OrgAnnouncement>()
+            .Where(a => ids.Contains(a.BusinessId) && !a.IsDeleted && a.EmailAtUtc != null && a.EmailAtUtc <= now)
+            .ToListAsync(ct);
+        foreach (var announcement in announcements)
+        {
+            if (announcement.Status == OrgAnnouncementStatus.Published)
+            {
+                await emails.AnnouncementAsync(byId[announcement.BusinessId], announcement, ct);
+            }
+            announcement.EmailAtUtc = null;
+            db.Update(announcement);
+            await db.SaveChangesAsync(ct);
+        }
     }
 
     private static async Task SendEventRemindersAsync(

@@ -21,7 +21,8 @@ public sealed partial class StaffService(
     IEmailProvider emailProvider,
     IOptions<EmailOptions> emailOptions,
     IOptions<AppOptions> appOptions,
-    IJwtTokenService jwtTokenService) : IStaffService
+    IJwtTokenService jwtTokenService,
+    IJoinLinkService joinLinks) : IStaffService
 {
     private const string SystemActor = "system";
 
@@ -185,7 +186,8 @@ public sealed partial class StaffService(
             .Include(x => x.Business)
             .Include(x => x.Role)
             .Include(x => x.StoreAccess).ThenInclude(x => x.Store)
-            .Where(x => !x.IsDeleted)
+            // People who joined with a join link are members, listed on the people pages, not staff.
+            .Where(x => !x.IsDeleted && x.Role.Name != JoinLinkService.MemberRoleName)
             .AsQueryable();
 
         if (!accessContext.IsPlatformAdmin)
@@ -611,11 +613,46 @@ public sealed partial class StaffService(
                 [new ApiError("InviteNotFound", "Invite is invalid or expired", "token")]);
         }
 
+        if (invite.JoinRequestId is { } joinRequestId)
+        {
+            var blocked = await joinLinks.CheckCanAcceptAsync(joinRequestId, cancellationToken);
+            if (blocked is not null)
+            {
+                return ApiResponse<VerifyOtpResponse>.Failed(
+                    StatusCodes.Status410Gone,
+                    blocked,
+                    [new ApiError("JoinClosed", blocked, "token")]);
+            }
+        }
+
         var email = invite.EmailAddress.Trim().ToLowerInvariant();
         var existingUser = await unitOfWork.Query<User>()
             .FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == email, cancellationToken);
 
         var now = DateTime.UtcNow;
+
+        // Joining someone's workspace with a link must not touch an account the person already
+        // has (their own workspace, their password). Link them as a member and ask them to sign in.
+        if (invite.JoinRequestId.HasValue && existingUser is not null)
+        {
+            invite.Staff.UserId = existingUser.Id;
+            invite.Staff.InviteStatus = "Accepted";
+            invite.Staff.DateUpdated = now;
+            invite.Staff.UpdatedBy = SystemActor;
+            unitOfWork.Update(invite.Staff);
+            invite.AcceptedAtUtc = now;
+            invite.DateUpdated = now;
+            invite.UpdatedBy = SystemActor;
+            unitOfWork.Update(invite);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await joinLinks.CompleteJoinAsync(invite.JoinRequestId.Value, cancellationToken);
+
+            return ApiResponse<VerifyOtpResponse>.Ok(new VerifyOtpResponse
+            {
+                EmailAddress = email,
+                IsVerified = true
+            }, "You've joined. Sign in with your existing AutVent account.");
+        }
         User user;
         if (existingUser is null)
         {
@@ -674,6 +711,11 @@ public sealed partial class StaffService(
         }, cancellationToken);
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (invite.JoinRequestId is { } joinedId)
+        {
+            await joinLinks.CompleteJoinAsync(joinedId, cancellationToken);
+        }
 
         return ApiResponse<VerifyOtpResponse>.Ok(new VerifyOtpResponse
         {

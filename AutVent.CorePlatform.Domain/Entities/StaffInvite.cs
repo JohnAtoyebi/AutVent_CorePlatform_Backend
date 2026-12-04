@@ -10,6 +10,9 @@ public class StaffInvite : BaseEntity
     public DateTime ExpiresAtUtc { get; set; }
     public DateTime? AcceptedAtUtc { get; set; }
 
+    /// <summary>Set when the invite came from a workspace join link.</summary>
+    public long? JoinRequestId { get; set; }
+
     public virtual Staff Staff { get; set; } = null!;
     public virtual Business Business { get; set; } = null!;
 }

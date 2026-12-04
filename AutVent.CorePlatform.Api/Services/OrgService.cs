@@ -448,6 +448,9 @@ public sealed class OrgService(
         var (business, accessError) = await ResolveForAsync<OrgEventResponse>(userId, OrgPermissionNames.Create, cancellationToken);
         if (accessError is not null) return accessError;
 
+        var (meetingUrl, recipients, meetingError) = await ReadMeetingAsync<OrgEventResponse>(business.Id, request.MeetingUrl, request.RecipientPersonIds, cancellationToken);
+        if (meetingError is not null) return meetingError;
+
         var entity = new OrgEvent
         {
             BusinessId = business.Id,
@@ -461,6 +464,9 @@ public sealed class OrgService(
                 DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc),
                 request.EndsAtUtc.HasValue ? DateTime.SpecifyKind(request.EndsAtUtc.Value, DateTimeKind.Utc) : null),
             Notes = NormalizeOptional(request.Notes),
+            MeetingUrl = meetingUrl,
+            RecipientPersonIds = recipients,
+            NoticeAtUtc = FutureUtc(request.NotifyAtUtc),
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = DateTime.UtcNow
@@ -478,7 +484,11 @@ public sealed class OrgService(
             entity.Kind == OrgEventKind.Meeting ? "/meetings" : "/events",
             cancellationToken);
 
-        await EmailSafelyAsync(() => orgEmails.EventNoticeAsync(business, entity, isReminder: false, cancellationToken));
+        // Scheduled: the email scheduler sends it when it's due.
+        if (entity.NoticeAtUtc is null)
+        {
+            await EmailSafelyAsync(() => orgEmails.EventNoticeAsync(business, entity, isReminder: false, cancellationToken));
+        }
 
         return ApiResponse<OrgEventResponse>.Created(MapEvent(entity, 0, 0), "Event created");
     }
@@ -494,6 +504,11 @@ public sealed class OrgService(
             .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
         if (entity is null) return NotFoundEntity<OrgEventResponse>("Event");
 
+        var (meetingUrl, recipients, meetingError) = await ReadMeetingAsync<OrgEventResponse>(business.Id, request.MeetingUrl, request.RecipientPersonIds, cancellationToken);
+        if (meetingError is not null) return meetingError;
+        var linkChanged = !string.Equals(entity.MeetingUrl, meetingUrl, StringComparison.Ordinal);
+        var timeChanged = entity.StartsAtUtc != DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc);
+
         entity.Title = request.Title.Trim();
         entity.Kind = request.Kind;
         entity.StartsAtUtc = DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc);
@@ -503,6 +518,9 @@ public sealed class OrgService(
         var requestedStatus = request.Status == default ? entity.Status : request.Status;
         entity.Status = ResolveEventStatus(requestedStatus, entity.StartsAtUtc, entity.EndsAtUtc);
         entity.Notes = NormalizeOptional(request.Notes);
+        entity.MeetingUrl = meetingUrl;
+        entity.RecipientPersonIds = recipients;
+        entity.NoticeAtUtc = FutureUtc(request.NotifyAtUtc);
         entity.DateUpdated = DateTime.UtcNow;
         entity.UpdatedBy = SystemActor;
         unitOfWork.Update(entity);
@@ -515,8 +533,21 @@ public sealed class OrgService(
             entity.Id,
             $"{entity.Title} was updated.",
             cancellationToken);
-        if (!wasScheduled && entity.Status == OrgEventStatus.Scheduled)
+        if (entity.NoticeAtUtc is not null)
         {
+            // Scheduled: everything goes out together when it's due.
+        }
+        else if (!wasScheduled && entity.Status == OrgEventStatus.Scheduled)
+        {
+            await EmailSafelyAsync(() => orgEmails.EventNoticeAsync(business, entity, isReminder: false, cancellationToken));
+        }
+        else if (entity.Status == OrgEventStatus.Scheduled && (request.NotifyAgain || linkChanged || timeChanged))
+        {
+            await EmailSafelyAsync(() => orgEmails.EventUpdatedAsync(business, entity, cancellationToken));
+        }
+        else if (entity.Status == OrgEventStatus.Scheduled)
+        {
+            // People newly added to the list hear about it; everyone else was told already.
             await EmailSafelyAsync(() => orgEmails.EventNoticeAsync(business, entity, isReminder: false, cancellationToken));
         }
 
@@ -1200,6 +1231,7 @@ public sealed class OrgService(
                 ? DateTime.SpecifyKind(request.PublishedAtUtc.Value, DateTimeKind.Utc)
                 : DateTime.UtcNow,
             Status = request.Status == default ? OrgAnnouncementStatus.Published : request.Status,
+            EmailAtUtc = request.EmailMembers ? FutureUtc(request.EmailAtUtc) : null,
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = DateTime.UtcNow
@@ -1218,14 +1250,15 @@ public sealed class OrgService(
             cancellationToken);
 
         var emailed = 0;
-        if (request.EmailMembers && entity.Status == OrgAnnouncementStatus.Published)
+        if (request.EmailMembers && entity.Status == OrgAnnouncementStatus.Published && entity.EmailAtUtc is null)
         {
             await EmailSafelyAsync(async () => emailed = await orgEmails.AnnouncementAsync(business, entity, cancellationToken));
         }
 
         return ApiResponse<OrgAnnouncementResponse>.Created(
             MapAnnouncement(entity),
-            emailed > 0 ? $"Announcement published and emailed to {emailed} {(emailed == 1 ? "person" : "people")}" : "Announcement created");
+            entity.EmailAtUtc is not null ? "Announcement saved. The email will go out at the time you set."
+            : emailed > 0 ? $"Announcement published and emailed to {emailed} {(emailed == 1 ? "person" : "people")}" : "Announcement created");
     }
 
     public async Task<ApiResponse<OrgAnnouncementResponse>> UpdateAnnouncementAsync(
@@ -1245,6 +1278,7 @@ public sealed class OrgService(
             entity.PublishedAtUtc = DateTime.SpecifyKind(request.PublishedAtUtc.Value, DateTimeKind.Utc);
         }
         entity.Status = request.Status == default ? entity.Status : request.Status;
+        entity.EmailAtUtc = request.EmailMembers ? FutureUtc(request.EmailAtUtc) : null;
         entity.DateUpdated = DateTime.UtcNow;
         entity.UpdatedBy = SystemActor;
         unitOfWork.Update(entity);
@@ -1258,7 +1292,7 @@ public sealed class OrgService(
             $"{entity.Title} was updated.",
             cancellationToken);
         var emailed = 0;
-        if (request.EmailMembers && entity.Status == OrgAnnouncementStatus.Published)
+        if (request.EmailMembers && entity.Status == OrgAnnouncementStatus.Published && entity.EmailAtUtc is null)
         {
             // Only people who haven't had it yet.
             await EmailSafelyAsync(async () => emailed = await orgEmails.AnnouncementAsync(business, entity, cancellationToken));
@@ -1453,6 +1487,47 @@ public sealed class OrgService(
         return ApiResponse<object>.Ok(new { id }, $"{label} deleted");
     }
 
+    /// <summary>Checks the meeting link is a web address and the recipients belong to this workspace.</summary>
+    private async Task<(string? Url, string? Recipients, ApiResponse<T>? Error)> ReadMeetingAsync<T>(
+        long businessId, string? meetingUrl, List<long>? recipientIds, CancellationToken cancellationToken)
+    {
+        string? url = null;
+        if (!string.IsNullOrWhiteSpace(meetingUrl))
+        {
+            if (!Uri.TryCreate(meetingUrl.Trim(), UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            {
+                return (null, null, ApiResponse<T>.Failed(StatusCodes.Status400BadRequest,
+                    "Paste the full meeting link, starting with https://",
+                    [new ApiError("InvalidMeetingUrl", "Meeting link must be an http(s) address", "meetingUrl")]));
+            }
+            url = uri.ToString();
+        }
+
+        var ids = (recipientIds ?? []).Where(x => x > 0).Distinct().ToList();
+        if (ids.Count == 0) return (url, null, null);
+
+        var found = await unitOfWork.Query<OrgPerson>()
+            .Where(x => ids.Contains(x.Id) && x.BusinessId == businessId && !x.IsDeleted)
+            .Select(x => x.Id)
+            .ToListAsync(cancellationToken);
+        if (found.Count != ids.Count)
+        {
+            return (null, null, ApiResponse<T>.Failed(StatusCodes.Status400BadRequest,
+                "Some of the people picked aren't in this workspace",
+                [new ApiError("InvalidRecipients", "Recipient not found in this workspace", "recipientPersonIds")]));
+        }
+
+        var joined = string.Join(',', found.OrderBy(x => x));
+        if (joined.Length > 4000)
+        {
+            return (null, null, ApiResponse<T>.Failed(StatusCodes.Status400BadRequest,
+                "That's too many people to pick one by one. Leave the list empty to email everyone.",
+                [new ApiError("TooManyRecipients", "Too many recipients", "recipientPersonIds")]));
+        }
+        return (url, joined, null);
+    }
+
     private Task<Business?> ResolveBusinessAsync(long userId, CancellationToken cancellationToken) =>
         permissionAccess.ResolveBusinessAsync(userId, cancellationToken);
 
@@ -1547,6 +1622,9 @@ public sealed class OrgService(
         Location = x.Location,
         Status = x.Status,
         Notes = x.Notes,
+        MeetingUrl = x.MeetingUrl,
+        RecipientPersonIds = OrgEmailService.ParseIds(x.RecipientPersonIds),
+        NoticeAtUtc = x.NoticeAtUtc,
         AttendanceCount = attendanceCount,
         AssignmentCount = assignmentCount,
         DateCreated = x.DateCreated
@@ -1617,6 +1695,15 @@ public sealed class OrgService(
         Body = x.Body,
         PublishedAtUtc = x.PublishedAtUtc,
         Status = x.Status,
+        EmailAtUtc = x.EmailAtUtc,
         DateCreated = x.DateCreated
     };
+
+    /// <summary>A send time worth waiting for: more than a minute ahead. Anything else means "now".</summary>
+    private static DateTime? FutureUtc(DateTime? value)
+    {
+        if (!value.HasValue) return null;
+        var utc = value.Value.Kind == DateTimeKind.Local ? value.Value.ToUniversalTime() : DateTime.SpecifyKind(value.Value, DateTimeKind.Utc);
+        return utc > DateTime.UtcNow.AddMinutes(1) ? utc : null;
+    }
 }

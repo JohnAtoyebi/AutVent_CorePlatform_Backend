@@ -420,7 +420,8 @@ public sealed partial class StaffService
     private async Task EnsureWorkspaceRolesAsync(Business business, CancellationToken cancellationToken)
     {
         // Deleted roles count: a workspace that removed its starter role keeps its choice.
-        var hasOwn = await unitOfWork.Query<Role>().AnyAsync(r => r.BusinessId == business.Id, cancellationToken);
+        var hasOwn = await unitOfWork.Query<Role>()
+            .AnyAsync(r => r.BusinessId == business.Id && r.Name != JoinLinkService.MemberRoleName, cancellationToken);
         if (hasOwn) return;
 
         var now = DateTime.UtcNow;

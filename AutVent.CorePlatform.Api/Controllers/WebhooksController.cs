@@ -11,6 +11,7 @@ public sealed class WebhooksController(
     IOrgService orgService,
     IBillingService billingService,
     IReconciliationService reconciliationService,
+    IJoinLinkService joinLinkService,
     IConfiguration configuration) : ControllerBase
 {
     /// <summary>
@@ -71,6 +72,26 @@ public sealed class WebhooksController(
 
         var response = await reconciliationService.SyncPayoutFromWebhookAsync(request.Reference, cancellationToken);
         return StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>
+    /// A Paystack charge.success for a join-link fee (reference avjoin_…), forwarded by the merchant app.
+    /// We verify with Paystack ourselves. 404: not ours. 503: try again later.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("join-payment")]
+    public async Task<IActionResult> JoinPayment(
+        [FromHeader(Name = "X-AutVent-Webhook-Secret")] string? secret,
+        [FromBody] JoinPaymentWebhookRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!SecretMatches(secret))
+            return Unauthorized(new { message = "Invalid webhook secret" });
+
+        var (response, retry) = await joinLinkService.ConfirmPaymentAsync(request.Reference, cancellationToken);
+        return retry
+            ? StatusCode(StatusCodes.Status503ServiceUnavailable, response)
+            : StatusCode(response.StatusCode, response);
     }
 
     private bool SecretMatches(string? secret)

@@ -132,6 +132,15 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner" && x.BusinessId == null, cancellationToken);
         if (ownerRole is not null)
         {
+            // Someone who joined another workspace as a member and now sets up their own.
+            if (user.RoleId != ownerRole.Id)
+            {
+                user.RoleId = ownerRole.Id;
+                user.DateUpdated = now;
+                user.UpdatedBy = SystemActor;
+                unitOfWork.Update(user);
+            }
+
             await unitOfWork.CreateAsync(new Staff
             {
                 FullName = user.FullName.Trim(),

@@ -40,6 +40,11 @@ public sealed class OrgEventResponse
     public string? Location { get; init; }
     public OrgEventStatus Status { get; init; }
     public string? Notes { get; init; }
+    public string? MeetingUrl { get; init; }
+    public IReadOnlyList<long> RecipientPersonIds { get; init; } = [];
+
+    /// <summary>When the "new event" email is due, if it hasn't gone yet.</summary>
+    public DateTime? NoticeAtUtc { get; init; }
     public int AttendanceCount { get; init; }
     public int AssignmentCount { get; init; }
     public DateTime DateCreated { get; init; }
@@ -122,6 +127,9 @@ public sealed class OrgAnnouncementResponse
     public string Body { get; init; } = string.Empty;
     public DateTime PublishedAtUtc { get; init; }
     public OrgAnnouncementStatus Status { get; init; }
+
+    /// <summary>When the email to members is due, if it hasn't gone yet.</summary>
+    public DateTime? EmailAtUtc { get; init; }
     public DateTime DateCreated { get; init; }
 }
 

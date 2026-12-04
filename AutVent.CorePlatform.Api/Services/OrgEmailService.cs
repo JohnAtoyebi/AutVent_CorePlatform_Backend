@@ -21,11 +21,15 @@ public interface IOrgEmailService
 {
     Task WelcomeAsync(Business business, OrgPerson person, CancellationToken cancellationToken = default);
 
-    Task PaymentReceiptAsync(Business business, OrgLedgerEntry entry, CancellationToken cancellationToken = default);
+    /// <param name="ignoreSettings">Send even when the workspace turned receipts off or isn't an org type (join-link fees).</param>
+    Task PaymentReceiptAsync(Business business, OrgLedgerEntry entry, CancellationToken cancellationToken = default, bool ignoreSettings = false);
 
     Task DuesReminderAsync(Business business, OrgLedgerEntry entry, CancellationToken cancellationToken = default);
 
     Task EventNoticeAsync(Business business, OrgEvent orgEvent, bool isReminder, CancellationToken cancellationToken = default);
+
+    /// <summary>Tells everyone on the event's list about a change (time, meeting link).</summary>
+    Task EventUpdatedAsync(Business business, OrgEvent orgEvent, CancellationToken cancellationToken = default);
 
     Task VolunteerDutyAsync(Business business, OrgEvent orgEvent, OrgPerson person, string? duty, bool isReminder, CancellationToken cancellationToken = default);
 
@@ -68,9 +72,9 @@ public sealed class OrgEmailService(
             cancellationToken);
     }
 
-    public async Task PaymentReceiptAsync(Business business, OrgLedgerEntry entry, CancellationToken cancellationToken = default)
+    public async Task PaymentReceiptAsync(Business business, OrgLedgerEntry entry, CancellationToken cancellationToken = default, bool ignoreSettings = false)
     {
-        if (!IsOrgWorkspace(business) || !OrgEmailSettings.Parse(business.MemberEmailSettingsJson).PaymentReceipts) return;
+        if (!ignoreSettings && (!IsOrgWorkspace(business) || !OrgEmailSettings.Parse(business.MemberEmailSettingsJson).PaymentReceipts)) return;
         if (entry.Status != OrgLedgerEntryStatus.Recorded || !IsIncoming(entry.EntryType) || entry.PersonId is null) return;
         if (await AlreadySentAsync(business.Id, "payment-receipt", entry.Id, cancellationToken)) return;
 
@@ -114,7 +118,7 @@ public sealed class OrgEmailService(
 
     public async Task EventNoticeAsync(Business business, OrgEvent orgEvent, bool isReminder, CancellationToken cancellationToken = default)
     {
-        if (!IsOrgWorkspace(business)) return;
+        if (!SendsEventEmails(business)) return;
         var settings = OrgEmailSettings.Parse(business.MemberEmailSettingsJson);
         if (isReminder ? !settings.EventReminders : !settings.EventNotices) return;
         if (orgEvent.Status != OrgEventStatus.Scheduled || orgEvent.StartsAtUtc <= DateTime.UtcNow) return;
@@ -129,7 +133,7 @@ public sealed class OrgEmailService(
             : $"{business.BusinessName} has scheduled a {noun}. Here are the details.";
 
         var alreadySent = await SentPersonIdsAsync(business.Id, kind, orgEvent.Id, cancellationToken);
-        foreach (var person in await AudienceAsync(business, cancellationToken))
+        foreach (var person in await EventAudienceAsync(business, orgEvent, cancellationToken))
         {
             if (alreadySent.Contains(person.Id)) continue;
             await SendAsync(business, person, kind, orgEvent.Id, Templates.OrgEventNotice, heading,
@@ -137,6 +141,50 @@ public sealed class OrgEmailService(
         }
         await unitOfWork.SaveChangesAsync(cancellationToken);
     }
+
+    public async Task EventUpdatedAsync(Business business, OrgEvent orgEvent, CancellationToken cancellationToken = default)
+    {
+        if (!SendsEventEmails(business) || !OrgEmailSettings.Parse(business.MemberEmailSettingsJson).EventNotices) return;
+        if (orgEvent.Status != OrgEventStatus.Scheduled || orgEvent.StartsAtUtc <= DateTime.UtcNow) return;
+
+        var noun = orgEvent.Kind == OrgEventKind.Meeting ? "meeting" : "event";
+        var heading = $"Updated: {orgEvent.Title}";
+        var intro = $"{business.BusinessName} has updated this {noun}. Here are the latest details.";
+        foreach (var person in await EventAudienceAsync(business, orgEvent, cancellationToken))
+        {
+            await SendAsync(business, person, "event-update", orgEvent.Id, Templates.OrgEventNotice, heading,
+                EventVariables(heading, intro, orgEvent, " "), cancellationToken, save: false);
+        }
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>Org workspaces, plus companies (their meetings go to staff and members).</summary>
+    private static bool SendsEventEmails(Business business) =>
+        IsOrgWorkspace(business) || business.OrganizationType == OrganizationType.Company;
+
+    /// <summary>The people picked for this event, or the usual audience when none were picked.</summary>
+    private async Task<List<OrgPerson>> EventAudienceAsync(Business business, OrgEvent orgEvent, CancellationToken cancellationToken)
+    {
+        var picked = ParseIds(orgEvent.RecipientPersonIds);
+        if (picked.Count == 0) return await AudienceAsync(business, cancellationToken);
+
+        var people = await unitOfWork.Query<OrgPerson>()
+            .Where(p => p.BusinessId == business.Id && picked.Contains(p.Id) && !p.IsDeleted
+                        && p.Status == OrgRecordStatus.Active && p.Email != null && p.Email != "")
+            .ToListAsync(cancellationToken);
+        return people
+            .GroupBy(p => p.Email!.Trim().ToLowerInvariant())
+            .Select(g => g.First())
+            .ToList();
+    }
+
+    public static IReadOnlyList<long> ParseIds(string? csv) =>
+        string.IsNullOrWhiteSpace(csv)
+            ? []
+            : csv.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(x => long.TryParse(x.Trim(), out var id) ? id : 0)
+                .Where(x => x > 0)
+                .ToList();
 
     public async Task VolunteerDutyAsync(
         Business business, OrgEvent orgEvent, OrgPerson person, string? duty, bool isReminder,
@@ -324,9 +372,12 @@ public sealed class OrgEmailService(
     /// <summary>Who hears about meetings, events and announcements: active members (and volunteers outside associations).</summary>
     private async Task<List<OrgPerson>> AudienceAsync(Business business, CancellationToken cancellationToken)
     {
-        var roles = business.OrganizationType == OrganizationType.Association
-            ? new List<OrgPersonRole> { OrgPersonRole.Member }
-            : new List<OrgPersonRole> { OrgPersonRole.Member, OrgPersonRole.Volunteer };
+        var roles = business.OrganizationType switch
+        {
+            OrganizationType.Association => new List<OrgPersonRole> { OrgPersonRole.Member },
+            OrganizationType.Company => new List<OrgPersonRole> { OrgPersonRole.Staff, OrgPersonRole.Member },
+            _ => new List<OrgPersonRole> { OrgPersonRole.Member, OrgPersonRole.Volunteer }
+        };
 
         var people = await unitOfWork.Query<OrgPerson>()
             .Where(p => p.BusinessId == business.Id && !p.IsDeleted && p.Status == OrgRecordStatus.Active
@@ -347,8 +398,13 @@ public sealed class OrgEmailService(
         ["intro"] = Encode(intro),
         ["eventTitle"] = Encode(orgEvent.Title),
         ["when"] = Encode(FormatWhen(orgEvent.StartsAtUtc, orgEvent.EndsAtUtc)),
-        ["location"] = Encode(string.IsNullOrWhiteSpace(orgEvent.Location) ? "To be confirmed" : orgEvent.Location!),
-        ["extraNote"] = Encode(extraNote)
+        ["location"] = Encode(!string.IsNullOrWhiteSpace(orgEvent.Location)
+            ? orgEvent.Location!
+            : string.IsNullOrWhiteSpace(orgEvent.MeetingUrl) ? "To be confirmed" : "Online"),
+        // The meeting runs outside AutVent: put the link where people will see it.
+        ["extraNote"] = Encode(string.IsNullOrWhiteSpace(orgEvent.MeetingUrl)
+            ? extraNote
+            : $"Join online: {orgEvent.MeetingUrl}" + (string.IsNullOrWhiteSpace(extraNote) ? string.Empty : $"  {extraNote.Trim()}"))
     };
 
     private async Task<string> PaymentNoteAsync(Business business, CancellationToken cancellationToken)
