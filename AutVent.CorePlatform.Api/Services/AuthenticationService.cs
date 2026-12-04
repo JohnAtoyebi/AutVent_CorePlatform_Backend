@@ -53,7 +53,10 @@ public sealed class AuthenticationService(
 
         // Suspend checks before email verification so merchants never get a
         // misleading "verify your email" prompt after admin deactivation.
-        if (!user.IsActive || user.DateSuspended is not null)
+        // A new sign-up stays inactive until it verifies its email; that isn't a
+        // suspension, so let it through to the verify-email answer below.
+        var awaitingVerification = !user.IsEmailVerified && user.DateSuspended is null;
+        if (user.DateSuspended is not null || (!user.IsActive && !awaitingVerification))
         {
             return ApiResponse<SignInResponse>.Failed(
                 StatusCodes.Status403Forbidden,
