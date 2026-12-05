@@ -194,7 +194,8 @@ public sealed class JoinLinkService(
                 PaidAtUtc = x.PaidAtUtc,
                 JoinedAtUtc = x.JoinedAtUtc,
                 PersonId = x.PersonId,
-                DateCreated = x.DateCreated
+                DateCreated = x.DateCreated,
+                Answers = JoinLinkFields.ReadAnswers(x.AnswersJson)
             })
             .ToListAsync(cancellationToken);
 
@@ -222,7 +223,8 @@ public sealed class JoinLinkService(
             ExpiresAtUtc = link.ExpiresAtUtc,
             FeeAmount = IsPaid(link) ? link.FeeAmount : null,
             Currency = link.Currency,
-            SpotsLeft = link.MaxJoins is { } m ? Math.Max(0, m - taken) : null
+            SpotsLeft = link.MaxJoins is { } m ? Math.Max(0, m - taken) : null,
+            CustomFields = JoinLinkFields.ReadFields(link.CustomFieldsJson)
         });
     }
 
@@ -231,6 +233,10 @@ public sealed class JoinLinkService(
         var link = await FindOpenLinkAsync(token, cancellationToken);
         if (link is null) return LinkClosed<JoinWithLinkResponse>();
         if (link.MaxJoins is { } max && await SpotsTakenAsync(link, cancellationToken) >= max) return LinkFull<JoinWithLinkResponse>();
+
+        var (answers, answerField, answerError) = JoinLinkFields.Validate(JoinLinkFields.ReadFields(link.CustomFieldsJson), request.Answers);
+        if (answerError is not null) return Invalid<JoinWithLinkResponse>($"Answers.{answerField}", answerError);
+        var answersJson = JoinLinkFields.Write(answers);
 
         var business = link.Business;
         var email = request.EmailAddress.Trim().ToLowerInvariant();
@@ -276,6 +282,7 @@ public sealed class JoinLinkService(
                 FullName = request.FullName.Trim(),
                 EmailAddress = email,
                 PhoneNumber = string.IsNullOrWhiteSpace(request.PhoneNumber) ? null : request.PhoneNumber.Trim(),
+                AnswersJson = answersJson,
                 Status = IsPaid(link) ? JoinRequestStatus.AwaitingPayment : JoinRequestStatus.Invited,
                 IsActive = true,
                 CreatedBy = SystemActor,
@@ -310,6 +317,7 @@ public sealed class JoinLinkService(
 
         joinRequest.PaymentReference = ReferencePrefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(10)).ToLowerInvariant();
         joinRequest.Status = JoinRequestStatus.AwaitingPayment;
+        joinRequest.AnswersJson = answersJson;
         joinRequest.DateUpdated = now;
         joinRequest.UpdatedBy = SystemActor;
         unitOfWork.Update(joinRequest);
@@ -617,6 +625,16 @@ public sealed class JoinLinkService(
             .FirstOrDefaultAsync(x => x.BusinessId == business.Id && !x.IsDeleted && x.Email != null && x.Email.ToLower() == email, cancellationToken);
         if (existing is not null)
         {
+            var extra = AnswerNotes(joinRequest, existing.Notes);
+            if (extra.Length > 0)
+            {
+                existing.Notes = string.IsNullOrWhiteSpace(existing.Notes) ? extra : $"{existing.Notes}\n{extra}";
+                existing.DateUpdated = DateTime.UtcNow;
+                existing.UpdatedBy = SystemActor;
+                unitOfWork.Update(existing);
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+
             if (existing.Status != OrgRecordStatus.Active || existing.MembershipStatus is OrgMembershipStatus.Lapsed or OrgMembershipStatus.Pending)
             {
                 existing.Status = OrgRecordStatus.Active;
@@ -643,6 +661,8 @@ public sealed class JoinLinkService(
             CreatedBy = SystemActor,
             DateCreated = DateTime.UtcNow
         };
+        var answerNotes = AnswerNotes(joinRequest, person.Notes);
+        if (answerNotes.Length > 0) person.Notes = $"{person.Notes}\n{answerNotes}";
         await unitOfWork.CreateAsync(person, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return person;
@@ -712,6 +732,8 @@ public sealed class JoinLinkService(
             return Invalid<T>("FeeEntryType", "Record the fee as dues, a contribution, a donation or giving.");
         if (!Enum.IsDefined(request.PersonRole))
             return Invalid<T>("PersonRole", "Pick who joiners become.");
+        if (request.CustomFields is not null && JoinLinkFields.Normalize(request.CustomFields).Error is { } fieldError)
+            return Invalid<T>("CustomFields", fieldError);
         return null;
     }
 
@@ -726,9 +748,23 @@ public sealed class JoinLinkService(
         link.FeeAmount = request.FeeAmount is > 0 ? Math.Round(request.FeeAmount.Value, 2) : null;
         link.FeeEntryType = request.FeeAmount is > 0 ? request.FeeEntryType : OrgLedgerEntryType.Dues;
         link.Currency = "NGN";
+        // Null leaves the questions as they are, so older clients don't wipe them.
+        if (request.CustomFields is not null)
+            link.CustomFieldsJson = JoinLinkFields.Write(JoinLinkFields.Normalize(request.CustomFields).Fields);
     }
 
     private static bool IsPaid(WorkspaceInviteLink link) => link.FeeAmount is > 0;
+
+    /// <summary>Notes stop at 2,000 characters, so the answers get whatever room is left.</summary>
+    private const int PersonNotesLimit = 2000;
+
+    private static string AnswerNotes(WorkspaceJoinRequest joinRequest, string? currentNotes)
+    {
+        var answers = JoinLinkFields.ReadAnswers(joinRequest.AnswersJson);
+        if (answers.Count == 0) return string.Empty;
+        var used = string.IsNullOrWhiteSpace(currentNotes) ? 0 : currentNotes.Length + 1;
+        return JoinLinkFields.AsNotes(answers, PersonNotesLimit - used);
+    }
 
     private JoinLinkResponse MapLink(WorkspaceInviteLink link, int pending, int reserved) => new()
     {
@@ -749,7 +785,8 @@ public sealed class JoinLinkService(
         IsActive = link.IsActive,
         IsOpen = link.IsActive && link.ExpiresAtUtc > DateTime.UtcNow
                  && (link.MaxJoins is not { } max || link.JoinedCount + reserved < max),
-        DateCreated = link.DateCreated
+        DateCreated = link.DateCreated,
+        CustomFields = JoinLinkFields.ReadFields(link.CustomFieldsJson)
     };
 
     private static ApiResponse<JoinPaymentStatusResponse> Status(WorkspaceJoinRequest joinRequest, string status) =>

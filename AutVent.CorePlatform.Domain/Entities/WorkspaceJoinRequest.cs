@@ -10,6 +10,9 @@ public class WorkspaceJoinRequest : BaseEntity
     public string FullName { get; set; } = string.Empty;
     public string EmailAddress { get; set; } = string.Empty;
     public string? PhoneNumber { get; set; }
+
+    /// <summary>The joiner's answers to the link's extra questions, as JSON.</summary>
+    public string? AnswersJson { get; set; }
     public JoinRequestStatus Status { get; set; } = JoinRequestStatus.Invited;
 
     /// <summary>Paystack reference (avjoin_…) for a paid link.</summary>
