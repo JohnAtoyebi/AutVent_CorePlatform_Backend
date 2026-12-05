@@ -48,6 +48,13 @@ public class WorkspaceInviteLink : BaseEntity
     public long? RoleId { get; set; }
     public virtual Role? Role { get; set; }
 
+    /// <summary>
+    /// The group (unit) joiners are added to. Null means the workspace only.
+    /// The link closes when the group reaches its member limit.
+    /// </summary>
+    public long? UnitId { get; set; }
+    public virtual OrgUnit? Unit { get; set; }
+
     public virtual Business Business { get; set; } = null!;
     public virtual ICollection<WorkspaceJoinRequest> Requests { get; set; } = new List<WorkspaceJoinRequest>();
 }

@@ -1296,6 +1296,9 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.Property<int>("EntryType")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("ExpiresAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -1925,6 +1928,9 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MaxMembers")
                         .HasColumnType("integer");
 
                     b.Property<string>("Name")
@@ -3980,6 +3986,9 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<long?>("UnitId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("UpdatedBy")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
@@ -3992,6 +4001,8 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
 
                     b.HasIndex("Token")
                         .IsUnique();
+
+                    b.HasIndex("UnitId");
 
                     b.ToTable("WorkspaceInviteLinks");
                 });
@@ -4935,9 +4946,16 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasForeignKey("RoleId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.OrgUnit", "Unit")
+                        .WithMany()
+                        .HasForeignKey("UnitId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Business");
 
                     b.Navigation("Role");
+
+                    b.Navigation("Unit");
                 });
 
             modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.WorkspaceJoinRequest", b =>
