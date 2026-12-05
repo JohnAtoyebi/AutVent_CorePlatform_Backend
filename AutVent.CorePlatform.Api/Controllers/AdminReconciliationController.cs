@@ -37,6 +37,15 @@ public sealed class AdminReconciliationController(IReconciliationService reconci
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>Record a Paystack payment that never reached reconciliation, by its reference.</summary>
+    [HttpPost("inflows/record")]
+    [ProducesResponseType(typeof(ApiResponse<InboundTransferResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RecordPayment([FromBody] RecordPaystackPaymentRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.RecordPaymentAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpGet("balances")]
     [ProducesResponseType(typeof(ApiResponse<WorkspaceBalanceListResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetBalances([FromQuery] string? search, CancellationToken cancellationToken)

@@ -47,5 +47,6 @@ public enum AuditAction
     DonationLinkCreated = 42,
     DonationLinkUpdated = 43,
     DonationReceived = 44,
+    InboundTransferRecorded = 45,
 }
 
