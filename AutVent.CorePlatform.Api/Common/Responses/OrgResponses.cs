@@ -19,6 +19,16 @@ public sealed class OrgPersonResponse
     public string? Address { get; init; }
     public DateTime? DateOfBirth { get; init; }
     public DateTime DateCreated { get; init; }
+
+    /// <summary>Groups, departments and programmes the person is in. Filled on the people list; a person can be in any number.</summary>
+    public IReadOnlyList<OrgPersonUnitResponse> Units { get; set; } = [];
+}
+
+public sealed class OrgPersonUnitResponse
+{
+    public long Id { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public OrgUnitKind Kind { get; init; }
 }
 
 /// <summary>What happened to each row of an uploaded people spreadsheet.</summary>
@@ -48,6 +58,9 @@ public sealed class OrgUnitResponse
     public string? Description { get; init; }
     public OrgRecordStatus Status { get; init; }
     public int MemberCount { get; init; }
+
+    /// <summary>Null means no limit.</summary>
+    public int? MaxMembers { get; init; }
     public DateTime DateCreated { get; init; }
 }
 
@@ -102,6 +115,8 @@ public sealed class OrgUnitMembershipResponse
     public string UnitName { get; init; } = string.Empty;
     public long PersonId { get; init; }
     public string PersonName { get; init; } = string.Empty;
+    public string? PersonEmail { get; init; }
+    public string? PersonPhone { get; init; }
     public string? RoleLabel { get; init; }
     public string? Notes { get; init; }
     public DateTime DateCreated { get; init; }

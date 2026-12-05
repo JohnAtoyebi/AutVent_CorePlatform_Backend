@@ -36,7 +36,7 @@ public interface IOrgEmailService
     Task<int> AnnouncementAsync(Business business, OrgAnnouncement announcement, CancellationToken cancellationToken = default);
 
     /// <summary>Receipt to someone who gave through a donation link. They needn't be on the people list.</summary>
-    Task DonationReceiptAsync(Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle, CancellationToken cancellationToken = default);
+    Task DonationReceiptAsync(Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle, CancellationToken cancellationToken = default, string kind = "donation");
 
     /// <summary>Tells a person they've been added to a programme (or another group), with their role in it.</summary>
     Task ProgrammeAssignedAsync(Business business, OrgUnit unit, OrgPerson person, string? roleLabel, CancellationToken cancellationToken = default);
@@ -103,7 +103,7 @@ public sealed class OrgEmailService(
 
     public async Task DonationReceiptAsync(
         Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string kind = "donation")
     {
         if (string.IsNullOrWhiteSpace(donorEmail)) return;
         if (await AlreadySentAsync(business.Id, "payment-receipt", entry.Id, cancellationToken)) return;
@@ -111,11 +111,16 @@ public sealed class OrgEmailService(
         // Not saved: just carries the donor's name and address to the template.
         var donor = new OrgPerson { Id = entry.PersonId ?? 0, FullName = donorName, Email = donorEmail.Trim() };
         await SendAsync(business, donor, "payment-receipt", entry.Id, Templates.OrgPaymentReceipt,
-            $"Thank you: your donation to {business.BusinessName}",
+            kind switch
+            {
+                "dues" => $"Receipt: your dues to {business.BusinessName}",
+                "contribution" => $"Receipt: your contribution to {business.BusinessName}",
+                _ => $"Thank you: your donation to {business.BusinessName}"
+            },
             new Dictionary<string, object>
             {
-                ["paymentLabel"] = Encode($"Donation: {linkTitle}"),
-                ["paymentLabelLower"] = Encode("donation"),
+                ["paymentLabel"] = Encode($"{char.ToUpperInvariant(kind[0])}{kind[1..]}: {linkTitle}"),
+                ["paymentLabelLower"] = Encode(kind),
                 ["amount"] = Encode(FormatMoney(entry.Amount, entry.Currency)),
                 ["paidOn"] = Encode(FormatDate(entry.OccurredAtUtc)),
                 ["reference"] = Encode(string.IsNullOrWhiteSpace(entry.Reference) ? "-" : entry.Reference!)

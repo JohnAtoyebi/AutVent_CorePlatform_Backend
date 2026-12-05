@@ -10,6 +10,9 @@ public class OrgUnit : BaseEntity
     public string? Description { get; set; }
     public OrgRecordStatus Status { get; set; } = OrgRecordStatus.Active;
 
+    /// <summary>Most people the group can hold. Null means no limit.</summary>
+    public int? MaxMembers { get; set; }
+
     public virtual Business Business { get; set; } = null!;
     public virtual ICollection<OrgUnitMembership> Memberships { get; set; } = new List<OrgUnitMembership>();
 }

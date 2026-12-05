@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Domain.Enums;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Services;
@@ -14,9 +15,9 @@ public sealed class DonationLinksController(IDonationLinkService donationLinks) 
 {
     [HttpGet]
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyCollection<DonationLinkResponse>>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> List(CancellationToken cancellationToken)
+    public async Task<IActionResult> List([FromQuery] OrgLedgerEntryType? type, CancellationToken cancellationToken)
     {
-        var response = await donationLinks.ListAsync(CurrentUserId, cancellationToken);
+        var response = await donationLinks.ListAsync(CurrentUserId, type, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

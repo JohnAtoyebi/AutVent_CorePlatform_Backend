@@ -86,6 +86,10 @@ public sealed class CreateOrgUnitRequest
     public string? Description { get; init; }
 
     public OrgRecordStatus Status { get; init; } = OrgRecordStatus.Active;
+
+    /// <summary>Most people the group can hold. Empty means no limit.</summary>
+    [Range(1, 100000)]
+    public int? MaxMembers { get; init; }
 }
 
 public sealed class UpdateOrgUnitRequest
@@ -99,6 +103,10 @@ public sealed class UpdateOrgUnitRequest
     public string? Description { get; init; }
 
     public OrgRecordStatus Status { get; init; } = OrgRecordStatus.Active;
+
+    /// <summary>Most people the group can hold. Empty means no limit.</summary>
+    [Range(1, 100000)]
+    public int? MaxMembers { get; init; }
 }
 
 public sealed class CreateOrgEventRequest
