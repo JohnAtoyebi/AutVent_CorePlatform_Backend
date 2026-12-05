@@ -10,6 +10,8 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
+        // Naira (billing charges NGN through Paystack). Only used when a plan doesn't exist yet;
+        // live prices are edited in the admin panel's Plans page.
         var plans = new[]
         {
             (
@@ -28,8 +30,8 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
                 Plan: SubscriptionPlan.Growth,
                 Name: "Growth",
                 Description: "For growing organizations with more people and a bigger team.",
-                MonthlyPrice: 29.99m,
-                AnnualPrice: 299.99m,
+                MonthlyPrice: 15_000m,
+                AnnualPrice: 150_000m,
                 MaxStores: 5,
                 MaxStaff: 5,
                 MaxProducts: 1000,
@@ -40,8 +42,8 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
                 Plan: SubscriptionPlan.Enterprise,
                 Name: "Enterprise",
                 Description: "Unlimited people and team for large organizations.",
-                MonthlyPrice: 99.99m,
-                AnnualPrice: 999.99m,
+                MonthlyPrice: 45_000m,
+                AnnualPrice: 450_000m,
                 MaxStores: (int?)null,
                 MaxStaff: (int?)null,
                 MaxProducts: (int?)null,
