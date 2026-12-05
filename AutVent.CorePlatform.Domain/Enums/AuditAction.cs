@@ -44,5 +44,8 @@ public enum AuditAction
     StaffPermissionsRestricted = 39,
     JoinLinkPaid = 40,
     JoinLinkJoined = 41,
+    DonationLinkCreated = 42,
+    DonationLinkUpdated = 43,
+    DonationReceived = 44,
 }
 

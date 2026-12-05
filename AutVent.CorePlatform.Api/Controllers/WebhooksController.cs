@@ -12,6 +12,7 @@ public sealed class WebhooksController(
     IBillingService billingService,
     IReconciliationService reconciliationService,
     IJoinLinkService joinLinkService,
+    IDonationLinkService donationLinkService,
     IConfiguration configuration) : ControllerBase
 {
     /// <summary>
@@ -88,7 +89,33 @@ public sealed class WebhooksController(
         if (!SecretMatches(secret))
             return Unauthorized(new { message = "Invalid webhook secret" });
 
+        // Donation-link gifts (avdon_…) arrive here too when the merchant app forwards every charge.
+        if (request.Reference?.StartsWith(DonationLinkService.ReferencePrefix, StringComparison.Ordinal) == true)
+        {
+            var (donation, donationRetry) = await donationLinkService.ConfirmPaymentAsync(request.Reference, cancellationToken);
+            return donationRetry
+                ? StatusCode(StatusCodes.Status503ServiceUnavailable, donation)
+                : StatusCode(donation.StatusCode, donation);
+        }
+
         var (response, retry) = await joinLinkService.ConfirmPaymentAsync(request.Reference, cancellationToken);
+        return retry
+            ? StatusCode(StatusCodes.Status503ServiceUnavailable, response)
+            : StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>A Paystack charge.success for a donation link (reference avdon_…). Verified with Paystack.</summary>
+    [AllowAnonymous]
+    [HttpPost("donation-payment")]
+    public async Task<IActionResult> DonationPayment(
+        [FromHeader(Name = "X-AutVent-Webhook-Secret")] string? secret,
+        [FromBody] JoinPaymentWebhookRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!SecretMatches(secret))
+            return Unauthorized(new { message = "Invalid webhook secret" });
+
+        var (response, retry) = await donationLinkService.ConfirmPaymentAsync(request.Reference, cancellationToken);
         return retry
             ? StatusCode(StatusCodes.Status503ServiceUnavailable, response)
             : StatusCode(response.StatusCode, response);

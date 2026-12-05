@@ -35,6 +35,9 @@ public interface IOrgEmailService
 
     Task<int> AnnouncementAsync(Business business, OrgAnnouncement announcement, CancellationToken cancellationToken = default);
 
+    /// <summary>Receipt to someone who gave through a donation link. They needn't be on the people list.</summary>
+    Task DonationReceiptAsync(Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle, CancellationToken cancellationToken = default);
+
     /// <summary>Tells a person they've been added to a programme (or another group), with their role in it.</summary>
     Task ProgrammeAssignedAsync(Business business, OrgUnit unit, OrgPerson person, string? roleLabel, CancellationToken cancellationToken = default);
 
@@ -91,6 +94,28 @@ public sealed class OrgEmailService(
             {
                 ["paymentLabel"] = Encode(label),
                 ["paymentLabelLower"] = Encode(label.ToLowerInvariant()),
+                ["amount"] = Encode(FormatMoney(entry.Amount, entry.Currency)),
+                ["paidOn"] = Encode(FormatDate(entry.OccurredAtUtc)),
+                ["reference"] = Encode(string.IsNullOrWhiteSpace(entry.Reference) ? "-" : entry.Reference!)
+            },
+            cancellationToken);
+    }
+
+    public async Task DonationReceiptAsync(
+        Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(donorEmail)) return;
+        if (await AlreadySentAsync(business.Id, "payment-receipt", entry.Id, cancellationToken)) return;
+
+        // Not saved: just carries the donor's name and address to the template.
+        var donor = new OrgPerson { Id = entry.PersonId ?? 0, FullName = donorName, Email = donorEmail.Trim() };
+        await SendAsync(business, donor, "payment-receipt", entry.Id, Templates.OrgPaymentReceipt,
+            $"Thank you: your donation to {business.BusinessName}",
+            new Dictionary<string, object>
+            {
+                ["paymentLabel"] = Encode($"Donation: {linkTitle}"),
+                ["paymentLabelLower"] = Encode("donation"),
                 ["amount"] = Encode(FormatMoney(entry.Amount, entry.Currency)),
                 ["paidOn"] = Encode(FormatDate(entry.OccurredAtUtc)),
                 ["reference"] = Encode(string.IsNullOrWhiteSpace(entry.Reference) ? "-" : entry.Reference!)
@@ -418,7 +443,7 @@ public sealed class OrgEmailService(
             ReplyTo = string.IsNullOrWhiteSpace(business.Email) ? null : business.Email.Trim()
         });
 
-        await LogAsync(business.Id, kind, entityId, person.Id, person.Email!.Trim(), cancellationToken);
+        await LogAsync(business.Id, kind, entityId, person.Id > 0 ? person.Id : null, person.Email!.Trim(), cancellationToken);
         if (save) await unitOfWork.SaveChangesAsync(cancellationToken);
     }
 

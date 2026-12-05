@@ -61,6 +61,7 @@ public static class DependencyInjection
         services.AddScoped<IStockTransferService, StockTransferService>();
         services.AddScoped<IStaffService, StaffService>();
         services.AddScoped<IJoinLinkService, JoinLinkService>();
+        services.AddScoped<IDonationLinkService, DonationLinkService>();
         services.AddScoped<IMetricsService, MetricsService>();
         services.AddScoped<ISupportService, SupportService>();
         services.AddScoped<IBillingService, BillingService>();

@@ -55,6 +55,7 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         ["ledger"] = ["giving", "dues", "contributions", "donations", "fees", "expenses", "purchases"],
         ["projects"] = ["projects", "academics"],
         ["announcements"] = ["communication"],
+        ["donation-links"] = ["donations"],
     };
 
     public async Task InvokeAsync(HttpContext context, IUnitOfWork unitOfWork)
