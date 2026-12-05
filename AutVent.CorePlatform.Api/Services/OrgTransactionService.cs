@@ -139,7 +139,7 @@ public sealed class OrgTransactionService(
             {
                 Id = $"in-{x.Id}",
                 Direction = "in",
-                Source = InflowSource(x.AccountNumber, x.Reference),
+                Source = InflowSource(x.AccountNumber, x.Reference, x.Note),
                 Description = x.Note,
                 Counterparty = x.SenderName,
                 Channel = x.Channel,
@@ -197,11 +197,15 @@ public sealed class OrgTransactionService(
         });
     }
 
-    /// <summary>Checkout payments have no virtual account; their reference says which link they came from.</summary>
-    private static string InflowSource(string accountNumber, string reference)
+    /// <summary>
+    /// Checkout payments have no virtual account; their reference says which link they came from.
+    /// Dues links share the donation-link reference, and their note starts "Dues link: …".
+    /// </summary>
+    private static string InflowSource(string accountNumber, string reference, string? note)
     {
         if (!string.IsNullOrEmpty(accountNumber)) return "Bank transfer";
-        if (reference.StartsWith(DonationLinkService.ReferencePrefix, StringComparison.Ordinal)) return "Donation link";
+        if (reference.StartsWith(DonationLinkService.ReferencePrefix, StringComparison.Ordinal))
+            return note?.StartsWith("Dues link:", StringComparison.Ordinal) == true ? "Dues link" : "Donation link";
         if (reference.StartsWith(JoinLinkService.ReferencePrefix, StringComparison.Ordinal)) return "Join fee";
         return "Paystack payment";
     }
