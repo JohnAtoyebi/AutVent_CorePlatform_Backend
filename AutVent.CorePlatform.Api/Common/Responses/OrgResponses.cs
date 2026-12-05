@@ -21,6 +21,24 @@ public sealed class OrgPersonResponse
     public DateTime DateCreated { get; init; }
 }
 
+/// <summary>What happened to each row of an uploaded people spreadsheet.</summary>
+public sealed class OrgPeopleImportResponse
+{
+    public int Added { get; init; }
+
+    /// <summary>Rows whose email was already on the list (or earlier in the same file).</summary>
+    public int Skipped { get; init; }
+
+    /// <summary>Rows that weren't added, with the spreadsheet row number and why.</summary>
+    public IReadOnlyList<OrgPeopleImportProblem> Problems { get; init; } = [];
+}
+
+public sealed class OrgPeopleImportProblem
+{
+    public int Row { get; init; }
+    public string Message { get; init; } = string.Empty;
+}
+
 public sealed class OrgUnitResponse
 {
     public long Id { get; init; }

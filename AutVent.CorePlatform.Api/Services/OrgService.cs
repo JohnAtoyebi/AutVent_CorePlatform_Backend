@@ -188,6 +188,103 @@ public sealed class OrgService(
         return ApiResponse<OrgPersonResponse>.Created(MapPerson(entity), "Person created");
     }
 
+    private const long MaxImportBytes = 5 * 1024 * 1024;
+
+    public async Task<ApiResponse<OrgPeopleImportResponse>> ImportPeopleAsync(
+        long userId, IFormFile? file, OrgPersonRole role, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgPeopleImportResponse>(userId, OrgPermissionNames.Create, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        static ApiResponse<OrgPeopleImportResponse> BadFile(string message) =>
+            ApiResponse<OrgPeopleImportResponse>.Failed(StatusCodes.Status400BadRequest, message,
+                [new ApiError("InvalidImportFile", message, "file")]);
+
+        if (file is null || file.Length == 0) return BadFile("Choose a file to upload.");
+        if (file.Length > MaxImportBytes) return BadFile("That file is over 5 MB. Split it and upload each part.");
+
+        List<OrgPeopleImport.ParsedRow> rows;
+        await using (var stream = file.OpenReadStream())
+        {
+            var (parsed, fileError) = OrgPeopleImport.Read(stream, file.FileName);
+            if (fileError is not null) return BadFile(fileError);
+            rows = parsed;
+        }
+        if (rows.Count == 0) return BadFile("There's nobody in the file. Add one person per row under the header.");
+
+        // Same email on the same list counts as already added, so re-uploading a file is safe.
+        var known = (await unitOfWork.Query<OrgPerson>()
+                .Where(x => x.BusinessId == business.Id && x.Role == role && !x.IsDeleted && x.Email != null)
+                .Select(x => x.Email!)
+                .ToListAsync(cancellationToken))
+            .Select(x => x.Trim().ToLowerInvariant())
+            .ToHashSet();
+
+        var added = 0;
+        var skipped = 0;
+        var problems = new List<OrgPeopleImportProblem>();
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row.Person is null)
+            {
+                problems.Add(new OrgPeopleImportProblem { Row = row.RowNumber, Message = row.Error ?? "This row couldn't be read." });
+                continue;
+            }
+
+            var person = row.Person;
+            if (person.Email is not null && !known.Add(person.Email))
+            {
+                skipped++;
+                continue;
+            }
+
+            var result = await CreatePersonAsync(userId, new CreateOrgPersonRequest
+            {
+                FullName = person.FullName,
+                Title = person.Title,
+                Email = person.Email,
+                Phone = person.Phone,
+                Occupation = person.Occupation,
+                Address = person.Address,
+                DateOfBirth = person.DateOfBirth,
+                Notes = person.Notes,
+                Role = role,
+                Status = OrgRecordStatus.Active
+            }, cancellationToken);
+
+            if (result.Success)
+            {
+                added++;
+                continue;
+            }
+
+            if (result.Errors?.Any(e => e.Code == "PeopleLimitExceeded") == true)
+            {
+                // The plan is full: nothing after this row can be added either.
+                foreach (var rest in rows.Skip(i).Where(r => r.Person is not null))
+                {
+                    problems.Add(new OrgPeopleImportProblem { Row = rest.RowNumber, Message = result.Message });
+                }
+                break;
+            }
+            problems.Add(new OrgPeopleImportProblem { Row = row.RowNumber, Message = result.Message });
+        }
+
+        var summary = new OrgPeopleImportResponse
+        {
+            Added = added,
+            Skipped = skipped,
+            Problems = problems.OrderBy(p => p.Row).ToList()
+        };
+        var message = added == 0 && skipped == 0
+            ? "Nobody was added. Check the rows listed below."
+            : $"Added {added} {(added == 1 ? "person" : "people")}"
+              + (skipped > 0 ? $", skipped {skipped} already on your list" : string.Empty)
+              + (problems.Count > 0 ? $". {problems.Count} {(problems.Count == 1 ? "row needs" : "rows need")} fixing." : ".");
+        return ApiResponse<OrgPeopleImportResponse>.Ok(summary, message);
+    }
+
     public async Task<ApiResponse<OrgPersonResponse>> UpdatePersonAsync(long userId, long id, UpdateOrgPersonRequest request, CancellationToken cancellationToken = default)
     {
         var (business, accessError) = await ResolveForAsync<OrgPersonResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
