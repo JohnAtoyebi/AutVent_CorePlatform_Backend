@@ -492,6 +492,9 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<DateTime?>("PlanStartDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("RenewalReminderDays")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(50)

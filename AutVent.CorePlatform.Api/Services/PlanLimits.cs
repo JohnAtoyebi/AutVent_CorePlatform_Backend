@@ -10,12 +10,16 @@ public sealed record PlanLimits(string Plan, string PlanName, int? MaxStaff, int
 {
     public static readonly PlanLimits Unlimited = new("", "", null, null, null);
 
+    /// <summary>After a paid plan ends, its limits hold this long so a late renewal doesn't cut anyone off.</summary>
+    public static readonly TimeSpan GracePeriod = TimeSpan.FromDays(3);
+
     /// <summary>Sort codes of the Paystack virtual accounts a workspace creates (giving, dues, donations, contributions).</summary>
     public const string VirtualAccountSortCodePrefix = "paystack-dva";
 
     /// <summary>
-    /// The limits of the workspace's current plan. A paid plan whose period has ended falls back to Starter:
-    /// nothing is taken away, but nothing more can be added until it's renewed.
+    /// The limits of the workspace's current plan. A paid plan whose period ended more than
+    /// <see cref="GracePeriod"/> ago falls back to Starter: nothing is deleted, but nothing more can be added
+    /// and team members beyond Starter's limit can't sign in until it's renewed.
     /// </summary>
     public static async Task<PlanLimits> ForBusinessAsync(IUnitOfWork unitOfWork, long businessId, CancellationToken cancellationToken)
     {
@@ -41,7 +45,7 @@ public sealed record PlanLimits(string Plan, string PlanName, int? MaxStaff, int
         var starterKey = SubscriptionPlan.Starter.ToString();
         if (subscription?.Plan is { } plan)
         {
-            var now = DateTime.UtcNow;
+            var now = DateTime.UtcNow - GracePeriod;
             var ended = subscription.Status is SubscriptionStatus.Expired or SubscriptionStatus.Cancelled
                 ? (subscription.PlanEndDate ?? subscription.TrialEndDate) <= now
                 : subscription.Status == SubscriptionStatus.Trial
@@ -62,10 +66,28 @@ public sealed record PlanLimits(string Plan, string PlanName, int? MaxStaff, int
         return starter ?? Unlimited;
     }
 
-    /// <summary>Team members, counting pending invites but not the owner.</summary>
+    /// <summary>Team members holding a seat: active ones, pending invites included, but not the owner.</summary>
     public static Task<int> CountStaffAsync(IUnitOfWork unitOfWork, Business business, CancellationToken cancellationToken) =>
+        SeatedStaff(unitOfWork, business).CountAsync(cancellationToken);
+
+    /// <summary>
+    /// Team members who keep access when there are more than the plan allows: the longest-standing ones.
+    /// The owner chooses differently by deactivating someone, which frees their seat for the next in line.
+    /// Null when everyone fits.
+    /// </summary>
+    public static async Task<HashSet<long>?> StaffWithAccessAsync(IUnitOfWork unitOfWork, Business business, int maxStaff, CancellationToken cancellationToken)
+    {
+        var seated = await SeatedStaff(unitOfWork, business)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .Take(maxStaff + 1)
+            .ToListAsync(cancellationToken);
+        return seated.Count <= maxStaff ? null : seated.Take(maxStaff).ToHashSet();
+    }
+
+    private static IQueryable<Staff> SeatedStaff(IUnitOfWork unitOfWork, Business business) =>
         unitOfWork.Query<Staff>()
-            .CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted && (x.UserId == null || x.UserId != business.UserId), cancellationToken);
+            .Where(x => x.BusinessId == business.Id && !x.IsDeleted && x.IsActive && (x.UserId == null || x.UserId != business.UserId));
 
     public static Task<int> CountPeopleAsync(IUnitOfWork unitOfWork, long businessId, CancellationToken cancellationToken) =>
         unitOfWork.Query<OrgPerson>()

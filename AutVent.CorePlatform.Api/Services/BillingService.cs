@@ -210,6 +210,7 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
 
         User? businessOwner = null;
         Business? business = null;
+        PlanChangeResult? change = null;
 
         if (transaction is null)
             return ApiResponse<BillingTransactionResponse>.Failed(
@@ -256,38 +257,7 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
                     .FirstOrDefaultAsync(x => x.Id == business.UserId && !x.IsDeleted, cancellationToken);
             }
 
-            var planEndDate = transaction.BillingCycle == BillingCycle.Annual
-                ? now.AddYears(1)
-                : now.AddMonths(1);
-
-            var activeSubscriptions = await unitOfWork.Query<BusinessSubscription>()
-                .Where(x => x.BusinessId == transaction.BusinessId && x.IsActive && !x.IsDeleted)
-                .ToListAsync(cancellationToken);
-
-            foreach (var activeSubscription in activeSubscriptions)
-            {
-                activeSubscription.IsActive = false;
-                activeSubscription.Status = SubscriptionStatus.Expired;
-                activeSubscription.DateUpdated = now;
-                activeSubscription.UpdatedBy = transaction.BusinessId.ToString();
-                unitOfWork.Update(activeSubscription);
-            }
-
-            var businessSubscription = new BusinessSubscription
-            {
-                BusinessId = transaction.BusinessId,
-                SubscriptionPlanId = transaction.SubscriptionPlanId,
-                Status = SubscriptionStatus.Active,
-                TrialStartDate = now,
-                TrialEndDate = now,
-                PlanStartDate = now,
-                PlanEndDate = planEndDate,
-                IsActive = true,
-                CreatedBy = transaction.BusinessId.ToString(),
-                DateCreated = now
-            };
-
-            await unitOfWork.CreateAsync(businessSubscription, cancellationToken);
+            change = await PlanChange.ApplyAsync(unitOfWork, transaction, now, cancellationToken);
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -310,14 +280,31 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
                     BusinessId = business.Id,
                     Type = NotificationType.SubscriptionUpgraded,
                     Title = "Subscription Payment Successful",
-                    Message = $"Payment for the {transaction.SubscriptionPlan.Name} plan was successful.",
+                    Message = PlanChangeMessage(transaction.SubscriptionPlan.Name, change),
                     ActionUrl = "/billing/businesses/" + business.Id + "/subscriptions/active"
                 },
                 cancellationToken);
         }
 
-        return ApiResponse<BillingTransactionResponse>.Ok(MapToResponse(transaction, transaction.SubscriptionPlan.Name));
+        return change is null
+            ? ApiResponse<BillingTransactionResponse>.Ok(MapToResponse(transaction, transaction.SubscriptionPlan.Name))
+            : ApiResponse<BillingTransactionResponse>.Ok(MapToResponse(transaction, transaction.SubscriptionPlan.Name),
+                PlanChangeMessage(transaction.SubscriptionPlan.Name, change));
     }
+
+    /// <summary>Says what the payment did, in the owner's terms.</summary>
+    private static string PlanChangeMessage(string planName, PlanChangeResult? change) => change?.Kind switch
+    {
+        PlanChangeKind.Scheduled =>
+            $"Payment received. Your current plan carries on until {change.StartsAt:d MMMM yyyy}; {planName} starts then and runs to {change.EndsAt:d MMMM yyyy}.",
+        PlanChangeKind.Renewed =>
+            $"Payment received. {planName} is renewed to {change.EndsAt:d MMMM yyyy}.",
+        PlanChangeKind.Upgraded when change.CreditDays > 0 =>
+            $"You're on {planName} now. The unused part of your old plan added {change.CreditDays} {(change.CreditDays == 1 ? "day" : "days")}, so it runs to {change.EndsAt:d MMMM yyyy}.",
+        PlanChangeKind.Upgraded or PlanChangeKind.Started =>
+            $"You're on {planName} now, until {change.EndsAt:d MMMM yyyy}.",
+        _ => $"Payment for the {planName} plan was successful.",
+    };
 
     public async Task<ApiResponse<BillingTransactionResponse>> GetByIdAsync(
         long id,
@@ -485,8 +472,14 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
                 StatusCodes.Status404NotFound,
                 "Active subscription not found for this business.");
 
+        var next = await unitOfWork.Query<BusinessSubscription>()
+            .Where(x => x.BusinessId == businessId && !x.IsDeleted && x.Status == SubscriptionStatus.Scheduled)
+            .OrderBy(x => x.PlanStartDate)
+            .Select(x => new { x.SubscriptionPlan.Name, x.PlanStartDate })
+            .FirstOrDefaultAsync(cancellationToken);
+
         return ApiResponse<BusinessSubscriptionResponse>.Ok(
-            MapToResponse(activeSubscription, activeSubscription.SubscriptionPlan.Name));
+            MapToResponse(activeSubscription, activeSubscription.SubscriptionPlan.Name, next?.Name, next?.PlanStartDate));
     }
 
     private static BillingTransactionResponse MapToResponse(BillingSubscriptionTransaction t, string planName) =>
@@ -508,7 +501,8 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
             DateUpdated = t.DateUpdated
         };
 
-    private static BusinessSubscriptionResponse MapToResponse(BusinessSubscription s, string planName) =>
+    private static BusinessSubscriptionResponse MapToResponse(
+        BusinessSubscription s, string planName, string? nextPlanName = null, DateTime? nextPlanStartDate = null) =>
         new()
         {
             Id = s.Id,
@@ -520,6 +514,8 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
             TrialEndDate = s.TrialEndDate,
             PlanStartDate = s.PlanStartDate,
             PlanEndDate = s.PlanEndDate,
+            NextPlanName = nextPlanName,
+            NextPlanStartDate = nextPlanStartDate,
             DateCreated = s.DateCreated,
             DateUpdated = s.DateUpdated
         };
