@@ -620,7 +620,24 @@ public sealed class JoinLinkService(
         // A group link also puts them in the group. The limit was checked before they could join or pay,
         // so someone who got through (or paid) is added even if the group filled up in between.
         var group = LiveUnit(link);
-        if (group is not null && !await GroupCapacity.IsMemberAsync(unitOfWork, group.Id, person.Id, cancellationToken))
+        // A person can be in any number of groups; only the same group twice is ruled out.
+        var membership = group is null
+            ? null
+            : await unitOfWork.Query<OrgUnitMembership>()
+                .FirstOrDefaultAsync(x => x.UnitId == group.Id && x.PersonId == person.Id, cancellationToken);
+        if (membership is { IsDeleted: true })
+        {
+            // Removed from the group earlier and back through the link: bring the old row back
+            // ((UnitId, PersonId) is unique, removed rows included).
+            membership.IsDeleted = false;
+            membership.IsActive = true;
+            membership.DateDeleted = null;
+            membership.Notes = $"Rejoined with the link \"{link.Title}\"";
+            membership.DateUpdated = now;
+            membership.UpdatedBy = SystemActor;
+            unitOfWork.Update(membership);
+        }
+        else if (group is not null && membership is null)
         {
             await unitOfWork.CreateAsync(new OrgUnitMembership
             {

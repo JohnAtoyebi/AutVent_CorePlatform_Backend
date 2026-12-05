@@ -109,8 +109,23 @@ public sealed class OrgService(
             var rows = await query.OrderByDescending(x => x.Id)
                 .Skip((page - 1) * size).Take(size)
                 .ToListAsync(ct);
-            IReadOnlyCollection<OrgPersonResponse> items = rows.Select(MapPerson).ToList();
-            return (total, items);
+            var items = rows.Select(MapPerson).ToList();
+
+            // Every group, department or programme each person on this page is in.
+            var personIds = rows.Select(x => x.Id).ToList();
+            var units = await unitOfWork.Query<OrgUnitMembership>()
+                .Where(x => personIds.Contains(x.PersonId) && !x.IsDeleted && !x.Unit.IsDeleted)
+                .OrderBy(x => x.Unit.Name)
+                .Select(x => new { x.PersonId, x.Unit.Id, x.Unit.Name, x.Unit.Kind })
+                .ToListAsync(ct);
+            var byPerson = units.ToLookup(x => x.PersonId);
+            foreach (var item in items)
+            {
+                item.Units = byPerson[item.Id]
+                    .Select(x => new OrgPersonUnitResponse { Id = x.Id, Name = x.Name, Kind = x.Kind })
+                    .ToList();
+            }
+            return (total, (IReadOnlyCollection<OrgPersonResponse>)items);
         }, cancellationToken);
 
     public async Task<ApiResponse<OrgPersonResponse>> CreatePersonAsync(long userId, CreateOrgPersonRequest request, CancellationToken cancellationToken = default)
@@ -473,8 +488,33 @@ public sealed class OrgService(
             .FirstOrDefaultAsync(x => x.Id == request.PersonId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
         if (person is null) return NotFoundEntity<OrgUnitMembershipResponse>("Person");
 
+        // Removed rows are kept (soft delete), and (UnitId, PersonId) is unique: look at those too.
         var existing = await unitOfWork.Query<OrgUnitMembership>()
-            .FirstOrDefaultAsync(x => x.UnitId == unitId && x.PersonId == request.PersonId && !x.IsDeleted, cancellationToken);
+            .FirstOrDefaultAsync(x => x.UnitId == unitId && x.PersonId == request.PersonId, cancellationToken);
+        if (existing is { IsDeleted: true })
+        {
+            // Added back after being removed: bring the old row back instead of inserting a duplicate.
+            if (await GroupCapacity.IsFullAsync(unitOfWork, unit, cancellationToken))
+            {
+                var fullMessage = GroupCapacity.FullMessage(unit);
+                return ApiResponse<OrgUnitMembershipResponse>.Failed(
+                    StatusCodes.Status409Conflict,
+                    fullMessage,
+                    [new ApiError("GroupFull", fullMessage, nameof(request.PersonId))]);
+            }
+            existing.IsDeleted = false;
+            existing.IsActive = true;
+            existing.DateDeleted = null;
+            existing.RoleLabel = NormalizeOptional(request.RoleLabel);
+            existing.Notes = NormalizeOptional(request.Notes);
+            existing.DateUpdated = DateTime.UtcNow;
+            existing.UpdatedBy = SystemActor;
+            unitOfWork.Update(existing);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            existing.Person = person;
+            existing.Unit = unit;
+            return ApiResponse<OrgUnitMembershipResponse>.Ok(MapUnitMembership(existing), "Member added");
+        }
         if (existing is not null)
         {
             existing.RoleLabel = NormalizeOptional(request.RoleLabel);

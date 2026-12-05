@@ -19,6 +19,16 @@ public sealed class OrgPersonResponse
     public string? Address { get; init; }
     public DateTime? DateOfBirth { get; init; }
     public DateTime DateCreated { get; init; }
+
+    /// <summary>Groups, departments and programmes the person is in. Filled on the people list; a person can be in any number.</summary>
+    public IReadOnlyList<OrgPersonUnitResponse> Units { get; set; } = [];
+}
+
+public sealed class OrgPersonUnitResponse
+{
+    public long Id { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public OrgUnitKind Kind { get; init; }
 }
 
 /// <summary>What happened to each row of an uploaded people spreadsheet.</summary>
