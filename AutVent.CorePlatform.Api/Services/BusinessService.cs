@@ -118,6 +118,10 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             City = request.City?.Trim(),
             State = request.State?.Trim(),
             Country = request.Country?.Trim(),
+            // null keeps the type's defaults; otherwise only what the owner picked.
+            EnabledModulesJson = request.EnabledModules is null
+                ? null
+                : BusinessModulesJson.Serialize(request.EnabledModules),
             StaffRangeId = staffRange.Id,
             UserId = user.Id,
             BusinessIndustry = industry,
