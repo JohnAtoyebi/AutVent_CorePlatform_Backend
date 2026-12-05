@@ -56,6 +56,7 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         ["projects"] = ["projects", "academics"],
         ["announcements"] = ["communication"],
         ["donation-links"] = ["donations"],
+        ["custom-fields"] = ["members", "membership", "volunteers", "students", "beneficiaries", "clients", "staff"],
     };
 
     public async Task InvokeAsync(HttpContext context, IUnitOfWork unitOfWork)
