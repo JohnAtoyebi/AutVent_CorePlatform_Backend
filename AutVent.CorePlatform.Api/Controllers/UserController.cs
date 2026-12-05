@@ -8,7 +8,9 @@ namespace AutVent.CorePlatform.Api.Controllers;
 
 [Route("api/[controller]")]
 [Authorize]
-public class UserController(IUserService userService) : ApiControllerBase
+public class UserController(
+    IUserService userService,
+    IPermissionAccessService permissionAccess) : ApiControllerBase
 {
     [HttpGet("me")]
     [ProducesResponseType(typeof(ApiResponse<UserProfileResponse>), StatusCodes.Status200OK)]
@@ -17,6 +19,19 @@ public class UserController(IUserService userService) : ApiControllerBase
     {
         var response = await userService.GetCurrentUserAsync(CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("me/permissions")]
+    [ProducesResponseType(typeof(ApiResponse<UserPermissionsResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMyPermissions(CancellationToken cancellationToken)
+    {
+        var permissions = await permissionAccess.GetPermissionNamesAsync(CurrentUserId, cancellationToken);
+        var allowedModules = await permissionAccess.GetAllowedModulesAsync(CurrentUserId, cancellationToken);
+        return Ok(ApiResponse<UserPermissionsResponse>.Ok(new UserPermissionsResponse
+        {
+            Permissions = permissions,
+            AllowedModules = allowedModules
+        }));
     }
 
     [HttpPut("me")]
@@ -36,6 +51,16 @@ public class UserController(IUserService userService) : ApiControllerBase
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken cancellationToken)
     {
         var response = await userService.ChangePasswordAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>Turns the emailed sign-in code on or off. Turning it off needs the current password.</summary>
+    [HttpPut("me/two-factor")]
+    [ProducesResponseType(typeof(ApiResponse<TwoFactorSettingResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<TwoFactorSettingResponse>), StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> SetTwoFactor([FromBody] UpdateTwoFactorRequest request, CancellationToken cancellationToken)
+    {
+        var response = await userService.SetTwoFactorAsync(CurrentUserId, request, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

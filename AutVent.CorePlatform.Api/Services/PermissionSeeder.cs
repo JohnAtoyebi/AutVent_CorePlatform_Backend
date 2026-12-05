@@ -37,6 +37,24 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
         // Settings
         ("settings.access",             "Access business settings",                         "Settings"),
         ("settings.billing",            "Manage billing",                                   "Settings"),
+
+        // Organization (church / NGO / association)
+        ("org.view",                    "View organization records",                        "Organization"),
+        ("org.create",                  "Create organization records",                      "Organization"),
+        ("org.edit",                    "Edit organization records",                        "Organization"),
+        ("org.delete",                  "Delete organization records",                      "Organization"),
+        ("org.virtual_accounts",        "Create virtual accounts and manage bank details",  "Organization"),
+
+        // Control plane (BackOffice*)
+        ("admin.overview",              "View control-plane overview and analytics",        "ControlPlane"),
+        ("admin.workspaces",            "Manage merchant workspaces",                       "ControlPlane"),
+        ("admin.users",                 "Manage platform users",                            "ControlPlane"),
+        ("admin.product",               "Manage product registry and modules",              "ControlPlane"),
+        ("admin.plans",                 "Manage subscription plans",                        "ControlPlane"),
+        ("admin.support",               "Manage support inbox",                             "ControlPlane"),
+        ("admin.operators",             "Invite and manage operators",                      "ControlPlane"),
+        ("admin.merchants",             "Provision merchants",                              "ControlPlane"),
+        ("admin.payouts",               "Reconcile inflows and send payouts",               "ControlPlane"),
     ];
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)
@@ -63,13 +81,14 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await SeedOwnerRolePermissionsAsync(cancellationToken);
+        await SeedBackOfficeRolePermissionsAsync(cancellationToken);
     }
 
     // Grant the Owner role all permissions by default
     private async Task SeedOwnerRolePermissionsAsync(CancellationToken cancellationToken)
     {
         var ownerRole = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Name == "Owner", cancellationToken);
+            .FirstOrDefaultAsync(x => x.Name == "Owner" && x.BusinessId == null, cancellationToken);
 
         if (ownerRole is null) return;
 
@@ -77,18 +96,65 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
             .Select(x => x.Id)
             .ToListAsync(cancellationToken);
 
+        await EnsureRolePermissionsAsync(ownerRole.Id, allPermissions, cancellationToken);
+    }
+
+    private async Task SeedBackOfficeRolePermissionsAsync(CancellationToken cancellationToken)
+    {
+        var adminPerms = await unitOfWork.Query<Permission>()
+            .Where(x => x.Group == "ControlPlane" && x.IsActive && !x.IsDeleted)
+            .Select(x => new { x.Id, x.Name })
+            .ToListAsync(cancellationToken);
+
+        if (adminPerms.Count == 0) return;
+
+        async Task Bind(string roleName, params string[] permissionNames)
+        {
+            var role = await unitOfWork.Query<Role>()
+                .FirstOrDefaultAsync(x => x.Name == roleName && x.BusinessId == null, cancellationToken);
+            if (role is null) return;
+
+            var ids = adminPerms
+                .Where(p => permissionNames.Contains(p.Name))
+                .Select(p => p.Id)
+                .ToList();
+            await EnsureRolePermissionsAsync(role.Id, ids, cancellationToken);
+        }
+
+        await Bind(
+            "BackOfficeAdmin",
+            adminPerms.Select(p => p.Name).ToArray());
+
+        await Bind(
+            "BackOfficeSupport",
+            "admin.overview",
+            "admin.workspaces",
+            "admin.users",
+            "admin.support");
+
+        await Bind(
+            "BackOfficeAnalyst",
+            "admin.overview",
+            "admin.workspaces",
+            "admin.plans");
+    }
+
+    private async Task EnsureRolePermissionsAsync(
+        long roleId,
+        IReadOnlyCollection<long> permissionIds,
+        CancellationToken cancellationToken)
+    {
         var existingPermissionIds = await unitOfWork.Query<RolePermission>()
-            .Where(x => x.RoleId == ownerRole.Id)
+            .Where(x => x.RoleId == roleId && !x.IsDeleted)
             .Select(x => x.PermissionId)
             .ToListAsync(cancellationToken);
 
-        var missing = allPermissions.Except(existingPermissionIds).ToList();
-
+        var missing = permissionIds.Except(existingPermissionIds).ToList();
         foreach (var permissionId in missing)
         {
             await unitOfWork.CreateAsync(new RolePermission
             {
-                RoleId = ownerRole.Id,
+                RoleId = roleId,
                 PermissionId = permissionId,
                 IsActive = true,
                 CreatedBy = SystemActor,

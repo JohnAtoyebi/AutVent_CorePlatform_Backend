@@ -1,0 +1,50 @@
+# Render Blueprint — connect this GitHub repo and apply.
+# Dashboard: https://dashboard.render.com → New → Blueprint
+# Set secret env vars in the Render UI after create (do not put passwords here).
+
+services:
+  - type: web
+    name: autvent-coreplatform-api
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health/live
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ASPNETCORE_URLS
+        value: http://+:8080
+      - key: Database__MigrateOnStartup
+        value: "true"
+      - key: Database__SeedOnStartup
+        value: "true"
+      - key: ConnectionStrings__CorePlatformDatabase
+        sync: false
+      - key: Jwt__Key
+        sync: false
+      - key: Jwt__Issuer
+        value: AutVent.CorePlatform
+      - key: Jwt__Audience
+        value: AutVent.CorePlatform.Client
+      - key: Cors__Origins__0
+        sync: false
+      - key: App__FrontendBaseUrl
+        sync: false
+      - key: App__AutVentLoginUrl
+        sync: false
+      - key: App__PasswordResetBaseUrl
+        sync: false
+      - key: Email__Provider
+        value: Resend
+      - key: Email__FailOnError
+        value: "true"
+      - key: Email__FromAddress
+        value: hello@autvent.com
+      - key: Email__FromName
+        value: AutVent
+      - key: Email__Resend__ApiKey
+        sync: false
+      - key: Webhook__SharedSecret
+        sync: false

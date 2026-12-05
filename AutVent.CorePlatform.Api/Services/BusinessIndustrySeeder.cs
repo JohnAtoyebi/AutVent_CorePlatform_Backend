@@ -13,10 +13,19 @@ public sealed class BusinessIndustrySeeder(IUnitOfWork unitOfWork)
         
         foreach (var industryName in industries)
         {
-            var exists = unitOfWork.Query<BusinessIndustry>()
-                .Any(x => x.Name.ToLower() == industryName.ToLower());
+            var existing = unitOfWork.Query<BusinessIndustry>()
+                .FirstOrDefault(x => x.Name.ToLower() == industryName.ToLower());
 
-            if (!exists)
+            if (existing is not null && existing.Name != industryName)
+            {
+                // Same industry, new spelling (e.g. "Non-Profit" -> "Non-profit").
+                existing.Name = industryName;
+                existing.DateUpdated = DateTime.UtcNow;
+                existing.UpdatedBy = SystemActor;
+                unitOfWork.Update(existing);
+            }
+
+            if (existing is null)
             {
                 var entity = new BusinessIndustry
                 {
@@ -57,7 +66,7 @@ public sealed class BusinessIndustrySeeder(IUnitOfWork unitOfWork)
         "E-commerce",
         "Technology & Software",
         "Financial Services",
-        "Non-Profit & NGO",
+        "Non-profit & NGO",
         "Religious Organization",
         "Others"
     ];

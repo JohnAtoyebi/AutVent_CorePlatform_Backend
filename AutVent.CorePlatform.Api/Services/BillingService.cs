@@ -1,5 +1,6 @@
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Infrastructure.Payments;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
 using AutVent.CorePlatform.Infrastructure.Persistence;
@@ -7,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext) : IBillingService
+public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext, IPaystackClient paystack, ILogger<BillingService> logger) : IBillingService
 {
     public async Task<ApiResponse<BillingTransactionResponse>> CreateAsync(
         long userId,
@@ -28,6 +29,11 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
             return ApiResponse<BillingTransactionResponse>.Failed(
                 StatusCodes.Status404NotFound, "Subscription plan not found.");
 
+        var price = request.BillingCycle == BillingCycle.Annual ? plan.AnnualPrice : plan.MonthlyPrice;
+        if (price < 0.01m)
+            return ApiResponse<BillingTransactionResponse>.Failed(
+                StatusCodes.Status400BadRequest, $"{plan.Name} has no price yet, so it can't be bought.");
+
         var duplicate = await unitOfWork.Query<BillingSubscriptionTransaction>()
             .AnyAsync(x => x.TransactionReference == request.TransactionReference, cancellationToken);
 
@@ -41,8 +47,10 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
             SubscriptionPlanId = request.SubscriptionPlanId,
             TransactionReference = request.TransactionReference,
             ProviderReference = request.ProviderReference,
-            Amount = request.Amount,
-            Currency = request.Currency,
+            // Priced on the server from the plan; the browser's amount is ignored so a
+            // checkout can't be started for less than the plan costs.
+            Amount = price,
+            Currency = "NGN",
             BillingCycle = request.BillingCycle,
             VerificationStatus = TransactionVerificationStatus.Pending,
             IsActive = true,
@@ -54,6 +62,142 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         return ApiResponse<BillingTransactionResponse>.Ok(MapToResponse(transaction, plan.Name));
+    }
+
+    /// <summary>
+    /// Merchant reports how a Paystack checkout ended. A claimed success is checked with Paystack
+    /// (status, amount and currency) before the plan is granted; the browser's word is never enough.
+    /// </summary>
+    public async Task<ApiResponse<BillingTransactionResponse>> ConfirmPaymentAsync(
+        long userId,
+        VerifyBillingTransactionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var transaction = await unitOfWork.Query<BillingSubscriptionTransaction>()
+            .Include(x => x.SubscriptionPlan)
+            .Include(x => x.Business)
+            .FirstOrDefaultAsync(x => x.TransactionReference == request.TransactionReference && !x.IsDeleted, cancellationToken);
+
+        if (transaction is null || transaction.Business.UserId != userId)
+            return ApiResponse<BillingTransactionResponse>.Failed(
+                StatusCodes.Status404NotFound, "Transaction not found.");
+
+        // Already settled: report it as it stands (a double-submit shouldn't look like an error).
+        if (transaction.VerificationStatus == TransactionVerificationStatus.Verified)
+            return ApiResponse<BillingTransactionResponse>.Ok(MapToResponse(transaction, transaction.SubscriptionPlan.Name), "Payment already confirmed.");
+        if (transaction.VerificationStatus != TransactionVerificationStatus.Pending)
+            return ApiResponse<BillingTransactionResponse>.Failed(
+                StatusCodes.Status409Conflict, "This checkout has already ended. Start a new one to try again.");
+
+        if (request.VerificationStatus != TransactionVerificationStatus.Verified)
+        {
+            // Closing or failing a checkout grants nothing, so the merchant's word is fine here.
+            return await VerifyAsync(request, cancellationToken);
+        }
+
+        var (response, _) = await ConfirmWithPaystackAsync(transaction, cancellationToken);
+        return response;
+    }
+
+    /// <summary>
+    /// Paystack's webhook told us a plan payment succeeded. Paystack is asked again (the webhook body is
+    /// only a hint), so this grants nothing the browser path wouldn't. Unlike the browser path it also
+    /// rescues checkouts marked abandoned or failed: a bank transfer or USSD payment can finish after
+    /// the customer closed the popup.
+    /// </summary>
+    public async Task<WebhookConfirmResult> ConfirmPaymentFromWebhookAsync(
+        string transactionReference,
+        CancellationToken cancellationToken = default)
+    {
+        var transaction = await unitOfWork.Query<BillingSubscriptionTransaction>()
+            .Include(x => x.SubscriptionPlan)
+            .Include(x => x.Business)
+            .FirstOrDefaultAsync(x => x.TransactionReference == transactionReference && !x.IsDeleted, cancellationToken);
+
+        if (transaction is null)
+            return new WebhookConfirmResult(ApiResponse<BillingTransactionResponse>.Failed(
+                StatusCodes.Status404NotFound, "Transaction not found."), Retry: false);
+
+        if (transaction.VerificationStatus == TransactionVerificationStatus.Verified)
+            return new WebhookConfirmResult(ApiResponse<BillingTransactionResponse>.Ok(
+                MapToResponse(transaction, transaction.SubscriptionPlan.Name), "Payment already confirmed."), Retry: false);
+
+        var (response, retry) = await ConfirmWithPaystackAsync(transaction, cancellationToken);
+        if (response.StatusCode < 300)
+            logger.LogInformation("Plan payment {Reference} confirmed from the Paystack webhook.", transactionReference);
+        return new WebhookConfirmResult(response, retry);
+    }
+
+    /// <summary>
+    /// Asks Paystack about the transaction and grants the plan only for a successful charge that covers the
+    /// price. Retry is true when the answer may change later (Paystack unreachable or still processing).
+    /// </summary>
+    private async Task<(ApiResponse<BillingTransactionResponse> Response, bool Retry)> ConfirmWithPaystackAsync(
+        BillingSubscriptionTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        if (!paystack.IsConfigured)
+        {
+            logger.LogError("Paystack secret key is missing; cannot confirm payment {Reference}.", transaction.TransactionReference);
+            return (ApiResponse<BillingTransactionResponse>.Failed(
+                StatusCodes.Status503ServiceUnavailable, "We couldn't confirm your payment right now. If you were charged, contact support and we'll sort it out."), true);
+        }
+
+        PaystackTransaction? result;
+        try
+        {
+            result = await paystack.VerifyTransactionAsync(transaction.TransactionReference, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Paystack verify failed for {Reference}.", transaction.TransactionReference);
+            return (ApiResponse<BillingTransactionResponse>.Failed(
+                StatusCodes.Status502BadGateway, "We couldn't reach Paystack to confirm your payment. Refresh in a minute; if you were charged, it will show up."), true);
+        }
+
+        var expectedMinor = (long)Math.Round(transaction.Amount * 100m, MidpointRounding.AwayFromZero);
+        var paid = result is not null
+                   && string.Equals(result.Status, "success", StringComparison.OrdinalIgnoreCase)
+                   // Paystack may add its fee on top when the customer bears it, so compare the price we asked
+                   // for (requested_amount) and accept any charge that covers it; never accept less.
+                   && (result.RequestedAmountMinor ?? result.AmountMinor) >= expectedMinor
+                   && result.AmountMinor >= expectedMinor
+                   && string.Equals(result.Currency, transaction.Currency, StringComparison.OrdinalIgnoreCase);
+
+        if (paid)
+        {
+            return (await VerifyAsync(new VerifyBillingTransactionRequest
+            {
+                TransactionReference = transaction.TransactionReference,
+                VerificationStatus = TransactionVerificationStatus.Verified
+            }, cancellationToken), false);
+        }
+
+        var status = result?.Status?.ToLowerInvariant();
+        if (status is "failed" or "abandoned" or "reversed")
+        {
+            await VerifyAsync(new VerifyBillingTransactionRequest
+            {
+                TransactionReference = transaction.TransactionReference,
+                VerificationStatus = status == "abandoned" ? TransactionVerificationStatus.Abandoned : TransactionVerificationStatus.Failed,
+                FailureReason = result?.GatewayResponse ?? $"Paystack reported {status}."
+            }, cancellationToken);
+            return (ApiResponse<BillingTransactionResponse>.Failed(
+                StatusCodes.Status402PaymentRequired, "Paystack says this payment didn't go through. You haven't been upgraded."), false);
+        }
+
+        if (result is not null && string.Equals(result.Status, "success", StringComparison.OrdinalIgnoreCase))
+        {
+            // Paid, but not what the plan costs: never grant the plan; flag it for a person to look at.
+            logger.LogWarning("Payment {Reference} amount/currency mismatch: paid {Paid} {Currency}, expected {Expected} {ExpectedCurrency}.",
+                transaction.TransactionReference, result.AmountMinor, result.Currency, expectedMinor, transaction.Currency);
+            return (ApiResponse<BillingTransactionResponse>.Failed(
+                StatusCodes.Status409Conflict, "The amount paid doesn't match the plan price. Contact support and we'll sort it out."), false);
+        }
+
+        // Not found yet or still processing: leave it pending so a retry can confirm it.
+        return (ApiResponse<BillingTransactionResponse>.Failed(
+            StatusCodes.Status409Conflict, "Your payment is still processing. Refresh in a minute."), true);
     }
 
     public async Task<ApiResponse<BillingTransactionResponse>> VerifyAsync(
@@ -76,6 +220,20 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
                 StatusCodes.Status409Conflict, "Transaction has already been verified.");
 
         var now = DateTime.UtcNow;
+
+        if (request.VerificationStatus == TransactionVerificationStatus.Verified)
+        {
+            // Claim the transaction in one UPDATE so two confirmations at once (browser + webhook)
+            // can't both create a subscription. The loser just reports the payment as confirmed.
+            var claimed = await unitOfWork.Query<BillingSubscriptionTransaction>()
+                .Where(x => x.Id == transaction.Id && x.VerificationStatus != TransactionVerificationStatus.Verified)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(x => x.VerificationStatus, TransactionVerificationStatus.Verified)
+                    .SetProperty(x => x.VerifiedAt, now), cancellationToken);
+            if (claimed == 0)
+                return ApiResponse<BillingTransactionResponse>.Ok(
+                    MapToResponse(transaction, transaction.SubscriptionPlan.Name), "Payment already confirmed.");
+        }
 
         transaction.VerificationStatus = request.VerificationStatus;
         transaction.FailureReason = request.FailureReason;
@@ -367,3 +525,5 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
         };
 }
 
+/// <summary>Outcome of a webhook confirmation; Retry tells the caller to let Paystack send it again.</summary>
+public sealed record WebhookConfirmResult(ApiResponse<BillingTransactionResponse> Response, bool Retry);

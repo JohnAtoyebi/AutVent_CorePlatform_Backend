@@ -1,0 +1,763 @@
+using System.Security.Cryptography;
+using AutVent.CorePlatform.Api.Common.Requests;
+using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Infrastructure.Payments;
+using AutVent.CorePlatform.Domain.Entities;
+using AutVent.CorePlatform.Domain.Enums;
+using AutVent.CorePlatform.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace AutVent.CorePlatform.Api.Services;
+
+public interface IReconciliationService
+{
+    Task<ApiResponse<InboundTransferListResponse>> GetInflowsAsync(InboundTransferQuery query, CancellationToken cancellationToken = default);
+    Task<ApiResponse<InboundTransferResponse>> AssignInflowAsync(long adminUserId, long id, AssignInboundTransferRequest request, CancellationToken cancellationToken = default);
+    Task<ApiResponse<InboundTransferResponse>> IgnoreInflowAsync(long adminUserId, long id, IgnoreInboundTransferRequest request, CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<WorkspaceBalanceListResponse>> GetBalancesAsync(string? search, CancellationToken cancellationToken = default);
+    Task<ApiResponse<PagedResponse<PayoutResponse>>> GetPayoutsAsync(PayoutQuery query, CancellationToken cancellationToken = default);
+    Task<ApiResponse<IReadOnlyCollection<BankOptionResponse>>> GetBanksAsync(CancellationToken cancellationToken = default);
+    Task<ApiResponse<ResolvedPayoutAccountResponse>> ResolvePayoutAccountAsync(ResolvePayoutAccountRequest request, CancellationToken cancellationToken = default);
+    Task<ApiResponse<PayoutResponse>> CreatePayoutAsync(long adminUserId, CreatePayoutRequest request, CancellationToken cancellationToken = default);
+    Task<ApiResponse<PayoutResponse>> FinalizePayoutAsync(long adminUserId, long id, FinalizePayoutRequest request, CancellationToken cancellationToken = default);
+    Task<ApiResponse<PayoutResponse>> RefreshPayoutAsync(long id, CancellationToken cancellationToken = default);
+
+    /// <summary>A Paystack transfer.* event: ask Paystack for the real status and apply it.</summary>
+    Task<ApiResponse<PayoutResponse>> SyncPayoutFromWebhookAsync(string reference, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Money AutVent holds for workspaces: transfers into their Paystack virtual accounts (inflows)
+/// and what we send on to their own bank accounts (payouts). Admin only.
+/// </summary>
+public sealed class ReconciliationService(
+    IUnitOfWork unitOfWork,
+    IPaystackClient paystack,
+    IAuditLogService auditLogService,
+    IConfiguration configuration,
+    ILogger<ReconciliationService> logger) : IReconciliationService
+{
+    private const string SystemActor = "system";
+    private const string VirtualAccountSortPrefix = "paystack-dva";
+
+    /// <summary>One payout at a time per server: the API runs as a single instance.</summary>
+    private static readonly SemaphoreSlim PayoutLock = new(1, 1);
+
+    private static readonly OrgLedgerEntryType[] InboundTypes =
+        [OrgLedgerEntryType.Giving, OrgLedgerEntryType.Dues, OrgLedgerEntryType.Donation, OrgLedgerEntryType.Contribution];
+
+    // ── Inflows ───────────────────────────────────────────────────────────────
+
+    public async Task<ApiResponse<InboundTransferListResponse>> GetInflowsAsync(InboundTransferQuery query, CancellationToken cancellationToken = default)
+    {
+        var rows = unitOfWork.Query<InboundTransfer>().Where(x => !x.IsDeleted);
+
+        if (query.Status.HasValue) rows = rows.Where(x => x.Status == query.Status.Value);
+        if (query.BusinessId.HasValue) rows = rows.Where(x => x.BusinessId == query.BusinessId.Value);
+        if (query.From.HasValue) rows = rows.Where(x => x.ReceivedAtUtc >= query.From.Value);
+        if (query.To.HasValue) rows = rows.Where(x => x.ReceivedAtUtc < query.To.Value);
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var term = query.Search.Trim().ToLower();
+            rows = rows.Where(x =>
+                x.Reference.ToLower().Contains(term) ||
+                x.AccountNumber.Contains(term) ||
+                (x.SenderName != null && x.SenderName.ToLower().Contains(term)) ||
+                (x.Business != null && x.Business.BusinessName.ToLower().Contains(term)));
+        }
+
+        var totalCount = await rows.CountAsync(cancellationToken);
+        var totals = await rows
+            .GroupBy(_ => 1)
+            .Select(g => new { Amount = g.Sum(x => x.Amount), Fees = g.Sum(x => x.Fee), Net = g.Sum(x => x.NetAmount) })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var unmatched = unitOfWork.Query<InboundTransfer>().Where(x => !x.IsDeleted && x.Status == InboundTransferStatus.Unmatched);
+        var unmatchedCount = await unmatched.CountAsync(cancellationToken);
+        var unmatchedAmount = unmatchedCount == 0 ? 0m : await unmatched.SumAsync(x => x.Amount, cancellationToken);
+
+        var page = Math.Max(1, query.PageNumber);
+        var size = Math.Clamp(query.PageSize, 1, 200);
+        var items = await rows
+            .OrderByDescending(x => x.ReceivedAtUtc)
+            .ThenByDescending(x => x.Id)
+            .Skip((page - 1) * size)
+            .Take(size)
+            .Select(InflowProjection)
+            .ToListAsync(cancellationToken);
+
+        return ApiResponse<InboundTransferListResponse>.Ok(new InboundTransferListResponse
+        {
+            PageNumber = page,
+            PageSize = size,
+            TotalCount = totalCount,
+            TotalPages = (int)Math.Ceiling(totalCount / (double)size),
+            Items = items,
+            TotalAmount = totals?.Amount ?? 0,
+            TotalFees = totals?.Fees ?? 0,
+            TotalNet = totals?.Net ?? 0,
+            UnmatchedCount = unmatchedCount,
+            UnmatchedAmount = unmatchedAmount,
+        });
+    }
+
+    public async Task<ApiResponse<InboundTransferResponse>> AssignInflowAsync(
+        long adminUserId, long id, AssignInboundTransferRequest request, CancellationToken cancellationToken = default)
+    {
+        var transfer = await unitOfWork.Query<InboundTransfer>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
+        if (transfer is null) return NotFound<InboundTransferResponse>("Transfer");
+        if (transfer.Status != InboundTransferStatus.Unmatched)
+            return Conflict<InboundTransferResponse>("NotUnmatched", "Only an unmatched transfer can be assigned.");
+
+        if (!InboundTypes.Contains(request.EntryType))
+            return Invalid<InboundTransferResponse>("EntryType", "Choose Giving, Dues, Donation or Contribution.", "entryType");
+
+        var business = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.Id == request.BusinessId && !x.IsDeleted, cancellationToken);
+        if (business is null) return NotFound<InboundTransferResponse>("Workspace");
+
+        var note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+        var entry = new OrgLedgerEntry
+        {
+            BusinessId = business.Id,
+            EntryType = request.EntryType,
+            Amount = transfer.Amount,
+            Currency = transfer.Currency,
+            OccurredAtUtc = transfer.ReceivedAtUtc,
+            Reference = transfer.Reference,
+            Notes = note ?? "Bank transfer matched by AutVent support",
+            Status = OrgLedgerEntryStatus.Recorded,
+            IsActive = true,
+            CreatedBy = adminUserId.ToString(),
+            DateCreated = DateTime.UtcNow,
+        };
+        await unitOfWork.CreateAsync(entry, cancellationToken);
+
+        transfer.Status = InboundTransferStatus.Matched;
+        transfer.BusinessId = business.Id;
+        transfer.LedgerEntry = entry;
+        transfer.Note = note ?? transfer.Note;
+        transfer.ResolvedByUserId = adminUserId;
+        transfer.DateResolved = DateTime.UtcNow;
+        transfer.UpdatedBy = adminUserId.ToString();
+        transfer.DateUpdated = DateTime.UtcNow;
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await auditLogService.LogAsync(
+            adminUserId,
+            AuditAction.InboundTransferAssigned,
+            nameof(InboundTransfer),
+            $"Assigned transfer {transfer.Reference} ({transfer.Currency} {transfer.Amount:N2}) to '{business.BusinessName}' as {request.EntryType}.",
+            businessId: business.Id,
+            entityId: transfer.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<InboundTransferResponse>.Ok(await LoadInflowAsync(transfer.Id, cancellationToken), "Transfer assigned and recorded");
+    }
+
+    public async Task<ApiResponse<InboundTransferResponse>> IgnoreInflowAsync(
+        long adminUserId, long id, IgnoreInboundTransferRequest request, CancellationToken cancellationToken = default)
+    {
+        var transfer = await unitOfWork.Query<InboundTransfer>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
+        if (transfer is null) return NotFound<InboundTransferResponse>("Transfer");
+        if (transfer.Status != InboundTransferStatus.Unmatched)
+            return Conflict<InboundTransferResponse>("NotUnmatched", "Only an unmatched transfer can be set aside.");
+
+        transfer.Status = InboundTransferStatus.Ignored;
+        transfer.Note = request.Note.Trim();
+        transfer.ResolvedByUserId = adminUserId;
+        transfer.DateResolved = DateTime.UtcNow;
+        transfer.UpdatedBy = adminUserId.ToString();
+        transfer.DateUpdated = DateTime.UtcNow;
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await auditLogService.LogAsync(
+            adminUserId,
+            AuditAction.InboundTransferIgnored,
+            nameof(InboundTransfer),
+            $"Set aside transfer {transfer.Reference} ({transfer.Currency} {transfer.Amount:N2}): {transfer.Note}",
+            entityId: transfer.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<InboundTransferResponse>.Ok(await LoadInflowAsync(transfer.Id, cancellationToken), "Transfer set aside");
+    }
+
+    // ── Balances and payouts ───────────────────────────────────────────────────
+
+    public async Task<ApiResponse<WorkspaceBalanceListResponse>> GetBalancesAsync(string? search, CancellationToken cancellationToken = default)
+    {
+        var inflows = await unitOfWork.Query<InboundTransfer>()
+            .Where(x => !x.IsDeleted && x.Status == InboundTransferStatus.Matched && x.BusinessId != null)
+            .GroupBy(x => x.BusinessId!.Value)
+            .Select(g => new
+            {
+                BusinessId = g.Key,
+                Gross = g.Sum(x => x.Amount),
+                Fees = g.Sum(x => x.Fee),
+                Net = g.Sum(x => x.NetAmount),
+                Count = g.Count(),
+                Last = g.Max(x => x.ReceivedAtUtc),
+            })
+            .ToListAsync(cancellationToken);
+
+        var payouts = await unitOfWork.Query<OrgPayout>()
+            .Where(x => !x.IsDeleted)
+            .GroupBy(x => x.BusinessId)
+            .Select(g => new
+            {
+                BusinessId = g.Key,
+                Paid = g.Where(x => x.Status == PayoutStatus.Paid).Sum(x => (decimal?)x.Amount) ?? 0,
+                InFlight = g.Where(x => x.Status == PayoutStatus.Processing || x.Status == PayoutStatus.AwaitingOtp).Sum(x => (decimal?)x.Amount) ?? 0,
+                Last = g.Max(x => (DateTime?)x.DateCreated),
+            })
+            .ToListAsync(cancellationToken);
+
+        var ids = inflows.Select(x => x.BusinessId).Union(payouts.Select(x => x.BusinessId)).ToList();
+        var businessQuery = unitOfWork.Query<Business>().Where(x => ids.Contains(x.Id));
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            businessQuery = businessQuery.Where(x => x.BusinessName.ToLower().Contains(term));
+        }
+        var businesses = await businessQuery
+            .Select(x => new { x.Id, x.BusinessName, x.OrganizationType })
+            .ToListAsync(cancellationToken);
+
+        var shownIds = businesses.Select(x => x.Id).ToList();
+        var accounts = await unitOfWork.Query<BusinessBankAccount>()
+            .Where(x => shownIds.Contains(x.BusinessId) && !x.IsDeleted && x.IsActive &&
+                        (x.SortCode == null || !x.SortCode.ToLower().StartsWith(VirtualAccountSortPrefix)))
+            .OrderByDescending(x => x.IsDefault).ThenBy(x => x.Id)
+            .Select(x => new { x.BusinessId, Option = new PayoutAccountOption
+            {
+                Id = x.Id,
+                BankName = x.BankName,
+                AccountNumber = x.AccountNumber,
+                AccountName = x.AccountName,
+                IsDefault = x.IsDefault,
+            } })
+            .ToListAsync(cancellationToken);
+
+        var items = businesses.Select(b =>
+        {
+            var inflow = inflows.FirstOrDefault(x => x.BusinessId == b.Id);
+            var payout = payouts.FirstOrDefault(x => x.BusinessId == b.Id);
+            var net = inflow?.Net ?? 0;
+            var paid = payout?.Paid ?? 0;
+            var inFlight = payout?.InFlight ?? 0;
+            return new WorkspaceBalanceResponse
+            {
+                BusinessId = b.Id,
+                BusinessName = b.BusinessName,
+                OrganizationType = b.OrganizationType.ToString(),
+                InflowGross = inflow?.Gross ?? 0,
+                Fees = inflow?.Fees ?? 0,
+                InflowNet = net,
+                PaidOut = paid,
+                InFlight = inFlight,
+                Available = net - paid - inFlight,
+                InflowCount = inflow?.Count ?? 0,
+                LastInflowAtUtc = inflow?.Last,
+                LastPayoutAtUtc = payout?.Last,
+                PayoutAccounts = accounts.Where(a => a.BusinessId == b.Id).Select(a => a.Option).ToList(),
+            };
+        })
+        .OrderByDescending(x => x.Available)
+        .ThenBy(x => x.BusinessName)
+        .ToList();
+
+        var (enabled, reason) = PayoutsAvailability();
+        return ApiResponse<WorkspaceBalanceListResponse>.Ok(new WorkspaceBalanceListResponse
+        {
+            Items = items,
+            TotalHeld = items.Sum(x => x.InflowNet - x.PaidOut),
+            TotalAvailable = items.Sum(x => x.Available),
+            TotalInFlight = items.Sum(x => x.InFlight),
+            TotalPaidOut = items.Sum(x => x.PaidOut),
+            LiveMode = paystack.IsConfigured && paystack.IsLiveMode,
+            PayoutsEnabled = enabled,
+            PayoutsDisabledReason = reason,
+        });
+    }
+
+    public async Task<ApiResponse<PagedResponse<PayoutResponse>>> GetPayoutsAsync(PayoutQuery query, CancellationToken cancellationToken = default)
+    {
+        var rows = unitOfWork.Query<OrgPayout>().Where(x => !x.IsDeleted);
+        if (query.Status.HasValue) rows = rows.Where(x => x.Status == query.Status.Value);
+        if (query.BusinessId.HasValue) rows = rows.Where(x => x.BusinessId == query.BusinessId.Value);
+
+        var page = Math.Max(1, query.PageNumber);
+        var size = Math.Clamp(query.PageSize, 1, 200);
+        var total = await rows.CountAsync(cancellationToken);
+        var payoutRows = await rows
+            .OrderByDescending(x => x.DateCreated)
+            .ThenByDescending(x => x.Id)
+            .Skip((page - 1) * size)
+            .Take(size)
+            .Select(x => new { Payout = x, x.Business.BusinessName })
+            .ToListAsync(cancellationToken);
+
+        var requesterIds = payoutRows.Select(x => x.Payout.RequestedByUserId).Distinct().ToList();
+        var emails = await unitOfWork.Query<User>()
+            .Where(x => requesterIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.EmailAddress })
+            .ToDictionaryAsync(x => x.Id, x => x.EmailAddress, cancellationToken);
+
+        return ApiResponse<PagedResponse<PayoutResponse>>.Ok(new PagedResponse<PayoutResponse>
+        {
+            PageNumber = page,
+            PageSize = size,
+            TotalCount = total,
+            TotalPages = (int)Math.Ceiling(total / (double)size),
+            Items = payoutRows.Select(x => MapPayout(x.Payout, x.BusinessName, emails.GetValueOrDefault(x.Payout.RequestedByUserId))).ToList(),
+        });
+    }
+
+    public async Task<ApiResponse<IReadOnlyCollection<BankOptionResponse>>> GetBanksAsync(CancellationToken cancellationToken = default)
+    {
+        if (!paystack.IsConfigured)
+            return Unavailable<IReadOnlyCollection<BankOptionResponse>>("Paystack isn't set up on this server.");
+
+        try
+        {
+            var banks = await paystack.ListBanksAsync(cancellationToken);
+            return ApiResponse<IReadOnlyCollection<BankOptionResponse>>.Ok(
+                banks.Select(b => new BankOptionResponse { Name = b.Name, Code = b.Code }).ToList());
+        }
+        catch (Exception ex) when (ex is PaystackApiException or HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not load the Paystack bank list.");
+            return Unavailable<IReadOnlyCollection<BankOptionResponse>>("Couldn't load the bank list from Paystack. Try again.");
+        }
+    }
+
+    public async Task<ApiResponse<ResolvedPayoutAccountResponse>> ResolvePayoutAccountAsync(
+        ResolvePayoutAccountRequest request, CancellationToken cancellationToken = default)
+    {
+        var (enabled, reason) = PayoutsAvailability();
+        if (!enabled) return Unavailable<ResolvedPayoutAccountResponse>(reason!);
+
+        var account = await FindPayoutAccountAsync(request.BusinessId, request.BankAccountId, cancellationToken);
+        if (account is null)
+            return NotFound<ResolvedPayoutAccountResponse>("Payout bank account");
+
+        try
+        {
+            var bankName = await BankNameAsync(request.BankCode.Trim(), cancellationToken);
+            if (bankName is null)
+                return Invalid<ResolvedPayoutAccountResponse>("BankCode", "Choose a bank from the list.", "bankCode");
+
+            var name = await paystack.ResolveAccountNameAsync(account.AccountNumber.Trim(), request.BankCode.Trim(), cancellationToken);
+            return ApiResponse<ResolvedPayoutAccountResponse>.Ok(new ResolvedPayoutAccountResponse
+            {
+                BankName = bankName,
+                BankCode = request.BankCode.Trim(),
+                AccountNumber = account.AccountNumber.Trim(),
+                AccountName = name,
+                SavedAccountName = account.AccountName,
+            });
+        }
+        catch (PaystackApiException ex)
+        {
+            return Invalid<ResolvedPayoutAccountResponse>("AccountNotResolved",
+                $"The bank didn't confirm this account: {ex.Message}", "bankCode");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Account resolve failed for business {BusinessId}.", request.BusinessId);
+            return Unavailable<ResolvedPayoutAccountResponse>("Couldn't reach Paystack to check the account. Try again.");
+        }
+    }
+
+    public async Task<ApiResponse<PayoutResponse>> CreatePayoutAsync(
+        long adminUserId, CreatePayoutRequest request, CancellationToken cancellationToken = default)
+    {
+        var (enabled, reason) = PayoutsAvailability();
+        if (!enabled) return Unavailable<PayoutResponse>(reason!);
+
+        var amount = Math.Round(request.Amount, 2, MidpointRounding.ToZero);
+        if (amount < 1) return Invalid<PayoutResponse>("Amount", "Enter at least 1 naira.", "amount");
+
+        var business = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.Id == request.BusinessId && !x.IsDeleted, cancellationToken);
+        if (business is null) return NotFound<PayoutResponse>("Workspace");
+
+        var account = await FindPayoutAccountAsync(business.Id, request.BankAccountId, cancellationToken);
+        if (account is null) return NotFound<PayoutResponse>("Payout bank account");
+
+        // Quick check before calling Paystack; checked again under the lock before saving.
+        var availableNow = await AvailableAsync(business.Id, cancellationToken);
+        if (amount > availableNow)
+            return Invalid<PayoutResponse>("AmountTooHigh",
+                $"Only NGN {availableNow:N2} is available for {business.BusinessName}.", "amount");
+
+        var bankCode = request.BankCode.Trim();
+        string bankName;
+        string accountName;
+        string recipientCode;
+        try
+        {
+            bankName = await BankNameAsync(bankCode, cancellationToken)
+                ?? throw new PaystackApiException("Choose a bank from the list.", 400);
+            accountName = await paystack.ResolveAccountNameAsync(account.AccountNumber.Trim(), bankCode, cancellationToken);
+            recipientCode = await paystack.CreateTransferRecipientAsync(accountName, account.AccountNumber.Trim(), bankCode, cancellationToken);
+        }
+        catch (PaystackApiException ex) when (ex.StatusCode == 403)
+        {
+            // Seen when the Paystack business can't send transfers yet (feature off or not approved).
+            return Invalid<PayoutResponse>("TransfersUnavailable",
+                $"Paystack won't send transfers from this account yet. Check that Transfers are turned on in the Paystack dashboard. Paystack said: {ex.Message}",
+                "bankCode");
+        }
+        catch (PaystackApiException ex)
+        {
+            return Invalid<PayoutResponse>("AccountNotResolved", $"Paystack refused the account: {ex.Message}", "bankCode");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Payout setup failed for business {BusinessId}.", business.Id);
+            return Unavailable<PayoutResponse>("Couldn't reach Paystack. Nothing was sent; try again.");
+        }
+
+        // Check the balance and save the payout as one step, so two admins can't both spend it.
+        // Saved before the transfer call, so a crash between the two still leaves a record to check.
+        await PayoutLock.WaitAsync(cancellationToken);
+        OrgPayout payout;
+        try
+        {
+            var available = await AvailableAsync(business.Id, cancellationToken);
+            if (amount > available)
+                return Invalid<PayoutResponse>("AmountTooHigh",
+                    $"Only NGN {available:N2} is available for {business.BusinessName}.", "amount");
+
+            payout = new OrgPayout
+            {
+                BusinessId = business.Id,
+                BankAccountId = account.Id,
+                BankName = bankName,
+                BankCode = bankCode,
+                AccountNumber = account.AccountNumber.Trim(),
+                AccountName = accountName,
+                Amount = amount,
+                Currency = "NGN",
+                Reference = NewReference(),
+                RecipientCode = recipientCode,
+                Status = PayoutStatus.Processing,
+                Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
+                RequestedByUserId = adminUserId,
+                IsActive = true,
+                CreatedBy = adminUserId.ToString(),
+                DateCreated = DateTime.UtcNow,
+            };
+            await unitOfWork.CreateAsync(payout, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            PayoutLock.Release();
+        }
+
+        try
+        {
+            var transfer = await paystack.InitiateTransferAsync(
+                (long)(amount * 100),
+                recipientCode,
+                payout.Reference,
+                $"AutVent payout to {business.BusinessName}",
+                cancellationToken);
+            payout.TransferCode = transfer.TransferCode;
+            ApplyTransferStatus(payout, transfer);
+        }
+        catch (PaystackApiException ex)
+        {
+            // Paystack said no, so no money moved.
+            payout.Status = PayoutStatus.Failed;
+            payout.FailureReason = ex.Message;
+            payout.DateCompleted = DateTime.UtcNow;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            // We don't know if Paystack got it. Leave it processing: the webhook or Refresh settles it.
+            logger.LogWarning(ex, "Payout {Reference}: no answer from Paystack.", payout.Reference);
+            payout.FailureReason = "No answer from Paystack yet. Use Refresh to check.";
+        }
+
+        payout.UpdatedBy = adminUserId.ToString();
+        payout.DateUpdated = DateTime.UtcNow;
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await auditLogService.LogAsync(
+            adminUserId,
+            payout.Status == PayoutStatus.Failed ? AuditAction.PayoutFailed : AuditAction.PayoutRequested,
+            nameof(OrgPayout),
+            $"Payout {payout.Reference}: NGN {amount:N2} to {accountName} ({bankName} {Mask(payout.AccountNumber)}) for '{business.BusinessName}'. Status {payout.Status}.",
+            businessId: business.Id,
+            entityId: payout.Id,
+            cancellationToken: cancellationToken);
+
+        var message = payout.Status switch
+        {
+            PayoutStatus.Paid => "Payout sent",
+            PayoutStatus.AwaitingOtp => "Paystack sent an OTP to the Paystack account owner. Enter it to release the payout.",
+            PayoutStatus.Failed => $"Paystack refused the payout: {payout.FailureReason}",
+            _ => "Payout sent to Paystack. It will show as paid when the bank confirms.",
+        };
+        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), message);
+    }
+
+    public async Task<ApiResponse<PayoutResponse>> FinalizePayoutAsync(
+        long adminUserId, long id, FinalizePayoutRequest request, CancellationToken cancellationToken = default)
+    {
+        var payout = await unitOfWork.Query<OrgPayout>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
+        if (payout is null) return NotFound<PayoutResponse>("Payout");
+        if (payout.Status != PayoutStatus.AwaitingOtp || string.IsNullOrWhiteSpace(payout.TransferCode))
+            return Conflict<PayoutResponse>("NoOtpNeeded", "This payout isn't waiting for an OTP.");
+
+        try
+        {
+            var transfer = await paystack.FinalizeTransferAsync(payout.TransferCode, request.Otp.Trim(), cancellationToken);
+            ApplyTransferStatus(payout, transfer);
+        }
+        catch (PaystackApiException ex)
+        {
+            return Invalid<PayoutResponse>("OtpRejected", $"Paystack didn't accept that OTP: {ex.Message}", "otp");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Payout {Reference}: OTP finalize got no answer.", payout.Reference);
+            return Unavailable<PayoutResponse>("Couldn't reach Paystack. Use Refresh before trying the OTP again.");
+        }
+
+        payout.UpdatedBy = adminUserId.ToString();
+        payout.DateUpdated = DateTime.UtcNow;
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await LogOutcomeAsync(payout, adminUserId, cancellationToken);
+        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), "OTP accepted");
+    }
+
+    public async Task<ApiResponse<PayoutResponse>> RefreshPayoutAsync(long id, CancellationToken cancellationToken = default)
+    {
+        var payout = await unitOfWork.Query<OrgPayout>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
+        if (payout is null) return NotFound<PayoutResponse>("Payout");
+        return await SyncAsync(payout, cancellationToken);
+    }
+
+    public async Task<ApiResponse<PayoutResponse>> SyncPayoutFromWebhookAsync(string reference, CancellationToken cancellationToken = default)
+    {
+        var payout = await unitOfWork.Query<OrgPayout>()
+            .FirstOrDefaultAsync(x => x.Reference == reference.Trim() && !x.IsDeleted, cancellationToken);
+        if (payout is null) return NotFound<PayoutResponse>("Payout");
+        return await SyncAsync(payout, cancellationToken);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>Asks Paystack (never the webhook body) what happened, then applies it.</summary>
+    private async Task<ApiResponse<PayoutResponse>> SyncAsync(OrgPayout payout, CancellationToken cancellationToken)
+    {
+        if (!paystack.IsConfigured) return Unavailable<PayoutResponse>("Paystack isn't set up on this server.");
+
+        PaystackTransfer? transfer;
+        try
+        {
+            transfer = await paystack.VerifyTransferAsync(payout.Reference, cancellationToken);
+        }
+        catch (Exception ex) when (ex is PaystackApiException or HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Payout {Reference}: verify failed.", payout.Reference);
+            return Unavailable<PayoutResponse>("Couldn't reach Paystack. Try again shortly.");
+        }
+
+        if (transfer is null)
+        {
+            // Paystack never got it (our call failed before it landed): nothing moved.
+            if (payout.Status == PayoutStatus.Processing && payout.TransferCode is null &&
+                payout.DateCreated < DateTime.UtcNow.AddMinutes(-10))
+            {
+                payout.Status = PayoutStatus.Failed;
+                payout.FailureReason = "Paystack has no record of this transfer, so no money moved.";
+                payout.DateCompleted = DateTime.UtcNow;
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                await LogOutcomeAsync(payout, null, cancellationToken);
+            }
+            return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), "Paystack has no transfer with this reference");
+        }
+
+        var before = payout.Status;
+        payout.TransferCode ??= transfer.TransferCode;
+        ApplyTransferStatus(payout, transfer);
+        if (payout.Status != before)
+        {
+            payout.UpdatedBy = SystemActor;
+            payout.DateUpdated = DateTime.UtcNow;
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await LogOutcomeAsync(payout, null, cancellationToken);
+        }
+
+        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), $"Payout is {payout.Status}");
+    }
+
+    private static void ApplyTransferStatus(OrgPayout payout, PaystackTransfer transfer)
+    {
+        switch (transfer.Status)
+        {
+            case "success":
+                payout.Status = PayoutStatus.Paid;
+                payout.FailureReason = null;
+                payout.DateCompleted ??= DateTime.UtcNow;
+                break;
+            case "otp":
+                payout.Status = PayoutStatus.AwaitingOtp;
+                break;
+            case "failed":
+            case "abandoned":
+            case "rejected":
+            case "blocked":
+                payout.Status = PayoutStatus.Failed;
+                payout.FailureReason = transfer.Reason ?? $"Paystack marked the transfer {transfer.Status}.";
+                payout.DateCompleted = DateTime.UtcNow;
+                break;
+            case "reversed":
+                payout.Status = PayoutStatus.Reversed;
+                payout.FailureReason = transfer.Reason ?? "The receiving bank sent the money back.";
+                payout.DateCompleted = DateTime.UtcNow;
+                break;
+            default:
+                // pending, processing, queued, received: still on its way.
+                if (payout.Status is not PayoutStatus.Paid) payout.Status = PayoutStatus.Processing;
+                break;
+        }
+    }
+
+    private async Task LogOutcomeAsync(OrgPayout payout, long? actorUserId, CancellationToken cancellationToken)
+    {
+        if (payout.Status is not (PayoutStatus.Paid or PayoutStatus.Failed or PayoutStatus.Reversed)) return;
+        await auditLogService.LogAsync(
+            actorUserId ?? payout.RequestedByUserId,
+            payout.Status == PayoutStatus.Paid ? AuditAction.PayoutCompleted : AuditAction.PayoutFailed,
+            nameof(OrgPayout),
+            $"Payout {payout.Reference} (NGN {payout.Amount:N2}) is {payout.Status}{(payout.FailureReason is null ? "" : $": {payout.FailureReason}")}.",
+            businessId: payout.BusinessId,
+            entityId: payout.Id,
+            cancellationToken: cancellationToken);
+    }
+
+    private (bool Enabled, string? Reason) PayoutsAvailability()
+    {
+        if (!paystack.IsConfigured) return (false, "Paystack isn't set up on this server.");
+        if (paystack.IsLiveMode && !configuration.GetValue<bool>("Payouts:AllowLive"))
+            return (false, "Payouts are test-mode only for now. Set Payouts__AllowLive=true on the server to send real money.");
+        return (true, null);
+    }
+
+    /// <summary>Net inflows minus payouts that hold money (sent or paid). Failed and reversed ones give it back.</summary>
+    private async Task<decimal> AvailableAsync(long businessId, CancellationToken cancellationToken)
+    {
+        var net = await unitOfWork.Query<InboundTransfer>()
+            .Where(x => !x.IsDeleted && x.BusinessId == businessId && x.Status == InboundTransferStatus.Matched)
+            .SumAsync(x => (decimal?)x.NetAmount, cancellationToken) ?? 0;
+        var held = await unitOfWork.Query<OrgPayout>()
+            .Where(x => !x.IsDeleted && x.BusinessId == businessId &&
+                        (x.Status == PayoutStatus.Processing || x.Status == PayoutStatus.AwaitingOtp || x.Status == PayoutStatus.Paid))
+            .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0;
+        return net - held;
+    }
+
+    private Task<BusinessBankAccount?> FindPayoutAccountAsync(long businessId, long bankAccountId, CancellationToken cancellationToken) =>
+        unitOfWork.Query<BusinessBankAccount>()
+            .FirstOrDefaultAsync(x =>
+                x.Id == bankAccountId &&
+                x.BusinessId == businessId &&
+                !x.IsDeleted &&
+                x.IsActive &&
+                (x.SortCode == null || !x.SortCode.ToLower().StartsWith(VirtualAccountSortPrefix)),
+                cancellationToken);
+
+    private async Task<string?> BankNameAsync(string bankCode, CancellationToken cancellationToken)
+    {
+        var banks = await paystack.ListBanksAsync(cancellationToken);
+        return banks.FirstOrDefault(b => b.Code == bankCode)?.Name;
+    }
+
+    /// <summary>Paystack wants 16–50 lowercase letters, digits, '-' or '_'.</summary>
+    private static string NewReference() =>
+        $"avpo_{DateTime.UtcNow:yyyyMMddHHmmss}_{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}";
+
+    private static string Mask(string accountNumber) =>
+        accountNumber.Length <= 4 ? accountNumber : $"••••{accountNumber[^4..]}";
+
+    private static readonly System.Linq.Expressions.Expression<Func<InboundTransfer, InboundTransferResponse>> InflowProjection = x => new InboundTransferResponse
+    {
+        Id = x.Id,
+        Reference = x.Reference,
+        AccountNumber = x.AccountNumber,
+        BusinessId = x.BusinessId,
+        BusinessName = x.Business != null ? x.Business.BusinessName : null,
+        AccountName = x.BankAccount != null ? x.BankAccount.AccountName : null,
+        LedgerEntryId = x.LedgerEntryId,
+        LedgerType = x.LedgerEntry != null ? x.LedgerEntry.EntryType.ToString() : null,
+        Amount = x.Amount,
+        Fee = x.Fee,
+        NetAmount = x.NetAmount,
+        Currency = x.Currency,
+        ReceivedAtUtc = x.ReceivedAtUtc,
+        Channel = x.Channel,
+        SenderName = x.SenderName,
+        SenderBank = x.SenderBank,
+        SenderAccountNumber = x.SenderAccountNumber,
+        Status = x.Status.ToString(),
+        Note = x.Note,
+        DateResolved = x.DateResolved,
+    };
+
+    private async Task<InboundTransferResponse> LoadInflowAsync(long id, CancellationToken cancellationToken) =>
+        await unitOfWork.Query<InboundTransfer>().Where(x => x.Id == id).Select(InflowProjection).FirstAsync(cancellationToken);
+
+    private async Task<PayoutResponse> LoadPayoutAsync(long id, CancellationToken cancellationToken)
+    {
+        var row = await unitOfWork.Query<OrgPayout>()
+            .Where(x => x.Id == id)
+            .Select(x => new { Payout = x, x.Business.BusinessName })
+            .FirstAsync(cancellationToken);
+        var email = await unitOfWork.Query<User>()
+            .Where(x => x.Id == row.Payout.RequestedByUserId)
+            .Select(x => x.EmailAddress)
+            .FirstOrDefaultAsync(cancellationToken);
+        return MapPayout(row.Payout, row.BusinessName, email);
+    }
+
+    private static PayoutResponse MapPayout(OrgPayout x, string businessName, string? requestedByEmail) => new()
+    {
+        Id = x.Id,
+        BusinessId = x.BusinessId,
+        BusinessName = businessName,
+        BankName = x.BankName,
+        BankCode = x.BankCode,
+        AccountNumber = x.AccountNumber,
+        AccountName = x.AccountName,
+        Amount = x.Amount,
+        Currency = x.Currency,
+        Reference = x.Reference,
+        TransferCode = x.TransferCode,
+        Status = x.Status.ToString(),
+        FailureReason = x.FailureReason,
+        Note = x.Note,
+        RequestedByUserId = x.RequestedByUserId,
+        RequestedByEmail = requestedByEmail,
+        DateCreated = x.DateCreated,
+        DateCompleted = x.DateCompleted,
+    };
+
+    private static ApiResponse<T> NotFound<T>(string label) =>
+        ApiResponse<T>.Failed(StatusCodes.Status404NotFound, $"{label} not found", [new ApiError("NotFound", $"{label} not found")]);
+
+    private static ApiResponse<T> Conflict<T>(string code, string message) =>
+        ApiResponse<T>.Failed(StatusCodes.Status409Conflict, message, [new ApiError(code, message)]);
+
+    private static ApiResponse<T> Invalid<T>(string code, string message, string field) =>
+        ApiResponse<T>.Failed(StatusCodes.Status400BadRequest, message, [new ApiError(code, message, field)]);
+
+    private static ApiResponse<T> Unavailable<T>(string message) =>
+        ApiResponse<T>.Failed(StatusCodes.Status503ServiceUnavailable, message, [new ApiError("Unavailable", message)]);
+}

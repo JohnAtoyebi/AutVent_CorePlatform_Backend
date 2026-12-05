@@ -103,4 +103,22 @@ public class NotificationController(INotificationService notificationService) : 
         var response = await notificationService.DeleteAsync(CurrentUserId, storeId, id, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
+
+    [HttpGet("preferences")]
+    [ProducesResponseType(typeof(ApiResponse<NotificationPreferenceResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetPreferences(CancellationToken cancellationToken)
+    {
+        var response = await notificationService.GetPreferencesAsync(CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPut("preferences")]
+    [ProducesResponseType(typeof(ApiResponse<NotificationPreferenceResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdatePreferences(
+        [FromBody] UpdateNotificationPreferenceRequest request,
+        CancellationToken cancellationToken)
+    {
+        var response = await notificationService.UpdatePreferencesAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
 }

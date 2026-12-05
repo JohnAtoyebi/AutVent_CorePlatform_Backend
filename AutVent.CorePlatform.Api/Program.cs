@@ -9,8 +9,10 @@ using AutVent.CorePlatform.Api.Services;
 using AutVent.CorePlatform.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
@@ -19,14 +21,43 @@ var builder = WebApplication.CreateBuilder(args);
 var jwtSettings = builder.Configuration.GetSection("Jwt").Get<JwtOptions>()
     ?? throw new InvalidOperationException("JWT settings are missing.");
 
+// A weak or placeholder signing key lets anyone mint valid tokens (including admin
+// ones). Refuse to boot with one anywhere but local development.
+if (!builder.Environment.IsDevelopment())
+{
+    var jwtKey = jwtSettings.Key ?? string.Empty;
+    var looksPlaceholder = System.Text.RegularExpressions.Regex.IsMatch(
+        jwtKey, "change|your|placeholder|example|secret-key|super", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    if (Encoding.UTF8.GetByteCount(jwtKey) < 32 || looksPlaceholder)
+    {
+        throw new InvalidOperationException(
+            "Jwt:Key must be a random secret of at least 32 bytes (set it via environment/secret store, not appsettings.json).");
+    }
+}
+
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    // Droplet / App Platform reverse proxies are not fixed IPs
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 builder.Services.AddCors(options =>
 {
-    options.AddPolicy("LocalhostPolicy", builder =>
+    options.AddPolicy("AppCors", policy =>
     {
-        builder
-            .WithOrigins("http://localhost:3000")
+        var origins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
+            ??
+            [
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "http://localhost:3001",
+                "http://127.0.0.1:3001"
+            ];
+        policy
+            .WithOrigins(origins)
             .AllowAnyMethod()
             .AllowAnyHeader()
             .AllowCredentials();
@@ -52,18 +83,43 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("PlatformAdminOnly", policy =>
-        policy.RequireRole("BackOfficeAdmin"));
+        policy.RequireAssertion(ctx =>
+            ctx.User.Claims.Any(c =>
+                (c.Type == System.Security.Claims.ClaimTypes.Role || c.Type == "role") &&
+                c.Value.StartsWith("BackOffice", StringComparison.Ordinal))));
 });
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddFixedWindowLimiter("fixed", limiterOptions =>
+    // Per signed-in user, falling back to client IP. A single global window
+    // throttled the whole platform at 100 calls a minute, and every server-side
+    // call arrives from the web app's one IP, so the user id is the real key.
+    options.AddPolicy("fixed", httpContext =>
     {
-        limiterOptions.PermitLimit = 100;
-        limiterOptions.Window = TimeSpan.FromMinutes(1);
-        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiterOptions.QueueLimit = 0;
+        var userId = httpContext.User.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub)?.Value
+            ?? httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var key = userId is not null
+            ? $"user:{userId}"
+            : $"ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = userId is not null ? 600 : 200,
+            Window = TimeSpan.FromMinutes(1),
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = 0
+        });
     });
+    // Per client IP, so one caller brute-forcing credentials can't lock everyone else out.
+    options.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 20,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            }));
 });
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
@@ -127,29 +183,38 @@ var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
 {
-    var businessIndustrySeeder = scope.ServiceProvider.GetRequiredService<BusinessIndustrySeeder>();
-    await businessIndustrySeeder.SeedAsync();
+    if (builder.Configuration.GetValue("Database:MigrateOnStartup", app.Environment.IsDevelopment()))
+    {
+        var db = scope.ServiceProvider.GetRequiredService<AutVent.CorePlatform.Infrastructure.Persistence.CorePlatformDbContext>();
+        await db.Database.MigrateAsync();
+    }
 
-    var storeCategorySeeder = scope.ServiceProvider.GetRequiredService<StoreCategorySeeder>();
-    await storeCategorySeeder.SeedAsync();
+    if (builder.Configuration.GetValue("Database:SeedOnStartup", true))
+    {
+        var businessIndustrySeeder = scope.ServiceProvider.GetRequiredService<BusinessIndustrySeeder>();
+        await businessIndustrySeeder.SeedAsync();
 
-    var productCategorySeeder = scope.ServiceProvider.GetRequiredService<ProductCategorySeeder>();
-    await productCategorySeeder.SeedAsync();
+        var storeCategorySeeder = scope.ServiceProvider.GetRequiredService<StoreCategorySeeder>();
+        await storeCategorySeeder.SeedAsync();
 
-    var staffRangeSeeder = scope.ServiceProvider.GetRequiredService<StaffRangeSeeder>();
-    await staffRangeSeeder.SeedAsync();
+        var productCategorySeeder = scope.ServiceProvider.GetRequiredService<ProductCategorySeeder>();
+        await productCategorySeeder.SeedAsync();
 
-    var roleSeeder = scope.ServiceProvider.GetRequiredService<RoleSeeder>();
-    await roleSeeder.SeedAsync();
+        var staffRangeSeeder = scope.ServiceProvider.GetRequiredService<StaffRangeSeeder>();
+        await staffRangeSeeder.SeedAsync();
 
-    var permissionSeeder = scope.ServiceProvider.GetRequiredService<PermissionSeeder>();
-    await permissionSeeder.SeedAsync();
+        var roleSeeder = scope.ServiceProvider.GetRequiredService<RoleSeeder>();
+        await roleSeeder.SeedAsync();
 
-    var adminUserSeeder = scope.ServiceProvider.GetRequiredService<AdminUserSeeder>();
-    await adminUserSeeder.SeedAsync();
+        var permissionSeeder = scope.ServiceProvider.GetRequiredService<PermissionSeeder>();
+        await permissionSeeder.SeedAsync();
 
-    var subscriptionPlanSeeder = scope.ServiceProvider.GetRequiredService<SubscriptionPlanSeeder>();
-    await subscriptionPlanSeeder.SeedAsync();
+        var adminUserSeeder = scope.ServiceProvider.GetRequiredService<AdminUserSeeder>();
+        await adminUserSeeder.SeedAsync();
+
+        var subscriptionPlanSeeder = scope.ServiceProvider.GetRequiredService<SubscriptionPlanSeeder>();
+        await subscriptionPlanSeeder.SeedAsync();
+    }
 }
 
 if (app.Environment.IsDevelopment())
@@ -158,12 +223,18 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
-app.UseHttpsRedirection();
-app.UseCors("LocalhostPolicy");
-app.UseRateLimiter();
+if (!app.Environment.IsProduction())
+{
+    app.UseHttpsRedirection();
+}
+app.UseCors("AppCors");
 app.UseAuthentication();
+// After authentication so the "fixed" policy can partition by user.
+app.UseRateLimiter();
 app.UseAuthorization();
+app.UseMiddleware<AutVent.CorePlatform.Api.Infrastructure.ActiveAccountMiddleware>();
 
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => true });
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = check => check.Tags.Contains("live") });

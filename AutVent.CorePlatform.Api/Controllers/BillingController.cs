@@ -22,6 +22,20 @@ public sealed class BillingController(IBillingService billingService) : ApiContr
         return StatusCode(result.StatusCode, result);
     }
 
+    /// <summary>Owner redeems a coupon code for extra free-trial days.</summary>
+    [HttpPost("coupons/redeem")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RedeemCoupon(
+        [FromBody] RedeemTrialCouponRequest request,
+        [FromServices] ISubscriptionExtensionService extensions,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await extensions.RedeemCouponAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(result.StatusCode, result);
+    }
+
     [HttpPut("transactions/verify")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -31,7 +45,8 @@ public sealed class BillingController(IBillingService billingService) : ApiContr
         [FromBody] VerifyBillingTransactionRequest request,
         CancellationToken cancellationToken = default)
     {
-        var result = await billingService.VerifyAsync(request, cancellationToken);
+        // Merchants can't mark their own payments as paid: Paystack is asked first.
+        var result = await billingService.ConfirmPaymentAsync(CurrentUserId, request, cancellationToken);
         return StatusCode(result.StatusCode, result);
     }
 

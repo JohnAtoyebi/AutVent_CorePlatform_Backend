@@ -1,10 +1,52 @@
+using System.Globalization;
+using System.Net;
 using AutVent.CorePlatform.Api.Common.Email;
+using AutVent.CorePlatform.Domain.Enums;
 using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Infrastructure.Email;
 
 public static class EmailTemplates
 {
+    /// <summary>The code asked for at sign-in when two-step sign-in is on.</summary>
+    public static EmailMessage SignInCode(
+        string toEmail,
+        string fullName,
+        string code,
+        DateTime expiresAtUtc,
+        IOptions<EmailOptions> options)
+    {
+        var templates = options.Value.Resend.Templates;
+        // Falls back to the verification-code template until a dedicated one exists.
+        var templateAlias = string.IsNullOrWhiteSpace(templates.SignInCode)
+            ? templates.OtpVerification
+            : templates.SignInCode;
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("SignInCode template alias is not configured.");
+        }
+
+        var expiryMinutes = (int)Math.Ceiling((expiresAtUtc - DateTime.UtcNow).TotalMinutes);
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = $"{code} is your AutVent sign-in code",
+            TemplateAlias = templateAlias,
+            Kind = "sign-in-code",
+            ExpiresAtUtc = expiresAtUtc,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = fullName.Split(' ')[0],
+                ["code"] = code,
+                ["otp"] = code,
+                ["expiryMinutes"] = expiryMinutes,
+                ["year"] = expiresAtUtc.Year
+            }
+        };
+    }
+
     public static EmailMessage OtpVerification(
         string toEmail,
         string fullName,
@@ -26,6 +68,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "Verify your email",
             TemplateAlias = templateAlias,
+            Kind = "email-verification",
             ExpiresAtUtc = expiresAtUtc,
             TemplateVariables = new Dictionary<string, object>
             {
@@ -55,6 +98,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "Password Reset Successful",
             TemplateAlias = templateAlias,
+            Kind = "password-reset",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = fullName.Split(' ')[0],
@@ -64,10 +108,18 @@ public static class EmailTemplates
         };
     }
 
+    /// <summary>
+    /// Sent to the owner when they create their workspace: what they signed up for, when the free
+    /// trial ends, and the first few things to do for their kind of organization.
+    /// </summary>
     public static EmailMessage BusinessWelcome(
         string toEmail,
         string fullName,
         string businessName,
+        OrganizationType organizationType,
+        string planName,
+        DateTime trialEndDateUtc,
+        string dashboardLink,
         IOptions<EmailOptions> options)
     {
         var templateAlias = options.Value.Resend.Templates.BusinessWelcome;
@@ -77,18 +129,127 @@ public static class EmailTemplates
             throw new InvalidOperationException("BusinessWelcome template alias is not configured.");
         }
 
+        var trialDays = Math.Max(1, (int)Math.Round((trialEndDateUtc - DateTime.UtcNow).TotalDays));
+        var steps = organizationType switch
+        {
+            OrganizationType.Church => new[]
+            {
+                "Add your members and workers, or import them from a spreadsheet.",
+                "Set up giving so members can give online and get a receipt.",
+                "Schedule your services and events, then take attendance.",
+            },
+            OrganizationType.Ngo => new[]
+            {
+                "Add your volunteers and the people you serve.",
+                "Record donations and track your programme spending.",
+                "Plan your programmes and events, and assign volunteers.",
+            },
+            OrganizationType.Association => new[]
+            {
+                "Add your members, or import them from a spreadsheet.",
+                "Set up dues so members get reminders and receipts.",
+                "Schedule your meetings and post announcements.",
+            },
+            _ => new[]
+            {
+                "Finish setting up your workspace details.",
+                "Invite your team and choose what each person can see.",
+                "Turn on the modules that match how you work.",
+            },
+        };
+
         return new EmailMessage
         {
             To = toEmail,
-            Subject = "Welcome to AutVent!",
+            Subject = "Welcome to AutVent",
             TemplateAlias = templateAlias,
+            Kind = "business-welcome",
             TemplateVariables = new Dictionary<string, object>
             {
-                ["fullName"] = fullName.Split(' ')[0],
-                ["businessName"] = businessName,
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["businessName"] = Encode(businessName),
+                ["planName"] = Encode(planName),
+                ["trialDays"] = trialDays,
+                ["trialEndDate"] = Encode(FormatDate(trialEndDateUtc)),
+                ["stepsHtml"] = StepsHtml(steps),
+                ["dashboardLink"] = Encode(dashboardLink),
                 ["year"] = DateTime.UtcNow.Year
             }
         };
+    }
+
+    /// <summary>
+    /// Tells the owner their free trial or paid plan now runs longer, whether an admin extended it
+    /// or they redeemed a code.
+    /// </summary>
+    public static EmailMessage SubscriptionExtended(
+        string toEmail,
+        string fullName,
+        string businessName,
+        bool isTrial,
+        string planName,
+        int daysAdded,
+        DateTime newEndDateUtc,
+        string? note,
+        string? couponCode,
+        string billingLink,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.SubscriptionExtended;
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("SubscriptionExtended template alias is not configured.");
+        }
+
+        var heading = isTrial ? "Your free trial has been extended" : "Your plan has been extended";
+        var what = isTrial ? $"free trial of the {planName} plan" : $"{planName} plan";
+        var daysText = daysAdded == 1 ? "1 more day" : $"{daysAdded:N0} more days";
+        var intro = couponCode is not null
+            ? $"Your code {couponCode} worked. {businessName} now has {daysText} on its {what}."
+            : $"Good news: we've given {businessName} {daysText} on its {what}.";
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = heading,
+            TemplateAlias = templateAlias,
+            Kind = "subscription-extended",
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["businessName"] = Encode(businessName),
+                ["heading"] = Encode(heading),
+                ["introLine"] = Encode(intro),
+                ["planName"] = Encode(planName),
+                ["daysAdded"] = Encode(daysText),
+                ["newEndDate"] = Encode(FormatDate(newEndDateUtc)),
+                ["noteHtml"] = string.IsNullOrWhiteSpace(note)
+                    ? string.Empty
+                    : "<p class=\"av-body\" style=\"margin:20px 0 0 0;padding:14px 16px;background:#F8FAFC;border-left:3px solid #2563EB;border-radius:6px;font-family:'Inter', Arial, Helvetica, sans-serif;font-size:15px;line-height:24px;color:#334155\">"
+                      + Encode(note.Trim()) + "</p>",
+                ["billingLink"] = Encode(billingLink),
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
+    private static string Encode(string value) => WebUtility.HtmlEncode(value);
+
+    /// <summary>"Friday, 3 January 2027" in West Africa Time.</summary>
+    private static string FormatDate(DateTime utc) =>
+        DateTime.SpecifyKind(utc, DateTimeKind.Utc).AddHours(1).ToString("dddd, d MMMM yyyy", CultureInfo.InvariantCulture);
+
+    private static string StepsHtml(IEnumerable<string> steps)
+    {
+        var rows = steps.Select((step, i) =>
+            "<tr><td valign=\"top\" style=\"padding:8px 12px 8px 0;width:28px\">"
+            + "<span style=\"display:inline-block;width:24px;height:24px;border-radius:12px;background:#EFF6FF;color:#2563EB;font-family:'Inter', Arial, Helvetica, sans-serif;font-size:13px;font-weight:600;line-height:24px;text-align:center\">"
+            + (i + 1) + "</span></td>"
+            + "<td style=\"padding:8px 0;font-family:'Inter', Arial, Helvetica, sans-serif;font-size:15px;line-height:24px;color:#334155\">"
+            + Encode(step) + "</td></tr>");
+        return "<table width=\"100%\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\"><tbody>"
+               + string.Concat(rows) + "</tbody></table>";
     }
 
     public static EmailMessage ForgotPassword(
@@ -110,12 +271,138 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "Reset your password",
             TemplateAlias = templateAlias,
+            Kind = "forgot-password",
             ExpiresAtUtc = expiresAtUtc,
             TemplateVariables = new Dictionary<string, object>
             {
-                ["fullName"] = fullName.Split(' ')[0],
+                ["fullName"] = FirstNameOrFallback(fullName),
                 ["resetLink"] = resetLink,
+                ["expiresIn"] = DescribeExpiry(expiresAtUtc),
                 ["year"] = expiresAtUtc.Year
+            }
+        };
+    }
+
+    public static EmailMessage StaffInvite(
+        string toEmail,
+        string fullName,
+        string organizationName,
+        string inviteLink,
+        DateTime expiresAtUtc,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.StaffInvite;
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("StaffInvite template alias is not configured.");
+        }
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = $"You're invited to join {organizationName} on AutVent",
+            TemplateAlias = templateAlias,
+            Kind = "staff-invite",
+            ExpiresAtUtc = expiresAtUtc,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = FirstNameOrFallback(fullName),
+                ["organizationName"] = organizationName,
+                ["inviteLink"] = inviteLink,
+                ["expiresIn"] = DescribeExpiry(expiresAtUtc),
+                ["year"] = expiresAtUtc.Year
+            }
+        };
+    }
+
+    /// <summary>First word of the name, or "there" so greetings never render as "Hi ,".</summary>
+    private static string FirstNameOrFallback(string? fullName)
+    {
+        var first = fullName?.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        return string.IsNullOrWhiteSpace(first) || first.Contains('@') ? "there" : first;
+    }
+
+    /// <summary>Human-readable time left, e.g. "30 minutes" or "7 days", for "This link expires in …".</summary>
+    private static string DescribeExpiry(DateTime expiresAtUtc)
+    {
+        var left = expiresAtUtc - DateTime.UtcNow;
+        if (left.TotalHours >= 23.5)
+        {
+            var days = (int)Math.Round(left.TotalDays);
+            return days == 1 ? "1 day" : $"{days} days";
+        }
+        if (left.TotalMinutes >= 59.5)
+        {
+            var hours = (int)Math.Round(left.TotalHours);
+            return hours == 1 ? "1 hour" : $"{hours} hours";
+        }
+        var minutes = Math.Max(1, (int)Math.Round(left.TotalMinutes));
+        return minutes == 1 ? "1 minute" : $"{minutes} minutes";
+    }
+
+    public static EmailMessage MerchantCredentials(
+        string toEmail,
+        string fullName,
+        string businessName,
+        string temporaryPassword,
+        string loginLink,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.MerchantCredentials;
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("MerchantCredentials template alias is not configured.");
+        }
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = "Your AutVent merchant account is ready",
+            TemplateAlias = templateAlias,
+            Kind = "merchant-credentials",
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = fullName.Split(' ')[0],
+                ["businessName"] = businessName,
+                ["emailAddress"] = toEmail,
+                ["temporaryPassword"] = temporaryPassword,
+                ["loginLink"] = loginLink,
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
+    public static EmailMessage OperatorInvite(
+        string toEmail,
+        string fullName,
+        string roleName,
+        string temporaryPassword,
+        string loginLink,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.OperatorInvite;
+
+        if (string.IsNullOrWhiteSpace(templateAlias))
+        {
+            throw new InvalidOperationException("OperatorInvite template alias is not configured.");
+        }
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = "You're invited to AutVent Admin",
+            TemplateAlias = templateAlias,
+            Kind = "operator-invite",
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = fullName.Split(' ')[0],
+                ["roleName"] = roleName,
+                ["emailAddress"] = toEmail,
+                ["temporaryPassword"] = temporaryPassword,
+                ["loginLink"] = loginLink,
+                ["year"] = DateTime.UtcNow.Year
             }
         };
     }
@@ -139,6 +426,7 @@ public static class EmailTemplates
             To = supportEmail,
             Subject = $"Support Request from {fullName}",
             TemplateAlias = templateAlias,
+            Kind = "contact-support",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = fullName,
@@ -167,6 +455,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = "You're on the waitlist!",
             TemplateAlias = templateAlias,
+            Kind = "waitlist-confirmation",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["fullName"] = fullName.Split(' ')[0],
@@ -197,6 +486,7 @@ public static class EmailTemplates
             To = toEmail,
             Subject = $"Invoice {invoiceNumber} - Payment",
             TemplateAlias = templateAlias,
+            Kind = "invoice",
             TemplateVariables = new Dictionary<string, object>
             {
                 ["customerName"] = customerName,

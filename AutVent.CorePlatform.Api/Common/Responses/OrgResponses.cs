@@ -1,0 +1,179 @@
+using AutVent.CorePlatform.Domain.Enums;
+
+namespace AutVent.CorePlatform.Api.Common.Responses;
+
+public sealed class OrgPersonResponse
+{
+    public long Id { get; init; }
+    public long BusinessId { get; init; }
+    public string FullName { get; init; } = string.Empty;
+    public string? Email { get; init; }
+    public string? Phone { get; init; }
+    public OrgPersonRole Role { get; init; }
+    public OrgRecordStatus Status { get; init; }
+    public OrgMembershipStatus? MembershipStatus { get; init; }
+    public string? Tags { get; init; }
+    public string? Notes { get; init; }
+    public string? Title { get; init; }
+    public string? Occupation { get; init; }
+    public string? Address { get; init; }
+    public DateTime? DateOfBirth { get; init; }
+    public DateTime DateCreated { get; init; }
+}
+
+/// <summary>What happened to each row of an uploaded people spreadsheet.</summary>
+public sealed class OrgPeopleImportResponse
+{
+    public int Added { get; init; }
+
+    /// <summary>Rows whose email was already on the list (or earlier in the same file).</summary>
+    public int Skipped { get; init; }
+
+    /// <summary>Rows that weren't added, with the spreadsheet row number and why.</summary>
+    public IReadOnlyList<OrgPeopleImportProblem> Problems { get; init; } = [];
+}
+
+public sealed class OrgPeopleImportProblem
+{
+    public int Row { get; init; }
+    public string Message { get; init; } = string.Empty;
+}
+
+public sealed class OrgUnitResponse
+{
+    public long Id { get; init; }
+    public long BusinessId { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public OrgUnitKind Kind { get; init; }
+    public string? Description { get; init; }
+    public OrgRecordStatus Status { get; init; }
+    public int MemberCount { get; init; }
+    public DateTime DateCreated { get; init; }
+}
+
+public sealed class OrgEventResponse
+{
+    public long Id { get; init; }
+    public long BusinessId { get; init; }
+    public string Title { get; init; } = string.Empty;
+    public OrgEventKind Kind { get; init; }
+    public DateTime StartsAtUtc { get; init; }
+    public DateTime? EndsAtUtc { get; init; }
+    public string? Location { get; init; }
+    public OrgEventStatus Status { get; init; }
+    public string? Notes { get; init; }
+    public string? MeetingUrl { get; init; }
+    public IReadOnlyList<long> RecipientPersonIds { get; init; } = [];
+
+    /// <summary>When the "new event" email is due, if it hasn't gone yet.</summary>
+    public DateTime? NoticeAtUtc { get; init; }
+    public int AttendanceCount { get; init; }
+    public int AssignmentCount { get; init; }
+    public DateTime DateCreated { get; init; }
+}
+
+public sealed class OrgAttendanceResponse
+{
+    public long Id { get; init; }
+    public long EventId { get; init; }
+    public long PersonId { get; init; }
+    public string PersonName { get; init; } = string.Empty;
+    public bool Present { get; init; }
+    public string? Notes { get; init; }
+    public DateTime DateCreated { get; init; }
+}
+
+public sealed class OrgEventAssignmentResponse
+{
+    public long Id { get; init; }
+    public long EventId { get; init; }
+    public string EventTitle { get; init; } = string.Empty;
+    public long PersonId { get; init; }
+    public string PersonName { get; init; } = string.Empty;
+    public string? Duty { get; init; }
+    public string? Notes { get; init; }
+    public DateTime DateCreated { get; init; }
+}
+
+public sealed class OrgUnitMembershipResponse
+{
+    public long Id { get; init; }
+    public long UnitId { get; init; }
+    public string UnitName { get; init; } = string.Empty;
+    public long PersonId { get; init; }
+    public string PersonName { get; init; } = string.Empty;
+    public string? RoleLabel { get; init; }
+    public string? Notes { get; init; }
+    public DateTime DateCreated { get; init; }
+}
+
+public sealed class OrgLedgerEntryResponse
+{
+    public long Id { get; init; }
+    public long BusinessId { get; init; }
+    public OrgLedgerEntryType EntryType { get; init; }
+    public decimal Amount { get; init; }
+    public string Currency { get; init; } = string.Empty;
+    public DateTime OccurredAtUtc { get; init; }
+    public long? PersonId { get; init; }
+    public string? PersonName { get; init; }
+    public long? EventId { get; init; }
+    public string? EventTitle { get; init; }
+    public long? UnitId { get; init; }
+    public string? UnitName { get; init; }
+    public string? Reference { get; init; }
+    public string? Notes { get; init; }
+    public OrgLedgerEntryStatus Status { get; init; }
+    public DateTime DateCreated { get; init; }
+}
+
+public sealed class OrgProjectResponse
+{
+    public long Id { get; init; }
+    public long BusinessId { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public OrgProjectStatus Status { get; init; }
+    public long? UnitId { get; init; }
+    public string? UnitName { get; init; }
+    public DateTime? StartDateUtc { get; init; }
+    public DateTime? EndDateUtc { get; init; }
+    public DateTime DateCreated { get; init; }
+}
+
+public sealed class OrgAnnouncementResponse
+{
+    public long Id { get; init; }
+    public long BusinessId { get; init; }
+    public string Title { get; init; } = string.Empty;
+    public string Body { get; init; } = string.Empty;
+    public DateTime PublishedAtUtc { get; init; }
+    public OrgAnnouncementStatus Status { get; init; }
+
+    /// <summary>When the email to members is due, if it hasn't gone yet.</summary>
+    public DateTime? EmailAtUtc { get; init; }
+    public OrgAnnouncementCategory Category { get; init; }
+    public long? RecipientUnitId { get; init; }
+    public IReadOnlyList<long> RecipientPersonIds { get; init; } = [];
+    public DateTime DateCreated { get; init; }
+}
+
+public sealed class OrgMetricsResponse
+{
+    public string OrganizationType { get; init; } = string.Empty;
+    public int PeopleCount { get; init; }
+    public int MembersCount { get; init; }
+    public int VolunteersCount { get; init; }
+    public int BeneficiariesCount { get; init; }
+    public int ClientsCount { get; init; }
+    public int StudentsCount { get; init; }
+    public int StaffCount { get; init; }
+    public int UnitsCount { get; init; }
+    public int EventsCount { get; init; }
+    public int ProjectsCount { get; init; }
+    public int AnnouncementsCount { get; init; }
+    public decimal IncomeTotal { get; init; }
+    public decimal ExpenseTotal { get; init; }
+    public decimal NetTotal { get; init; }
+    public string Currency { get; init; } = "NGN";
+}

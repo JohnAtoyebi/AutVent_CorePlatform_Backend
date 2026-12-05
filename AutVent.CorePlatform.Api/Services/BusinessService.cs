@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
@@ -10,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext) : IBusinessService
+public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IOptions<AppOptions> appOptions, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext, ILogger<BusinessService> logger) : IBusinessService
 {
     private const string SystemActor = "system";
 
@@ -49,31 +50,66 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 [new ApiError("DuplicateBusiness", "Business already exists for this user", nameof(request.Name))]);
         }
 
-        var industry = await unitOfWork.Query<BusinessIndustry>()
-            .FirstOrDefaultAsync(x => x.Id == request.IndustryId, cancellationToken);
+        var organizationType = request.OrganizationType ?? OrganizationType.Business;
 
-        if (industry == null)
+        BusinessIndustry? industry = null;
+        if (request.IndustryId is > 0)
         {
-            return ApiResponse<CreateBusinessResponse>.Failed(
-                StatusCodes.Status409Conflict,
-                "Industry does not exists",
-                [new ApiError("InvalidIndustry", "Industry does not exists", nameof(request.IndustryId))]);
+            industry = await unitOfWork.Query<BusinessIndustry>()
+                .FirstOrDefaultAsync(x => x.Id == request.IndustryId.Value, cancellationToken);
+            if (industry is null)
+            {
+                return ApiResponse<CreateBusinessResponse>.Failed(
+                    StatusCodes.Status400BadRequest,
+                    "Industry does not exist",
+                    [new ApiError("InvalidIndustry", "Industry does not exist", nameof(request.IndustryId))]);
+            }
+        }
+        else
+        {
+            industry = await unitOfWork.Query<BusinessIndustry>()
+                .OrderBy(x => x.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (industry is null)
+            {
+                return ApiResponse<CreateBusinessResponse>.Failed(
+                    StatusCodes.Status500InternalServerError,
+                    "No industries are configured",
+                    [new ApiError("MissingIndustries", "Seed business industries before creating an organization", nameof(request.IndustryId))]);
+            }
         }
 
-        var staffRange = await unitOfWork.Query<StaffRange>()
-            .FirstOrDefaultAsync(x => x.Id == request.StaffRangeId, cancellationToken);
-
-        if (staffRange is null)
+        StaffRange? staffRange = null;
+        if (request.StaffRangeId is > 0)
         {
-            return ApiResponse<CreateBusinessResponse>.Failed(
-                StatusCodes.Status400BadRequest,
-                "Invalid staff range",
-                [new ApiError("InvalidStaffRange", "Staff range not found", nameof(request.StaffRangeId))]);
+            staffRange = await unitOfWork.Query<StaffRange>()
+                .FirstOrDefaultAsync(x => x.Id == request.StaffRangeId.Value, cancellationToken);
+            if (staffRange is null)
+            {
+                return ApiResponse<CreateBusinessResponse>.Failed(
+                    StatusCodes.Status400BadRequest,
+                    "Invalid staff range",
+                    [new ApiError("InvalidStaffRange", "Staff range not found", nameof(request.StaffRangeId))]);
+            }
+        }
+        else
+        {
+            staffRange = await unitOfWork.Query<StaffRange>()
+                .OrderBy(x => x.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (staffRange is null)
+            {
+                return ApiResponse<CreateBusinessResponse>.Failed(
+                    StatusCodes.Status500InternalServerError,
+                    "No staff ranges are configured",
+                    [new ApiError("MissingStaffRanges", "Seed staff ranges before creating an organization", nameof(request.StaffRangeId))]);
+            }
         }
 
         var business = new Business
         {
             BusinessName = businessName,
+            OrganizationType = organizationType,
             LogoUrl = request.LogoUrl?.Trim(),
             Email = request.Email?.Trim().ToLowerInvariant(),
             PhoneNumber = request.PhoneNumber?.Trim(),
@@ -82,6 +118,10 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             City = request.City?.Trim(),
             State = request.State?.Trim(),
             Country = request.Country?.Trim(),
+            // null keeps the type's defaults; otherwise only what the owner picked.
+            EnabledModulesJson = request.EnabledModules is null
+                ? null
+                : BusinessModulesJson.Serialize(request.EnabledModules),
             StaffRangeId = staffRange.Id,
             UserId = user.Id,
             BusinessIndustry = industry,
@@ -92,12 +132,38 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
 
         await unitOfWork.CreateAsync(business, cancellationToken);
 
-        await emailProvider.SendAsync(
-            EmailTemplates.BusinessWelcome(user.EmailAddress, user.FullName, businessName, emailOptions),
-            cancellationToken);
+        var ownerRole = await unitOfWork.Query<Role>()
+            .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner" && x.BusinessId == null, cancellationToken);
+        if (ownerRole is not null)
+        {
+            // Someone who joined another workspace as a member and now sets up their own.
+            if (user.RoleId != ownerRole.Id)
+            {
+                user.RoleId = ownerRole.Id;
+                user.DateUpdated = now;
+                user.UpdatedBy = SystemActor;
+                unitOfWork.Update(user);
+            }
+
+            await unitOfWork.CreateAsync(new Staff
+            {
+                FullName = user.FullName.Trim(),
+                EmailAddress = user.EmailAddress.Trim().ToLowerInvariant(),
+                PhoneNumber = user.PhoneNumber?.Trim(),
+                Business = business,
+                RoleId = ownerRole.Id,
+                UserId = user.Id,
+                HasAccessToAllStores = true,
+                InviteStatus = "Accepted",
+                Notes = "Business owner",
+                IsActive = true,
+                CreatedBy = SystemActor,
+                DateCreated = now
+            }, cancellationToken);
+        }
 
         var starterPlan = await unitOfWork.Query<SubscriptionPlanDefinition>()
-            .FirstAsync(x => x.Plan == SubscriptionPlan.Starter, cancellationToken);
+            .FirstAsync(x => x.Plan == nameof(SubscriptionPlan.Starter), cancellationToken);
 
         var subscription = new BusinessSubscription
         {
@@ -138,12 +204,42 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             },
             cancellationToken);
 
+        // After everything is saved, so the email can quote the real trial end date and a send
+        // failure can never undo the signup.
+        try
+        {
+            var dashboardLink = (appOptions.Value.FrontendBaseUrl ?? string.Empty).TrimEnd('/') + "/dashboard";
+            await emailProvider.SendAsync(
+                EmailTemplates.BusinessWelcome(
+                    user.EmailAddress,
+                    user.FullName,
+                    businessName,
+                    organizationType,
+                    starterPlan.Name,
+                    subscription.TrialEndDate,
+                    dashboardLink,
+                    emailOptions),
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Welcome email for business {BusinessId} could not be sent.", business.Id);
+        }
+
         var response = MapToResponse(business, industry.Name, staffRange.Name);
-        return ApiResponse<CreateBusinessResponse>.Created(response, "Business created successfully");
+        return ApiResponse<CreateBusinessResponse>.Created(response, "Organization created successfully");
     }
 
     public async Task<ApiResponse<CreateBusinessResponse>> GetByIdAsync(long id, CancellationToken cancellationToken = default)
     {
+        if (!accessContext.IsPlatformAdmin)
+        {
+            return ApiResponse<CreateBusinessResponse>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Platform admin access required",
+                [new ApiError("Forbidden", "Only platform admins can look up businesses by id", nameof(id))]);
+        }
+
         var business = await unitOfWork.Query<Business>()
             .Include(x => x.BusinessIndustry)
             .Include(x => x.StaffRange)
@@ -205,6 +301,9 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
 
         if (request.Name is not null)
             business.BusinessName = request.Name.Trim();
+
+        if (request.OrganizationType.HasValue)
+            business.OrganizationType = request.OrganizationType.Value;
 
         if (request.IndustryId.HasValue)
         {
@@ -282,6 +381,14 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
 
     public async Task<ApiResponse<PagedResponse<CreateBusinessResponse>>> GetAllAsync(PagedQueryRequest request, CancellationToken cancellationToken = default)
     {
+        if (!accessContext.IsPlatformAdmin)
+        {
+            return ApiResponse<PagedResponse<CreateBusinessResponse>>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Platform admin access required",
+                [new ApiError("Forbidden", "Only platform admins can list all businesses", null)]);
+        }
+
         var pageNumber = Math.Max(1, request.PageNumber);
         var pageSize = Math.Clamp(request.PageSize, 1, 100);
 
@@ -333,6 +440,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             {
                 BusinessId = x.Id,
                 Name = x.BusinessName,
+                OrganizationType = x.OrganizationType,
                 Industry = x.BusinessIndustry.Name,
                 StaffRange = x.StaffRange.Name,
                 LogoUrl = x.LogoUrl,
@@ -344,6 +452,9 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 State = x.State,
                 Country = x.Country,
                 IsActive = x.IsActive,
+                DateSuspended = x.DateSuspended,
+                EnabledModules = BusinessModulesJson.Deserialize(x.EnabledModulesJson),
+                AccessForce = x.AccessForce,
                 Owner = new UserProfileResponse
                 {
                     Id = x.User.Id,
@@ -353,7 +464,8 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                     ReferralCode = x.User.ReferralCode,
                     IsActive = x.User.IsActive,
                     ProfilePhotoUrl = x.User.ProfilePhotoUrl,
-                    MemberSince = x.User.DateCreated
+                    MemberSince = x.User.DateCreated,
+                    DateSuspended = x.User.DateSuspended
                 }
             })
             .ToListAsync(cancellationToken);
@@ -376,6 +488,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
         {
             BusinessId = business.Id,
             Name = business.BusinessName,
+            OrganizationType = business.OrganizationType,
             Industry = business.BusinessIndustry.Name,
             StaffRange = business.StaffRange.Name,
             LogoUrl = business.LogoUrl,
@@ -387,6 +500,9 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             State = business.State,
             Country = business.Country,
             IsActive = business.IsActive,
+            DateSuspended = business.DateSuspended,
+            EnabledModules = BusinessModulesJson.Deserialize(business.EnabledModulesJson),
+            AccessForce = business.AccessForce,
             Owner = business.User is null ? null : new UserProfileResponse
             {
                 Id = business.User.Id,
@@ -396,7 +512,8 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 ReferralCode = business.User.ReferralCode,
                 IsActive = business.User.IsActive,
                 ProfilePhotoUrl = business.User.ProfilePhotoUrl,
-                MemberSince = business.User.DateCreated
+                MemberSince = business.User.DateCreated,
+                DateSuspended = business.User.DateSuspended
             }
         };
     }
@@ -405,6 +522,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
     {
         BusinessId = business.Id,
         Name = business.BusinessName,
+        OrganizationType = business.OrganizationType,
         Industry = industry,
         StaffRange = staffRange,
         LogoUrl = business.LogoUrl,
@@ -414,6 +532,10 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
         Address = business.Address,
         City = business.City,
         State = business.State,
-        Country = business.Country
+        Country = business.Country,
+        IsActive = business.IsActive,
+        DateSuspended = business.DateSuspended,
+        EnabledModules = BusinessModulesJson.Deserialize(business.EnabledModulesJson),
+        AccessForce = business.AccessForce
     };
 }

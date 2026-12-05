@@ -1,4 +1,4 @@
-﻿namespace AutVent.CorePlatform.Domain.Entities;
+namespace AutVent.CorePlatform.Domain.Entities;
 
 public class User : BaseEntity
 {
@@ -11,4 +11,8 @@ public class User : BaseEntity
     public string? ProfilePhotoUrl { get; set; }
     public long? RoleId { get; set; }
     public virtual Role? Role { get; set; }
+    /// <summary>UTC time the user was suspended; null when active.</summary>
+    public DateTime? DateSuspended { get; set; }
+    /// <summary>When on, signing in also needs a code emailed to the user. On by default.</summary>
+    public bool TwoFactorEnabled { get; set; } = true;
 }

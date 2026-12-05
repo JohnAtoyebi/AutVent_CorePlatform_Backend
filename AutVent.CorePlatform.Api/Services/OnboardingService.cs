@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IJwtTokenService jwtTokenService, IAuditLogService auditLogService, INotificationService notificationService) : IOnboardingService
+public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IJwtTokenService jwtTokenService, IAuditLogService auditLogService, INotificationService notificationService, IConfiguration configuration) : IOnboardingService
 {
     private const string SystemActor = "system";
 
@@ -67,7 +67,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
         }
 
         var ownerRole = await unitOfWork.Query<Role>()
-            .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner", cancellationToken);
+            .FirstOrDefaultAsync(x => x.Name.ToLower() == "owner" && x.BusinessId == null, cancellationToken);
 
         var user = new User
         {
@@ -98,7 +98,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
             await unitOfWork.CreateAsync(referralRecord, cancellationToken);
         }
 
-        var otp = await CreateAndTrackOtpAsync(normalizedEmail, cancellationToken);
+        var (otp, plainCode) = await CreateAndTrackOtpAsync(normalizedEmail, cancellationToken);
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -122,7 +122,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
             cancellationToken);
 
         await emailProvider.SendAsync(
-            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, otp.Code, otp.DateExpired, emailOptions),
+            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, plainCode, otp.DateExpired, emailOptions),
             cancellationToken);
 
         var response = new RegisterUserResponse
@@ -143,25 +143,60 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
     {
         var normalizedEmail = request.EmailAddress.Trim().ToLowerInvariant();
         var now = DateTime.UtcNow;
+        const int maxAttempts = 5;
 
         var user = await unitOfWork.Query<User>()
             .FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == normalizedEmail, cancellationToken);
 
+        // Avoid email enumeration — same message whether user exists or not.
         if (user is null)
         {
             return ApiResponse<VerifyOtpResponse>.Failed(
-                StatusCodes.Status404NotFound,
-                "User not found",
-                [new ApiError("UserNotFound", "No user found for this email", nameof(request.EmailAddress))]);
+                StatusCodes.Status400BadRequest,
+                "Invalid OTP",
+                [new ApiError("InvalidOtp", "OTP is invalid", nameof(request.Code))]);
         }
 
         var otp = await unitOfWork.Query<Otp>()
-            .Where(x => x.EmailAddress.ToLower() == normalizedEmail && x.Code == request.Code)
+            .Where(x => x.EmailAddress.ToLower() == normalizedEmail && !x.IsExpired)
             .OrderByDescending(x => x.Id)
             .FirstOrDefaultAsync(cancellationToken);
 
         if (otp is null)
         {
+            return ApiResponse<VerifyOtpResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "Invalid OTP",
+                [new ApiError("InvalidOtp", "OTP is invalid", nameof(request.Code))]);
+        }
+
+        if (otp.FailedAttempts >= maxAttempts)
+        {
+            otp.IsExpired = true;
+            otp.DateUpdated = now;
+            otp.UpdatedBy = SystemActor;
+            unitOfWork.Update(otp);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+            return ApiResponse<VerifyOtpResponse>.Failed(
+                StatusCodes.Status429TooManyRequests,
+                "Too many invalid attempts. Request a new OTP.",
+                [new ApiError("OtpLocked", "OTP locked after too many attempts", nameof(request.Code))]);
+        }
+
+        var presented = SecretHasher.Hmac(request.Code.Trim(), OtpPepper());
+        if (!SecretHasher.Equals(otp.Code, presented) && !SecretHasher.Equals(otp.Code, request.Code.Trim()))
+        {
+            otp.FailedAttempts += 1;
+            otp.DateUpdated = now;
+            otp.UpdatedBy = SystemActor;
+            if (otp.FailedAttempts >= maxAttempts)
+            {
+                otp.IsExpired = true;
+            }
+            unitOfWork.Update(otp);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
             return ApiResponse<VerifyOtpResponse>.Failed(
                 StatusCodes.Status400BadRequest,
                 "Invalid OTP",
@@ -202,7 +237,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
         var refreshToken = new RefreshToken
         {
             UserId = user.Id,
-            Token = rawRefreshToken,
+            Token = SecretHasher.Sha256(rawRefreshToken),
             DateExpired = refreshExpiresAt,
             IsUsed = false,
             IsRevoked = false,
@@ -230,31 +265,42 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
     public async Task<ApiResponse<ResendOtpResponse>> ResendOtpAsync(ResendOtpRequest request, CancellationToken cancellationToken = default)
     {
         var normalizedEmail = request.EmailAddress.Trim().ToLowerInvariant();
+        var now = DateTime.UtcNow;
+        const int resendCooldownSeconds = 60;
+
+        var genericOk = new ResendOtpResponse
+        {
+            EmailAddress = normalizedEmail,
+            ExpiresAtUtc = now.AddMinutes(10)
+        };
 
         var user = await unitOfWork.Query<User>()
             .FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == normalizedEmail, cancellationToken);
 
-        if (user is null)
+        // Same response whether or not the email exists / is already verified.
+        if (user is null || user.IsEmailVerified)
         {
-            return ApiResponse<ResendOtpResponse>.Failed(
-                StatusCodes.Status404NotFound,
-                "User not found",
-                [new ApiError("UserNotFound", "No user found for this email", nameof(request.EmailAddress))]);
+            return ApiResponse<ResendOtpResponse>.Ok(genericOk, "If an account needs verification, a new OTP has been sent.");
         }
 
-        if (user.IsActive)
+        var latest = await unitOfWork.Query<Otp>()
+            .Where(x => x.EmailAddress.ToLower() == normalizedEmail)
+            .OrderByDescending(x => x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (latest is not null && latest.DateCreated.AddSeconds(resendCooldownSeconds) > now)
         {
             return ApiResponse<ResendOtpResponse>.Failed(
-                StatusCodes.Status409Conflict,
-                "User already verified",
-                [new ApiError("AlreadyVerified", "Email is already verified", nameof(request.EmailAddress))]);
+                StatusCodes.Status429TooManyRequests,
+                "Please wait before requesting another OTP",
+                [new ApiError("OtpCooldown", $"Wait {resendCooldownSeconds} seconds between OTP requests", nameof(request.EmailAddress))]);
         }
 
-        var otp = await CreateAndTrackOtpAsync(normalizedEmail, cancellationToken);
+        var (otp, plainCode) = await CreateAndTrackOtpAsync(normalizedEmail, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await emailProvider.SendAsync(
-            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, otp.Code, otp.DateExpired, emailOptions),
+            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, plainCode, otp.DateExpired, emailOptions),
             cancellationToken);
 
         var response = new ResendOtpResponse
@@ -263,10 +309,10 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
             ExpiresAtUtc = otp.DateExpired
         };
 
-        return ApiResponse<ResendOtpResponse>.Ok(response, "OTP resent successfully");
+        return ApiResponse<ResendOtpResponse>.Ok(response, "If an account needs verification, a new OTP has been sent.");
     }
 
-    private async Task<Otp> CreateAndTrackOtpAsync(string normalizedEmail, CancellationToken cancellationToken)
+    private async Task<(Otp Otp, string PlainCode)> CreateAndTrackOtpAsync(string normalizedEmail, CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
 
@@ -282,11 +328,13 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
             unitOfWork.Update(activeOtp);
         }
 
+        var plainCode = GenerateOtpCode();
         var otp = new Otp
         {
-            Code = GenerateOtpCode(),
+            Code = SecretHasher.Hmac(plainCode, OtpPepper()),
             EmailAddress = normalizedEmail,
             IsExpired = false,
+            FailedAttempts = 0,
             DateExpired = now.AddMinutes(10),
             IsActive = true,
             CreatedBy = SystemActor,
@@ -294,10 +342,15 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
         };
 
         await unitOfWork.CreateAsync(otp, cancellationToken);
-        return otp;
+        return (otp, plainCode);
     }
 
-    private static string GenerateOtpCode() => Random.Shared.Next(100000, 1000000).ToString();
+    private string OtpPepper() =>
+        configuration["Jwt:Key"]
+        ?? throw new InvalidOperationException("JWT key is required to protect OTP codes.");
+
+    private static string GenerateOtpCode() =>
+        System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 
     private async Task<string> GenerateUniqueReferralCodeAsync(CancellationToken cancellationToken)
     {

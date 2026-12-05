@@ -1,8 +1,11 @@
-﻿namespace AutVent.CorePlatform.Domain.Entities;
+﻿using AutVent.CorePlatform.Domain.Enums;
+
+namespace AutVent.CorePlatform.Domain.Entities;
 
 public class Business : BaseEntity
 {
     public string BusinessName { get; set; } = string.Empty;
+    public OrganizationType OrganizationType { get; set; } = OrganizationType.Business;
     public string? LogoUrl { get; set; }
     public string? Email { get; set; }
     public string? PhoneNumber { get; set; }
@@ -17,5 +20,13 @@ public class Business : BaseEntity
     public User User { get; set; } = null!;
     public long BusinessIndustryId { get; set; }
     public virtual BusinessIndustry BusinessIndustry { get; set; } = null!;
+    /// <summary>UTC time the business was suspended; null when active.</summary>
+    public DateTime? DateSuspended { get; set; }
+    /// <summary>JSON array of enabled module keys; null means use vertical defaults.</summary>
+    public string? EnabledModulesJson { get; set; }
+    /// <summary>inherit | trial | active | locked — admin access force for the merchant.</summary>
+    public string? AccessForce { get; set; }
+    /// <summary>JSON of which automatic emails go to members (welcome, receipts...); null means defaults.</summary>
+    public string? MemberEmailSettingsJson { get; set; }
     public virtual ICollection<Store> Stores { get; set; } = [];
 }

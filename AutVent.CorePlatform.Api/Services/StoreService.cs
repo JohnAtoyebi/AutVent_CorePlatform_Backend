@@ -250,7 +250,11 @@ public sealed class StoreService(
                 AccountNumber = b.AccountNumber,
                 AccountName = b.AccountName,
                 SortCode = b.SortCode,
-                IsDefault = b.IsDefault
+                UnitId = b.UnitId,
+                EventId = b.EventId,
+                IsDefault = b.IsDefault,
+                IsActive = b.IsActive,
+                BusinessId = b.BusinessId
             })
             .ToListAsync(cancellationToken);
     }

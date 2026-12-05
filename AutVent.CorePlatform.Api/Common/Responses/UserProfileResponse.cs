@@ -8,6 +8,9 @@ public sealed class UserProfileResponse
     public string PhoneNumber { get; init; } = string.Empty;
     public string? ReferralCode { get; init; }
     public bool IsActive { get; init; }
+    public bool IsEmailVerified { get; init; }
     public string? ProfilePhotoUrl { get; init; }
     public DateTimeOffset MemberSince { get; init; }
+    public DateTime? DateSuspended { get; init; }
+    public bool TwoFactorEnabled { get; init; }
 }
