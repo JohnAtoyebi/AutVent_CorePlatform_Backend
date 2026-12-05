@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Services;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
 using AutVent.CorePlatform.Infrastructure.Persistence;
@@ -95,6 +96,15 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
 
                     var requestPath = context.Request.Path.Value ?? string.Empty;
                     if (business.UserId != userId &&
+                        !IsAccountPath(requestPath) &&
+                        await IsOverTeamLimitAsync(unitOfWork, business, userId, ct))
+                    {
+                        await WriteForbiddenAsync(context, "TeamOverPlanLimit",
+                            "This workspace has more team members than its plan allows, so your access is paused. Ask the owner to renew or upgrade the plan.");
+                        return;
+                    }
+
+                    if (business.UserId != userId &&
                         OrgModulesFor(requestPath) is { } needed &&
                         !await RoleAllowsAsync(unitOfWork, userId, business.Id, needed, ct))
                     {
@@ -135,6 +145,31 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
 
     private static bool IsWrite(string method) =>
         !(HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method));
+
+    /// <summary>Signing in and out and the user's own profile, which a paused team member still needs.</summary>
+    private static bool IsAccountPath(string path) =>
+        path.StartsWith("/api/authentication", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/user", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A team member beyond the plan's limit (after a downgrade or an unrenewed plan) loses access until
+    /// there's room again. Nobody is deleted: renewing, upgrading or deactivating someone else brings them back.
+    /// </summary>
+    private static async Task<bool> IsOverTeamLimitAsync(IUnitOfWork unitOfWork, Business business, long userId, CancellationToken ct)
+    {
+        var maxStaff = (await PlanLimits.ForBusinessAsync(unitOfWork, business.Id, ct)).MaxStaff;
+        if (maxStaff is null) return false;
+
+        var withAccess = await PlanLimits.StaffWithAccessAsync(unitOfWork, business, maxStaff.Value, ct);
+        if (withAccess is null) return false;
+
+        var staffId = await unitOfWork.Query<Staff>()
+            .AsNoTracking()
+            .Where(x => x.BusinessId == business.Id && x.UserId == userId && !x.IsDeleted)
+            .Select(x => (long?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        return staffId is null || !withAccess.Contains(staffId.Value);
+    }
 
     private static bool IsLockExempt(string path) =>
         LockExemptPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));

@@ -11,6 +11,9 @@ public sealed class BusinessSubscriptionResponse
     public DateTime TrialEndDate { get; init; }
     public DateTime? PlanStartDate { get; init; }
     public DateTime? PlanEndDate { get; init; }
+    /// <summary>A cheaper plan already paid for that starts when this one ends.</summary>
+    public string? NextPlanName { get; init; }
+    public DateTime? NextPlanStartDate { get; init; }
     public DateTime DateCreated { get; init; }
     public DateTime? DateUpdated { get; init; }
 }
