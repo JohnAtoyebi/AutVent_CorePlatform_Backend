@@ -17,7 +17,8 @@ public sealed class AdminOperatorService(
     IAccessContext accessContext,
     IEmailProvider emailProvider,
     IOptions<EmailOptions> emailOptions,
-    IOptions<AppOptions> appOptions) : IAdminOperatorService
+    IOptions<AppOptions> appOptions,
+    IAdminProtectionService adminProtection) : IAdminOperatorService
 {
     private const string SystemActor = "system";
     private const string DefaultOperatorRoleName = "BackOfficeAdmin";
@@ -236,6 +237,13 @@ public sealed class AdminOperatorService(
                     [new ApiError("InvalidRole", "Role must be a BackOffice* platform role", nameof(request.RoleId))]);
             }
 
+            if (role.Id != user.RoleId && role.Name != AdminAccessService.SuperAdminRoleName)
+            {
+                var blocked = await adminProtection.BlockIfProtectedAsync<AdminOperatorResponse>(
+                    user, "moved off the admin role", cancellationToken);
+                if (blocked is not null) return blocked;
+            }
+
             user.RoleId = role.Id;
             user.Role = role;
         }
@@ -298,6 +306,12 @@ public sealed class AdminOperatorService(
         if (user.IsActive == isActive)
         {
             return ApiResponse<bool>.Ok(true, $"Operator is already {(isActive ? "active" : "inactive")}");
+        }
+
+        if (!isActive)
+        {
+            var blocked = await adminProtection.BlockIfProtectedAsync<bool>(user, "suspended", cancellationToken);
+            if (blocked is not null) return blocked;
         }
 
         user.IsActive = isActive;
