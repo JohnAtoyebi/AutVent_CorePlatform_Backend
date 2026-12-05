@@ -3372,6 +3372,9 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<int?>("MaxStores")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("MaxVirtualAccounts")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("MonthlyPrice")
                         .HasColumnType("decimal(18,2)");
 

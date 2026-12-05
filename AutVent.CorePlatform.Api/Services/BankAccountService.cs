@@ -55,6 +55,9 @@ public sealed class BankAccountService(
         if (!await CanManageAsync(userId, business.Id, cancellationToken))
             return Denied<BankAccountResponse>();
 
+        var limitError = await VirtualAccountLimitErrorAsync(request.SortCode, business.Id, cancellationToken);
+        if (limitError is not null) return limitError;
+
         if (request.UnitId.HasValue && request.EventId.HasValue)
         {
             return ApiResponse<BankAccountResponse>.Failed(
@@ -271,6 +274,19 @@ public sealed class BankAccountService(
     // ── Helpers ────────────────────────────────────────────────────────────────
 
     // The owner's business, or the one the user works in as active staff.
+    /// <summary>Paystack virtual accounts count against the plan; ordinary bank accounts don't.</summary>
+    private async Task<ApiResponse<BankAccountResponse>?> VirtualAccountLimitErrorAsync(string? sortCode, long businessId, CancellationToken ct)
+    {
+        if (sortCode is null || !sortCode.Trim().StartsWith(PlanLimits.VirtualAccountSortCodePrefix, StringComparison.Ordinal)) return null;
+
+        var max = (await PlanLimits.ForBusinessAsync(unitOfWork, businessId, ct)).MaxVirtualAccounts;
+        if (max is null || await PlanLimits.CountVirtualAccountsAsync(unitOfWork, businessId, ct) < max) return null;
+
+        var message = PlanLimits.VirtualAccountLimitMessage(max.Value);
+        return ApiResponse<BankAccountResponse>.Failed(StatusCodes.Status409Conflict, message,
+            [new ApiError("VirtualAccountLimitExceeded", message, "sortCode")]);
+    }
+
     private Task<Business?> ResolveBusinessAsync(long userId, CancellationToken ct) =>
         permissionAccess.ResolveBusinessAsync(userId, ct);
 
