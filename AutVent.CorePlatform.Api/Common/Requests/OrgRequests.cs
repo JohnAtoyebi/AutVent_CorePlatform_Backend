@@ -25,6 +25,18 @@ public sealed class CreateOrgPersonRequest
 
     [MaxLength(2000)]
     public string? Notes { get; init; }
+
+    /// <summary>Their title or position, e.g. "Programme Coordinator" or "Dr.".</summary>
+    [MaxLength(100)]
+    public string? Title { get; init; }
+
+    [MaxLength(150)]
+    public string? Occupation { get; init; }
+
+    [MaxLength(500)]
+    public string? Address { get; init; }
+
+    public DateTime? DateOfBirth { get; init; }
 }
 
 public sealed class UpdateOrgPersonRequest
@@ -49,6 +61,18 @@ public sealed class UpdateOrgPersonRequest
 
     [MaxLength(2000)]
     public string? Notes { get; init; }
+
+    /// <summary>Their title or position, e.g. "Programme Coordinator" or "Dr.".</summary>
+    [MaxLength(100)]
+    public string? Title { get; init; }
+
+    [MaxLength(150)]
+    public string? Occupation { get; init; }
+
+    [MaxLength(500)]
+    public string? Address { get; init; }
+
+    public DateTime? DateOfBirth { get; init; }
 }
 
 public sealed class CreateOrgUnitRequest
@@ -323,6 +347,14 @@ public sealed class CreateOrgAnnouncementRequest
 
     /// <summary>With EmailMembers: send the email at this time instead of now.</summary>
     public DateTime? EmailAtUtc { get; init; }
+
+    public OrgAnnouncementCategory Category { get; init; } = OrgAnnouncementCategory.General;
+
+    /// <summary>Email only the people in this unit (e.g. one programme). Null = everyone.</summary>
+    public long? RecipientUnitId { get; init; }
+
+    /// <summary>Email only these people. Empty = everyone (or the unit above).</summary>
+    public IReadOnlyCollection<long>? RecipientPersonIds { get; init; }
 }
 
 public sealed class UpdateOrgAnnouncementRequest
@@ -342,4 +374,12 @@ public sealed class UpdateOrgAnnouncementRequest
 
     /// <summary>With EmailMembers: send the email at this time instead of now.</summary>
     public DateTime? EmailAtUtc { get; init; }
+
+    public OrgAnnouncementCategory Category { get; init; } = OrgAnnouncementCategory.General;
+
+    /// <summary>Email only the people in this unit (e.g. one programme). Null = everyone.</summary>
+    public long? RecipientUnitId { get; init; }
+
+    /// <summary>Email only these people. Empty = everyone (or the unit above).</summary>
+    public IReadOnlyCollection<long>? RecipientPersonIds { get; init; }
 }

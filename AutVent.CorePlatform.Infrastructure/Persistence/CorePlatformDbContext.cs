@@ -731,6 +731,9 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Phone).HasMaxLength(40);
             entity.Property(x => x.Tags).HasMaxLength(500);
             entity.Property(x => x.Notes).HasMaxLength(2000);
+            entity.Property(x => x.Title).HasMaxLength(100);
+            entity.Property(x => x.Occupation).HasMaxLength(150);
+            entity.Property(x => x.Address).HasMaxLength(500);
             entity.HasIndex(x => new { x.BusinessId, x.Role });
             entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -815,6 +818,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
         {
             entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
             entity.Property(x => x.Body).HasMaxLength(4000).IsRequired();
+            entity.Property(x => x.RecipientPersonIds).HasMaxLength(4000);
             entity.HasIndex(x => new { x.BusinessId, x.PublishedAtUtc });
             entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
         });

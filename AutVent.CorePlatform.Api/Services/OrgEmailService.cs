@@ -35,6 +35,9 @@ public interface IOrgEmailService
 
     Task<int> AnnouncementAsync(Business business, OrgAnnouncement announcement, CancellationToken cancellationToken = default);
 
+    /// <summary>Tells a person they've been added to a programme (or another group), with their role in it.</summary>
+    Task ProgrammeAssignedAsync(Business business, OrgUnit unit, OrgPerson person, string? roleLabel, CancellationToken cancellationToken = default);
+
     Task WeeklySummaryAsync(Business business, DateTime weekStartWat, CancellationToken cancellationToken = default);
 }
 
@@ -214,10 +217,19 @@ public sealed class OrgEmailService(
         var alreadySent = await SentPersonIdsAsync(business.Id, "announcement", announcement.Id, cancellationToken);
         var bodyHtml = Encode(announcement.Body).Replace("\r\n", "\n").Replace("\n", "<br />");
         var count = 0;
-        foreach (var person in await AudienceAsync(business, cancellationToken))
+        var subject = announcement.Category switch
+        {
+            OrgAnnouncementCategory.Reminder => $"Reminder: {announcement.Title}",
+            OrgAnnouncementCategory.Fundraising => $"Fundraising: {announcement.Title}",
+            OrgAnnouncementCategory.Meeting => $"Meeting: {announcement.Title}",
+            OrgAnnouncementCategory.Event => $"Event: {announcement.Title}",
+            OrgAnnouncementCategory.Urgent => $"Urgent: {announcement.Title}",
+            _ => announcement.Title
+        };
+        foreach (var person in await AnnouncementAudienceAsync(business, announcement, cancellationToken))
         {
             if (alreadySent.Contains(person.Id)) continue;
-            await SendAsync(business, person, "announcement", announcement.Id, Templates.OrgAnnouncement, announcement.Title,
+            await SendAsync(business, person, "announcement", announcement.Id, Templates.OrgAnnouncement, subject,
                 new Dictionary<string, object>
                 {
                     ["title"] = Encode(announcement.Title),
@@ -228,6 +240,71 @@ public sealed class OrgEmailService(
         }
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return count;
+    }
+
+    /// <summary>
+    /// The people picked for this announcement, else everyone in the chosen unit
+    /// (e.g. one programme), else the usual audience.
+    /// </summary>
+    private async Task<List<OrgPerson>> AnnouncementAudienceAsync(
+        Business business, OrgAnnouncement announcement, CancellationToken cancellationToken)
+    {
+        var picked = ParseIds(announcement.RecipientPersonIds).ToList();
+        if (picked.Count == 0 && announcement.RecipientUnitId is { } unitId)
+        {
+            picked = await unitOfWork.Query<OrgUnitMembership>()
+                .Where(m => m.BusinessId == business.Id && m.UnitId == unitId && !m.IsDeleted)
+                .Select(m => m.PersonId)
+                .ToListAsync(cancellationToken);
+            // An empty programme means nobody, not everyone.
+            if (picked.Count == 0) return [];
+        }
+        if (picked.Count == 0) return await AudienceAsync(business, cancellationToken);
+
+        var people = await unitOfWork.Query<OrgPerson>()
+            .Where(p => p.BusinessId == business.Id && picked.Contains(p.Id) && !p.IsDeleted
+                        && p.Status == OrgRecordStatus.Active && p.Email != null && p.Email != "")
+            .ToListAsync(cancellationToken);
+        return people
+            .GroupBy(p => p.Email!.Trim().ToLowerInvariant())
+            .Select(g => g.First())
+            .ToList();
+    }
+
+    public async Task ProgrammeAssignedAsync(
+        Business business, OrgUnit unit, OrgPerson person, string? roleLabel, CancellationToken cancellationToken = default)
+    {
+        if (!IsOrgWorkspace(business) || !OrgEmailSettings.Parse(business.MemberEmailSettingsJson).ProgrammeAssignments) return;
+        if (!HasEmail(person) || unit.Status != OrgRecordStatus.Active) return;
+
+        // One email per person per unit, even if they're removed and added again.
+        if ((await SentPersonIdsAsync(business.Id, "unit-assigned", unit.Id, cancellationToken)).Contains(person.Id)) return;
+
+        var kindLabel = unit.Kind switch
+        {
+            OrgUnitKind.Programme => "programme",
+            OrgUnitKind.Class => "class",
+            OrgUnitKind.Group => "group",
+            _ => "department"
+        };
+        var role = string.IsNullOrWhiteSpace(roleLabel) ? null : roleLabel.Trim();
+        var title = $"You've been added to {unit.Name}";
+        var lines = new List<string>
+        {
+            role is null
+                ? $"{business.BusinessName} has added you to the {kindLabel} {unit.Name}."
+                : $"{business.BusinessName} has added you to the {kindLabel} {unit.Name} as {role}."
+        };
+        if (!string.IsNullOrWhiteSpace(unit.Description)) lines.Add(unit.Description.Trim());
+        lines.Add("If you have any questions, reply to this email.");
+
+        await SendAsync(business, person, "unit-assigned", unit.Id, Templates.OrgAnnouncement, title,
+            new Dictionary<string, object>
+            {
+                ["title"] = Encode(title),
+                ["bodyHtml"] = string.Join("<br /><br />", lines.Select(Encode))
+            },
+            cancellationToken);
     }
 
     // ---- owner email ---------------------------------------------------------------
