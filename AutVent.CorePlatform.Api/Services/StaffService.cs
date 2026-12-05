@@ -70,6 +70,14 @@ public sealed partial class StaffService(
                 [new ApiError("DuplicateEmail", "Email address is already in use within this business", nameof(request.EmailAddress))]);
         }
 
+        var maxStaff = (await PlanLimits.ForBusinessAsync(unitOfWork, business.Id, cancellationToken)).MaxStaff;
+        if (maxStaff.HasValue && await PlanLimits.CountStaffAsync(unitOfWork, business, cancellationToken) >= maxStaff.Value)
+        {
+            var limitMessage = PlanLimits.StaffLimitMessage(maxStaff.Value);
+            return ApiResponse<StaffResponse>.Failed(StatusCodes.Status409Conflict, limitMessage,
+                [new ApiError("StaffLimitExceeded", limitMessage, nameof(request.EmailAddress))]);
+        }
+
         var storeCount = await unitOfWork.Query<Store>()
             .CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
         var grantAllStores = request.HasAccessToAllStores || storeCount == 0;

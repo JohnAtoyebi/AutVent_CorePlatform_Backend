@@ -13,4 +13,6 @@ public class SubscriptionPlanDefinition : BaseEntity
     public int? MaxProducts { get; set; }
     /// <summary>Cap on people records (members, beneficiaries, volunteers) for church, NGO and association workspaces. Null = unlimited.</summary>
     public int? MaxPeople { get; set; }
+    /// <summary>Cap on Paystack virtual accounts (giving, dues, donations, contributions). Null = unlimited.</summary>
+    public int? MaxVirtualAccounts { get; set; }
 }

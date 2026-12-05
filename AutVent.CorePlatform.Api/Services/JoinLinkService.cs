@@ -316,6 +316,21 @@ public sealed class JoinLinkService(
 
         if (joinRequest is null)
         {
+            // Check the plan before anyone pays: a workspace at its limit can't take them in.
+            var limitReached = await PlanLimitReachedAsync(link, business, email, cancellationToken);
+            if (limitReached is not null)
+            {
+                // Negative key: a separate throttle from the owner-used-own-link notice.
+                if (ShouldNoticeOwner(-link.Id, now))
+                {
+                    await NotifyOwnerAsync(business, "Join link turned someone away",
+                        $"{request.FullName.Trim()} tried to join with '{link.Title}', but {limitReached}", cancellationToken);
+                }
+                return ApiResponse<JoinWithLinkResponse>.Failed(StatusCodes.Status409Conflict,
+                    $"{business.BusinessName} can't take new members right now. Please contact them directly.",
+                    [new ApiError("WorkspaceFull", "This workspace has reached its plan limit", "token")]);
+            }
+
             joinRequest = new WorkspaceJoinRequest
             {
                 LinkId = link.Id,
@@ -654,6 +669,28 @@ public sealed class JoinLinkService(
     }
 
     /// <summary>The person's entry in the workspace's people list, matched by email or created.</summary>
+    /// <summary>Why the plan can't take this person in, or null if it can. Someone already on the list doesn't add to it.</summary>
+    private async Task<string?> PlanLimitReachedAsync(WorkspaceInviteLink link, Business business, string email, CancellationToken cancellationToken)
+    {
+        var limits = await PlanLimits.ForBusinessAsync(unitOfWork, business.Id, cancellationToken);
+
+        if (limits.MaxPeople is { } maxPeople
+            && !await unitOfWork.Query<OrgPerson>().AnyAsync(x => x.BusinessId == business.Id && !x.IsDeleted && x.Email != null && x.Email.ToLower() == email, cancellationToken)
+            && await PlanLimits.CountPeopleAsync(unitOfWork, business.Id, cancellationToken) >= maxPeople)
+        {
+            return $"your plan's limit of {maxPeople:N0} {(maxPeople == 1 ? "person" : "people")} has been reached. Upgrade your plan to let more people join.";
+        }
+
+        if (link.GrantsLogin && limits.MaxStaff is { } maxStaff
+            && !await unitOfWork.Query<Staff>().AnyAsync(x => x.BusinessId == business.Id && !x.IsDeleted && x.EmailAddress.ToLower() == email, cancellationToken)
+            && await PlanLimits.CountStaffAsync(unitOfWork, business, cancellationToken) >= maxStaff)
+        {
+            return $"your plan's limit of {maxStaff:N0} team {(maxStaff == 1 ? "member" : "members")} has been reached. Upgrade your plan to let more people join.";
+        }
+
+        return null;
+    }
+
     private async Task<OrgPerson> EnsurePersonAsync(Business business, WorkspaceInviteLink link, WorkspaceJoinRequest joinRequest, CancellationToken cancellationToken)
     {
         if (joinRequest.PersonId is { } personId)
