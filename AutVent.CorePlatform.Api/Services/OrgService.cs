@@ -152,6 +152,10 @@ public sealed class OrgService(
             MembershipStatus = request.MembershipStatus,
             Tags = NormalizeOptional(request.Tags),
             Notes = NormalizeOptional(request.Notes),
+            Title = NormalizeOptional(request.Title),
+            Occupation = NormalizeOptional(request.Occupation),
+            Address = NormalizeOptional(request.Address),
+            DateOfBirth = DateOnlyUtc(request.DateOfBirth),
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = DateTime.UtcNow
@@ -202,6 +206,10 @@ public sealed class OrgService(
         entity.MembershipStatus = request.MembershipStatus;
         entity.Tags = NormalizeOptional(request.Tags);
         entity.Notes = NormalizeOptional(request.Notes);
+        entity.Title = NormalizeOptional(request.Title);
+        entity.Occupation = NormalizeOptional(request.Occupation);
+        entity.Address = NormalizeOptional(request.Address);
+        entity.DateOfBirth = DateOnlyUtc(request.DateOfBirth);
         entity.DateUpdated = DateTime.UtcNow;
         entity.UpdatedBy = SystemActor;
         unitOfWork.Update(entity);
@@ -406,6 +414,8 @@ public sealed class OrgService(
             $"{person.FullName} was added to {unit.Name}.",
             unitHref,
             cancellationToken);
+
+        await EmailSafelyAsync(() => orgEmails.ProgrammeAssignedAsync(business, unit, person, entity.RoleLabel, cancellationToken));
 
         return ApiResponse<OrgUnitMembershipResponse>.Created(MapUnitMembership(entity), "Member added");
     }
@@ -1229,6 +1239,9 @@ public sealed class OrgService(
         {
             return pastError;
         }
+        var (recipients, recipientError) = await AnnouncementRecipientsAsync<OrgAnnouncementResponse>(
+            business.Id, request.RecipientUnitId, request.RecipientPersonIds, cancellationToken);
+        if (recipientError is not null) return recipientError;
 
         var entity = new OrgAnnouncement
         {
@@ -1239,6 +1252,9 @@ public sealed class OrgService(
                 ? DateTime.SpecifyKind(request.PublishedAtUtc.Value, DateTimeKind.Utc)
                 : DateTime.UtcNow,
             Status = request.Status == default ? OrgAnnouncementStatus.Published : request.Status,
+            Category = request.Category == default ? OrgAnnouncementCategory.General : request.Category,
+            RecipientUnitId = recipients.UnitId,
+            RecipientPersonIds = recipients.PersonIds,
             EmailAtUtc = request.EmailMembers ? FutureUtc(request.EmailAtUtc) : null,
             IsActive = true,
             CreatedBy = SystemActor,
@@ -1282,6 +1298,9 @@ public sealed class OrgService(
         {
             return pastError;
         }
+        var (recipients, recipientError) = await AnnouncementRecipientsAsync<OrgAnnouncementResponse>(
+            business.Id, request.RecipientUnitId, request.RecipientPersonIds, cancellationToken);
+        if (recipientError is not null) return recipientError;
 
         entity.Title = request.Title.Trim();
         entity.Body = request.Body.Trim();
@@ -1290,6 +1309,9 @@ public sealed class OrgService(
             entity.PublishedAtUtc = DateTime.SpecifyKind(request.PublishedAtUtc.Value, DateTimeKind.Utc);
         }
         entity.Status = request.Status == default ? entity.Status : request.Status;
+        entity.Category = request.Category == default ? entity.Category : request.Category;
+        entity.RecipientUnitId = recipients.UnitId;
+        entity.RecipientPersonIds = recipients.PersonIds;
         entity.EmailAtUtc = request.EmailMembers ? FutureUtc(request.EmailAtUtc) : null;
         entity.DateUpdated = DateTime.UtcNow;
         entity.UpdatedBy = SystemActor;
@@ -1313,6 +1335,36 @@ public sealed class OrgService(
         return ApiResponse<OrgAnnouncementResponse>.Ok(
             MapAnnouncement(entity),
             emailed > 0 ? $"Announcement updated and emailed to {emailed} {(emailed == 1 ? "person" : "people")}" : "Announcement updated");
+    }
+
+    /// <summary>Checks the chosen unit and people belong to this workspace, and stores the people as a list.</summary>
+    private async Task<((long? UnitId, string? PersonIds) Value, ApiResponse<T>? Error)> AnnouncementRecipientsAsync<T>(
+        long businessId, long? unitId, IReadOnlyCollection<long>? personIds, CancellationToken cancellationToken)
+    {
+        if (unitId is { } id)
+        {
+            var unitExists = await unitOfWork.Query<OrgUnit>()
+                .AnyAsync(x => x.Id == id && x.BusinessId == businessId && !x.IsDeleted, cancellationToken);
+            if (!unitExists)
+            {
+                return ((null, null), ApiResponse<T>.Failed(StatusCodes.Status400BadRequest, "Pick one of your programmes or groups.",
+                    [new ApiError("InvalidRecipients", "Pick one of your programmes or groups.", "recipientUnitId")]));
+            }
+        }
+
+        var ids = (personIds ?? []).Where(x => x > 0).Distinct().ToList();
+        if (ids.Count > 0)
+        {
+            var found = await unitOfWork.Query<OrgPerson>()
+                .CountAsync(x => ids.Contains(x.Id) && x.BusinessId == businessId && !x.IsDeleted, cancellationToken);
+            if (found != ids.Count)
+            {
+                return ((null, null), ApiResponse<T>.Failed(StatusCodes.Status400BadRequest, "Pick people from your organization.",
+                    [new ApiError("InvalidRecipients", "Pick people from your organization.", "recipientPersonIds")]));
+            }
+        }
+
+        return ((unitId, ids.Count > 0 ? string.Join(',', ids) : null), null);
     }
 
     public Task<ApiResponse<object>> DeleteAnnouncementAsync(long userId, long id, CancellationToken cancellationToken = default) =>
@@ -1596,8 +1648,16 @@ public sealed class OrgService(
         MembershipStatus = x.MembershipStatus,
         Tags = x.Tags,
         Notes = x.Notes,
+        Title = x.Title,
+        Occupation = x.Occupation,
+        Address = x.Address,
+        DateOfBirth = x.DateOfBirth,
         DateCreated = x.DateCreated
     };
+
+    /// <summary>A birthday is a date, not a moment: keep the day and store it as UTC midnight.</summary>
+    private static DateTime? DateOnlyUtc(DateTime? value) =>
+        value.HasValue ? DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc) : null;
 
     private static OrgUnitResponse MapUnit(OrgUnit x, int memberCount = 0) => new()
     {
@@ -1708,6 +1768,9 @@ public sealed class OrgService(
         PublishedAtUtc = x.PublishedAtUtc,
         Status = x.Status,
         EmailAtUtc = x.EmailAtUtc,
+        Category = x.Category,
+        RecipientUnitId = x.RecipientUnitId,
+        RecipientPersonIds = OrgEmailService.ParseIds(x.RecipientPersonIds),
         DateCreated = x.DateCreated
     };
 

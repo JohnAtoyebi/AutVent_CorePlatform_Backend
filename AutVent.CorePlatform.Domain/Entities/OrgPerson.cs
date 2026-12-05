@@ -6,6 +6,12 @@ public class OrgPerson : BaseEntity
 {
     public long BusinessId { get; set; }
     public string FullName { get; set; } = string.Empty;
+
+    /// <summary>Their title or position in the organization, e.g. "Programme Coordinator" or "Dr.".</summary>
+    public string? Title { get; set; }
+    public string? Occupation { get; set; }
+    public string? Address { get; set; }
+    public DateTime? DateOfBirth { get; set; }
     public string? Email { get; set; }
     public string? Phone { get; set; }
     public OrgPersonRole Role { get; set; } = OrgPersonRole.Member;

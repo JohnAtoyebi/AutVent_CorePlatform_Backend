@@ -29,6 +29,9 @@ public sealed class OrgEmailSettings
     /// <summary>Email to volunteers when they're given a duty, and a reminder the day before.</summary>
     public bool VolunteerDuty { get; set; } = true;
 
+    /// <summary>Email to a person when they're added to a programme (or another group).</summary>
+    public bool ProgrammeAssignments { get; set; } = true;
+
     /// <summary>Monday summary to the organization's owner.</summary>
     public bool WeeklySummary { get; set; } = true;
 

@@ -14,6 +14,10 @@ public sealed class OrgPersonResponse
     public OrgMembershipStatus? MembershipStatus { get; init; }
     public string? Tags { get; init; }
     public string? Notes { get; init; }
+    public string? Title { get; init; }
+    public string? Occupation { get; init; }
+    public string? Address { get; init; }
+    public DateTime? DateOfBirth { get; init; }
     public DateTime DateCreated { get; init; }
 }
 
@@ -130,6 +134,9 @@ public sealed class OrgAnnouncementResponse
 
     /// <summary>When the email to members is due, if it hasn't gone yet.</summary>
     public DateTime? EmailAtUtc { get; init; }
+    public OrgAnnouncementCategory Category { get; init; }
+    public long? RecipientUnitId { get; init; }
+    public IReadOnlyList<long> RecipientPersonIds { get; init; } = [];
     public DateTime DateCreated { get; init; }
 }
 
