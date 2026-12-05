@@ -383,3 +383,23 @@ public sealed class UpdateOrgAnnouncementRequest
     /// <summary>Email only these people. Empty = everyone (or the unit above).</summary>
     public IReadOnlyCollection<long>? RecipientPersonIds { get; init; }
 }
+
+public sealed class OrgTransactionQuery
+{
+    /// <summary>"all" (default), "in" for payments received, "out" for payouts.</summary>
+    [MaxLength(10)]
+    public string? Kind { get; init; }
+
+    /// <summary>Matches reference, payer, note or the payout's bank.</summary>
+    [MaxLength(100)]
+    public string? Search { get; init; }
+
+    public DateTime? From { get; init; }
+    public DateTime? To { get; init; }
+
+    [Range(1, int.MaxValue)]
+    public int PageNumber { get; init; } = 1;
+
+    [Range(1, 100)]
+    public int PageSize { get; init; } = 25;
+}
