@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using AutVent.CorePlatform.Api.Common;
@@ -59,6 +60,17 @@ public sealed class JoinLinkService(
     private const string OwnerRoleName = "Owner";
     private const string MemberPermission = "dashboard.view";
     public const string ReferencePrefix = "avjoin_";
+
+    /// <summary>When each link last emailed its owner about their own email being used, so the form can't flood them.</summary>
+    private static readonly ConcurrentDictionary<long, DateTime> OwnerNoticeSentAt = new();
+    private static readonly TimeSpan OwnerNoticeInterval = TimeSpan.FromMinutes(30);
+
+    private static bool ShouldNoticeOwner(long linkId, DateTime now)
+    {
+        var last = OwnerNoticeSentAt.GetValueOrDefault(linkId, DateTime.MinValue);
+        if (now - last < OwnerNoticeInterval) return false;
+        return OwnerNoticeSentAt.TryUpdate(linkId, now, last) || OwnerNoticeSentAt.TryAdd(linkId, now);
+    }
 
     /// <summary>The webhook and the payer's return page can arrive together; record each payment once.</summary>
     private static readonly SemaphoreSlim PaymentLock = new(1, 1);
@@ -262,7 +274,23 @@ public sealed class JoinLinkService(
             .Where(x => x.Id == business.UserId)
             .Select(x => x.EmailAddress)
             .FirstOrDefaultAsync(cancellationToken);
-        if (string.Equals(ownerEmail, email, StringComparison.OrdinalIgnoreCase)) return invited;
+        if (string.Equals(ownerEmail, email, StringComparison.OrdinalIgnoreCase))
+        {
+            // The page still gives the usual answer, so it reveals nothing about who owns the workspace.
+            // The owner is usually testing their own link: tell them by email why nothing happened.
+            if (ShouldNoticeOwner(link.Id, now))
+            {
+                await SafelyAsync(() => EmailOwnerAsync(business,
+                    $"You used your own join link for {business.BusinessName}",
+                    $"Someone just filled in your join link \"{link.Title}\" with your own email address, {ownerEmail}.\n\n"
+                    + "As the owner you're already in this workspace, so nothing was sent"
+                    + (IsPaid(link) ? " and no payment was started" : "")
+                    + ". The page still said \"Check your email\" so it never shows who owns a workspace.\n\n"
+                    + "To try the link yourself, open it in a private window and use a different email address.",
+                    cancellationToken));
+            }
+            return invited;
+        }
 
         var joinRequest = await unitOfWork.Query<WorkspaceJoinRequest>()
             .Where(x => x.LinkId == link.Id && !x.IsDeleted && x.EmailAddress == email && x.Status != JoinRequestStatus.Cancelled)
