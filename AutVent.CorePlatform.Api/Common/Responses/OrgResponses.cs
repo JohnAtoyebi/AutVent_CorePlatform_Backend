@@ -180,3 +180,46 @@ public sealed class OrgMetricsResponse
     public decimal NetTotal { get; init; }
     public string Currency { get; init; } = "NGN";
 }
+
+/// <summary>Money AutVent holds for the workspace: what came in through Paystack and what was paid out.</summary>
+public sealed class OrgTransactionsResponse
+{
+    public OrgTransactionSummaryResponse Summary { get; init; } = new();
+    public PagedResponse<OrgTransactionResponse> Transactions { get; init; } = new();
+}
+
+public sealed class OrgTransactionSummaryResponse
+{
+    /// <summary>Everything paid in through Paystack, before fees.</summary>
+    public decimal Received { get; init; }
+    public decimal Fees { get; init; }
+    /// <summary>Received minus Paystack's fees.</summary>
+    public decimal Net { get; init; }
+    public decimal PaidOut { get; init; }
+    /// <summary>Payouts sent and not yet confirmed by the bank.</summary>
+    public decimal InFlight { get; init; }
+    /// <summary>Net minus payouts paid or on their way: what AutVent still holds for the workspace.</summary>
+    public decimal Available { get; init; }
+    public string Currency { get; init; } = "NGN";
+}
+
+public sealed class OrgTransactionResponse
+{
+    /// <summary>"in-{id}" for a payment, "out-{id}" for a payout.</summary>
+    public string Id { get; init; } = string.Empty;
+    /// <summary>"in" or "out".</summary>
+    public string Direction { get; init; } = "in";
+    /// <summary>Donation link, Join fee, Bank transfer, Paystack payment or Payout.</summary>
+    public string Source { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    /// <summary>Who paid, or the bank account a payout went to.</summary>
+    public string? Counterparty { get; init; }
+    public string? Channel { get; init; }
+    public string Reference { get; init; } = string.Empty;
+    public decimal Amount { get; init; }
+    public decimal Fee { get; init; }
+    public decimal Net { get; init; }
+    public string Currency { get; init; } = "NGN";
+    public string Status { get; init; } = string.Empty;
+    public DateTime OccurredAtUtc { get; init; }
+}
