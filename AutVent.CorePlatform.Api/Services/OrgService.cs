@@ -120,20 +120,15 @@ public sealed class OrgService(
 
         // Plan limit: MaxPeople caps how many people (members, volunteers,
         // beneficiaries...) the organization can hold. Null means unlimited.
-        var maxPeople = await unitOfWork.Query<BusinessSubscription>()
-            .Where(x => x.BusinessId == business.Id && x.IsActive && !x.IsDeleted)
-            .OrderByDescending(x => x.Id)
-            .Select(x => x.SubscriptionPlan != null ? x.SubscriptionPlan.MaxPeople : null)
-            .FirstOrDefaultAsync(cancellationToken);
+        var maxPeople = (await PlanLimits.ForBusinessAsync(unitOfWork, business.Id, cancellationToken)).MaxPeople;
 
         if (maxPeople.HasValue)
         {
-            var currentPeople = await unitOfWork.Query<OrgPerson>()
-                .CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
+            var currentPeople = await PlanLimits.CountPeopleAsync(unitOfWork, business.Id, cancellationToken);
 
             if (currentPeople >= maxPeople.Value)
             {
-                var limitMessage = $"Your plan allows up to {maxPeople.Value:N0} {(maxPeople.Value == 1 ? "person" : "people")}. Upgrade your plan to add more.";
+                var limitMessage = PlanLimits.PeopleLimitMessage(maxPeople.Value);
                 return ApiResponse<OrgPersonResponse>.Failed(
                     StatusCodes.Status409Conflict,
                     limitMessage,

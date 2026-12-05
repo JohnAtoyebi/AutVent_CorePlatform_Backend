@@ -1,0 +1,87 @@
+using AutVent.CorePlatform.Domain.Entities;
+using AutVent.CorePlatform.Domain.Enums;
+using AutVent.CorePlatform.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace AutVent.CorePlatform.Api.Services;
+
+/// <summary>What a workspace's plan allows. Null means unlimited.</summary>
+public sealed record PlanLimits(string Plan, string PlanName, int? MaxStaff, int? MaxPeople, int? MaxVirtualAccounts)
+{
+    public static readonly PlanLimits Unlimited = new("", "", null, null, null);
+
+    /// <summary>Sort codes of the Paystack virtual accounts a workspace creates (giving, dues, donations, contributions).</summary>
+    public const string VirtualAccountSortCodePrefix = "paystack-dva";
+
+    /// <summary>
+    /// The limits of the workspace's current plan. A paid plan whose period has ended falls back to Starter:
+    /// nothing is taken away, but nothing more can be added until it's renewed.
+    /// </summary>
+    public static async Task<PlanLimits> ForBusinessAsync(IUnitOfWork unitOfWork, long businessId, CancellationToken cancellationToken)
+    {
+        var subscription = await unitOfWork.Query<BusinessSubscription>()
+            .Where(x => x.BusinessId == businessId && x.IsActive && !x.IsDeleted)
+            .OrderByDescending(x => x.Id)
+            .Select(x => new
+            {
+                x.Status,
+                x.TrialEndDate,
+                x.PlanEndDate,
+                Plan = x.SubscriptionPlan == null ? null : new
+                {
+                    x.SubscriptionPlan.Plan,
+                    x.SubscriptionPlan.Name,
+                    x.SubscriptionPlan.MaxStaff,
+                    x.SubscriptionPlan.MaxPeople,
+                    x.SubscriptionPlan.MaxVirtualAccounts,
+                },
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var starterKey = SubscriptionPlan.Starter.ToString();
+        if (subscription?.Plan is { } plan)
+        {
+            var now = DateTime.UtcNow;
+            var ended = subscription.Status is SubscriptionStatus.Expired or SubscriptionStatus.Cancelled
+                ? (subscription.PlanEndDate ?? subscription.TrialEndDate) <= now
+                : subscription.Status == SubscriptionStatus.Trial
+                    ? subscription.TrialEndDate <= now
+                    : subscription.PlanEndDate is { } end && end <= now;
+
+            if (!ended || string.Equals(plan.Plan, starterKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return new PlanLimits(plan.Plan, plan.Name, plan.MaxStaff, plan.MaxPeople, plan.MaxVirtualAccounts);
+            }
+        }
+
+        // No plan, or a paid one that has run out: Starter's limits.
+        var starter = await unitOfWork.Query<SubscriptionPlanDefinition>()
+            .Where(x => x.Plan == starterKey && !x.IsDeleted)
+            .Select(x => new PlanLimits(x.Plan, x.Name, x.MaxStaff, x.MaxPeople, x.MaxVirtualAccounts))
+            .FirstOrDefaultAsync(cancellationToken);
+        return starter ?? Unlimited;
+    }
+
+    /// <summary>Team members, counting pending invites but not the owner.</summary>
+    public static Task<int> CountStaffAsync(IUnitOfWork unitOfWork, Business business, CancellationToken cancellationToken) =>
+        unitOfWork.Query<Staff>()
+            .CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted && (x.UserId == null || x.UserId != business.UserId), cancellationToken);
+
+    public static Task<int> CountPeopleAsync(IUnitOfWork unitOfWork, long businessId, CancellationToken cancellationToken) =>
+        unitOfWork.Query<OrgPerson>()
+            .CountAsync(x => x.BusinessId == businessId && !x.IsDeleted, cancellationToken);
+
+    public static Task<int> CountVirtualAccountsAsync(IUnitOfWork unitOfWork, long businessId, CancellationToken cancellationToken) =>
+        unitOfWork.Query<BusinessBankAccount>()
+            .CountAsync(x => x.BusinessId == businessId && !x.IsDeleted
+                && x.SortCode != null && x.SortCode.StartsWith(VirtualAccountSortCodePrefix), cancellationToken);
+
+    public static string StaffLimitMessage(int max) =>
+        $"Your plan allows {max:N0} team {(max == 1 ? "member" : "members")} besides the owner. Upgrade your plan to add more.";
+
+    public static string PeopleLimitMessage(int max) =>
+        $"Your plan allows up to {max:N0} {(max == 1 ? "person" : "people")}. Upgrade your plan to add more.";
+
+    public static string VirtualAccountLimitMessage(int max) =>
+        $"Your plan allows {max:N0} virtual {(max == 1 ? "account" : "accounts")}. Upgrade your plan to add more.";
+}
