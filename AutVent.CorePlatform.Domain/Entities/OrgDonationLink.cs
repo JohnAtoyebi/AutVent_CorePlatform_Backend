@@ -1,3 +1,5 @@
+using AutVent.CorePlatform.Domain.Enums;
+
 namespace AutVent.CorePlatform.Domain.Entities;
 
 /// <summary>
@@ -25,6 +27,9 @@ public class OrgDonationLink : BaseEntity
     public decimal? GoalAmount { get; set; }
 
     public string Currency { get; set; } = "NGN";
+
+    /// <summary>What payments through it are recorded as: Donation (default) or Dues.</summary>
+    public OrgLedgerEntryType EntryType { get; set; } = OrgLedgerEntryType.Donation;
     public DateTime? ExpiresAtUtc { get; set; }
 
     public virtual Business Business { get; set; } = null!;
