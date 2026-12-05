@@ -1,4 +1,5 @@
 using AutVent.CorePlatform.Api.Common;
+using AutVent.CorePlatform.Api.Infrastructure;
 using AutVent.CorePlatform.Api.Common.Cloudinary;
 using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Infrastructure.Email;
@@ -39,6 +40,7 @@ public static class DependencyInjection
         services.AddSingleton<IOrgEmailQueue>(sp => sp.GetRequiredService<OrgEmailQueue>());
         services.AddHostedService<OrgEmailDispatcher>();
         services.AddHostedService<OrgEmailScheduler>();
+        services.AddHostedService<PlanLifecycleScheduler>();
         services.AddScoped<IAdminBusinessService, AdminBusinessService>();
         services.AddScoped<IAdminWorkspaceService, AdminWorkspaceService>();
         services.AddScoped<IAdminOperatorService, AdminOperatorService>();

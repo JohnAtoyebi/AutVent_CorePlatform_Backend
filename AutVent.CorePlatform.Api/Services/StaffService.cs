@@ -479,6 +479,17 @@ public sealed partial class StaffService(
                 $"Staff member is already {(isActive ? "active" : "inactive")}");
         }
 
+        if (isActive)
+        {
+            var maxStaff = (await PlanLimits.ForBusinessAsync(unitOfWork, staff.BusinessId, cancellationToken)).MaxStaff;
+            if (maxStaff.HasValue && await PlanLimits.CountStaffAsync(unitOfWork, staff.Business, cancellationToken) >= maxStaff.Value)
+            {
+                var limitMessage = PlanLimits.StaffLimitMessage(maxStaff.Value);
+                return ApiResponse<StaffResponse>.Failed(StatusCodes.Status409Conflict, limitMessage,
+                    [new ApiError("StaffLimitExceeded", limitMessage, nameof(id))]);
+            }
+        }
+
         staff.IsActive = isActive;
         staff.DateUpdated = DateTime.UtcNow;
         staff.UpdatedBy = SystemActor;
