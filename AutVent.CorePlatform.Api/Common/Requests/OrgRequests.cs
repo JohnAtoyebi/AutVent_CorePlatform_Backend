@@ -37,6 +37,9 @@ public sealed class CreateOrgPersonRequest
     public string? Address { get; init; }
 
     public DateTime? DateOfBirth { get; init; }
+
+    /// <summary>Answers to the organization's custom fields, keyed by field id. Leave out to keep what's there.</summary>
+    public Dictionary<string, string?>? CustomFields { get; init; }
 }
 
 public sealed class UpdateOrgPersonRequest
@@ -73,6 +76,9 @@ public sealed class UpdateOrgPersonRequest
     public string? Address { get; init; }
 
     public DateTime? DateOfBirth { get; init; }
+
+    /// <summary>Answers to the organization's custom fields, keyed by field id. Leave out to keep what's there.</summary>
+    public Dictionary<string, string?>? CustomFields { get; init; }
 }
 
 public sealed class CreateOrgUnitRequest
@@ -311,6 +317,9 @@ public sealed class CreateOrgProjectRequest
     public DateTime? StartDateUtc { get; init; }
 
     public DateTime? EndDateUtc { get; init; }
+
+    /// <summary>When it was finished. Only used with status Completed; defaults to now.</summary>
+    public DateTime? CompletedAtUtc { get; init; }
 }
 
 public sealed class UpdateOrgProjectRequest
@@ -328,6 +337,9 @@ public sealed class UpdateOrgProjectRequest
     public DateTime? StartDateUtc { get; init; }
 
     public DateTime? EndDateUtc { get; init; }
+
+    /// <summary>When it was finished. Only used with status Completed; defaults to now.</summary>
+    public DateTime? CompletedAtUtc { get; init; }
 }
 
 public sealed class CreateOrgAnnouncementRequest
@@ -382,4 +394,21 @@ public sealed class UpdateOrgAnnouncementRequest
 
     /// <summary>Email only these people. Empty = everyone (or the unit above).</summary>
     public IReadOnlyCollection<long>? RecipientPersonIds { get; init; }
+}
+
+public sealed class SaveOrgCustomFieldRequest
+{
+    public OrgPersonRole AppliesTo { get; init; } = OrgPersonRole.Member;
+
+    [Required, MaxLength(100)]
+    public string Label { get; init; } = string.Empty;
+
+    public OrgCustomFieldKind Kind { get; init; } = OrgCustomFieldKind.Text;
+
+    /// <summary>For a Select field: the choices.</summary>
+    public List<string>? Options { get; init; }
+
+    public bool Required { get; init; }
+
+    public int SortOrder { get; init; }
 }

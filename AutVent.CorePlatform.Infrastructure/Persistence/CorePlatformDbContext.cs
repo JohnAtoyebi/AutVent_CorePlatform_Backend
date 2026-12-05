@@ -51,6 +51,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<OrgUnitMembership> OrgUnitMemberships => Set<OrgUnitMembership>();
     public DbSet<OrgLedgerEntry> OrgLedgerEntries => Set<OrgLedgerEntry>();
     public DbSet<OrgProject> OrgProjects => Set<OrgProject>();
+    public DbSet<OrgCustomField> OrgCustomFields => Set<OrgCustomField>();
     public DbSet<OrgAnnouncement> OrgAnnouncements => Set<OrgAnnouncement>();
     public DbSet<OrgEmailLog> OrgEmailLogs => Set<OrgEmailLog>();
     public DbSet<EmailDelivery> EmailDeliveries => Set<EmailDelivery>();
@@ -770,6 +771,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Title).HasMaxLength(100);
             entity.Property(x => x.Occupation).HasMaxLength(150);
             entity.Property(x => x.Address).HasMaxLength(500);
+            entity.Property(x => x.CustomFieldsJson).HasMaxLength(8000);
             entity.HasIndex(x => new { x.BusinessId, x.Role });
             entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -839,6 +841,14 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
         {
             entity.HasIndex(x => x.UserId).IsUnique();
             entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrgCustomField>(entity =>
+        {
+            entity.Property(x => x.Label).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.Options).HasMaxLength(2000);
+            entity.HasIndex(x => new { x.BusinessId, x.AppliesTo });
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<OrgProject>(entity =>

@@ -492,7 +492,8 @@ public sealed class OrgEmailService(
 
         // One email per address, even if the same person is listed twice.
         return people
-            .Where(p => p.MembershipStatus != OrgMembershipStatus.Lapsed)
+            // Only people still taking part: not lapsed, inactive, suspended, transferred or deceased.
+            .Where(p => p.MembershipStatus is null or OrgMembershipStatus.Active or OrgMembershipStatus.Pending)
             .GroupBy(p => p.Email!.Trim().ToLowerInvariant())
             .Select(g => g.First())
             .ToList();
