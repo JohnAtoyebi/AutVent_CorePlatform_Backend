@@ -49,4 +49,11 @@ public sealed class CreateBusinessRequest
 
     [MaxLength(100)]
     public string? Country { get; init; }
+
+    /// <summary>
+    /// Module keys the owner ticked during onboarding (e.g. "members", "giving").
+    /// Omit to use the organization type's defaults; send [] for none.
+    /// </summary>
+    [MaxLength(50)]
+    public string[]? EnabledModules { get; init; }
 }
