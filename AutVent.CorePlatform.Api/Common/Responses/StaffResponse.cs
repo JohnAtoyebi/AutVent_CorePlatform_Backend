@@ -31,6 +31,8 @@ public sealed class RoleResponse
     /// <summary>True for Owner, which every workspace shares and nobody can change.</summary>
     public bool IsSystem { get; init; }
     public int MemberCount { get; init; }
+    /// <summary>Module keys this role can open; null means every module.</summary>
+    public List<string>? AllowedModules { get; init; }
     public List<PermissionResponse> Permissions { get; init; } = [];
 }
 
@@ -41,6 +43,8 @@ public sealed class RoleDetailResponse
     public string? Description { get; init; }
     public bool IsDefault { get; init; }
     public bool IsSystem { get; init; }
+    /// <summary>Module keys this role can open; null means every module.</summary>
+    public List<string>? AllowedModules { get; init; }
     public List<PermissionResponse> Permissions { get; init; } = [];
     public List<RoleMemberResponse> Members { get; init; } = [];
 }

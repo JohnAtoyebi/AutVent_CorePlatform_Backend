@@ -61,6 +61,7 @@ public sealed partial class StaffService
                 IsDefault = r.IsDefault,
                 IsSystem = r.BusinessId == null,
                 MemberCount = counts.GetValueOrDefault(r.Id),
+                AllowedModules = AllowedModulesOf(r),
                 Permissions = MapRolePermissions(r, assignable)
             })
             .ToList();
@@ -132,6 +133,8 @@ public sealed partial class StaffService
             Name = name,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
             IsDefault = false,
+            // A new role opens nothing until the owner picks its modules.
+            AllowedModulesJson = request.Modules is null ? "[]" : ModulesJsonFor(request.Modules),
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = now
@@ -186,6 +189,41 @@ public sealed partial class StaffService
 
         return ApiResponse<RoleDetailResponse>.Ok(await RoleDetailAsync(role.Id, business.Id, cancellationToken), "Role updated");
     }
+
+    public async Task<ApiResponse<RoleDetailResponse>> UpdateRoleModulesAsync(
+        long roleId, UpdateRoleModulesRequest request, long userId, CancellationToken cancellationToken = default)
+    {
+        var business = await OwnedWorkspaceAsync(userId, cancellationToken);
+        if (business is null) return OwnerOnly<RoleDetailResponse>();
+
+        var role = await OwnRoleAsync(roleId, business.Id, cancellationToken);
+        if (role is null) return SystemRoleOrMissing<RoleDetailResponse>(roleId, business.Id, cancellationToken);
+
+        role.AllowedModulesJson = ModulesJsonFor(request);
+        role.DateUpdated = DateTime.UtcNow;
+        role.UpdatedBy = SystemActor;
+        unitOfWork.Update(role);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var count = request.AllModules ? "every module" : $"{AllowedModulesOf(role)!.Count} modules";
+        await auditLogService.LogAsync(
+            userId,
+            AuditAction.RoleUpdated,
+            nameof(Role),
+            $"Role '{role.Name}' can now open {count}.",
+            businessId: business.Id,
+            entityId: role.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<RoleDetailResponse>.Ok(await RoleDetailAsync(role.Id, business.Id, cancellationToken), "Role modules updated");
+    }
+
+    /// <summary>Null when the role can open every module (Owner included).</summary>
+    private static List<string>? AllowedModulesOf(Role role) =>
+        role.BusinessId == null ? null : BusinessModulesJson.Deserialize(role.AllowedModulesJson)?.ToList();
+
+    private static string? ModulesJsonFor(UpdateRoleModulesRequest request) =>
+        request.AllModules ? null : BusinessModulesJson.Serialize(request.Modules.Select(m => m.ToLowerInvariant()));
 
     public async Task<ApiResponse<bool>> DeleteRoleAsync(long roleId, long userId, CancellationToken cancellationToken = default)
     {
@@ -574,6 +612,7 @@ public sealed partial class StaffService
             Description = role.Description,
             IsDefault = role.IsDefault,
             IsSystem = role.BusinessId == null,
+            AllowedModules = AllowedModulesOf(role),
             Permissions = MapRolePermissions(role, assignable),
             Members = members
         };

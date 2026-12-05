@@ -18,6 +18,8 @@ namespace AutVent.CorePlatform.Api.Infrastructure;
 /// subscription not overridden to trial/active) → writes are rejected; reads still work.</item>
 /// <item>Disabled modules → writes to an org resource are rejected once every module that
 /// uses that resource is turned off.</item>
+/// <item>Role modules → staff can't read or change an org resource unless their role can
+/// open at least one module that uses it. Owners are never limited this way.</item>
 /// </list>
 /// Platform admins (BackOffice*) are exempt. The frontend mirrors these rules for UX; this
 /// is the boundary that actually holds for direct API callers.
@@ -85,6 +87,16 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
                     {
                         await WriteForbiddenAsync(context, "WorkspaceSuspended",
                             "This workspace has been suspended. Contact support.");
+                        return;
+                    }
+
+                    var requestPath = context.Request.Path.Value ?? string.Empty;
+                    if (business.UserId != userId &&
+                        OrgModulesFor(requestPath) is { } needed &&
+                        !await RoleAllowsAsync(unitOfWork, userId, business.Id, needed, ct))
+                    {
+                        await WriteForbiddenAsync(context, "ModuleNotAllowed",
+                            "Your role can't open this part of the workspace. Ask the owner for access.");
                         return;
                     }
 
@@ -167,23 +179,44 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
 
     private static bool IsOrgWriteToDisabledModule(string path, string? enabledModulesJson)
     {
-        const string orgPrefix = "/api/org/";
-        if (!path.StartsWith(orgPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+        var modules = OrgModulesFor(path);
+        if (modules is null) return false;
 
         // null = inherit the vertical's defaults (nothing restricted).
         var enabled = BusinessModulesJson.Deserialize(enabledModulesJson);
         if (enabled is null) return false;
 
+        return !modules.Any(m => enabled.Contains(m, StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The modules that use an /api/org resource, or null for anything else.</summary>
+    private static string[]? OrgModulesFor(string path)
+    {
+        const string orgPrefix = "/api/org/";
+        if (!path.StartsWith(orgPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+
         var parts = path[orgPrefix.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0) return false;
+        if (parts.Length == 0) return null;
         var segment = parts.Length >= 3 &&
                       parts[0].Equals("events", StringComparison.OrdinalIgnoreCase) &&
                       parts[2].Equals("attendance", StringComparison.OrdinalIgnoreCase)
             ? "attendance"
             : parts[0];
-        if (!OrgSegmentModules.TryGetValue(segment, out var modules)) return false;
+        return OrgSegmentModules.TryGetValue(segment, out var modules) ? modules : null;
+    }
 
-        return !modules.Any(m => enabled.Contains(m, StringComparer.OrdinalIgnoreCase));
+    /// <summary>True when the staff member's role can open one of these modules (or has no limit).</summary>
+    private static async Task<bool> RoleAllowsAsync(
+        IUnitOfWork unitOfWork, long userId, long businessId, string[] modules, CancellationToken ct)
+    {
+        var json = await unitOfWork.Query<Staff>()
+            .AsNoTracking()
+            .Where(x => x.UserId == userId && x.BusinessId == businessId && !x.IsDeleted)
+            .Select(x => x.Role.AllowedModulesJson)
+            .FirstOrDefaultAsync(ct);
+        var allowed = BusinessModulesJson.Deserialize(json);
+        if (allowed is null) return true;
+        return modules.Any(m => allowed.Contains(m, StringComparer.OrdinalIgnoreCase));
     }
 
     private static async Task WriteForbiddenAsync(HttpContext context, string code, string message)

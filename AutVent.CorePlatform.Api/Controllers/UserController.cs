@@ -26,9 +26,11 @@ public class UserController(
     public async Task<IActionResult> GetMyPermissions(CancellationToken cancellationToken)
     {
         var permissions = await permissionAccess.GetPermissionNamesAsync(CurrentUserId, cancellationToken);
+        var allowedModules = await permissionAccess.GetAllowedModulesAsync(CurrentUserId, cancellationToken);
         return Ok(ApiResponse<UserPermissionsResponse>.Ok(new UserPermissionsResponse
         {
-            Permissions = permissions
+            Permissions = permissions,
+            AllowedModules = allowedModules
         }));
     }
 

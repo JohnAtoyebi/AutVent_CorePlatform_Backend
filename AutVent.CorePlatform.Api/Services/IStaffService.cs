@@ -15,6 +15,7 @@ public interface IStaffService
     Task<ApiResponse<IReadOnlyCollection<RoleResponse>>> GetRolesAsync(long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<IReadOnlyCollection<PermissionResponse>>> GetAssignablePermissionsAsync(long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<RoleDetailResponse>> CreateRoleAsync(CreateRoleRequest request, long userId, CancellationToken cancellationToken = default);
+    Task<ApiResponse<RoleDetailResponse>> UpdateRoleModulesAsync(long roleId, UpdateRoleModulesRequest request, long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<RoleDetailResponse>> UpdateRoleAsync(long roleId, UpdateRoleRequest request, long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<StaffPermissionsResponse>> GetStaffPermissionsAsync(long staffId, long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<StaffPermissionsResponse>> SetStaffRestrictionsAsync(long staffId, SetStaffRestrictionsRequest request, long userId, CancellationToken cancellationToken = default);

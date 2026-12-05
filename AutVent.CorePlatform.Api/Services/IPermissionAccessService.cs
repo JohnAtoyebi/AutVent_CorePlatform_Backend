@@ -8,5 +8,8 @@ public interface IPermissionAccessService
 
     Task<bool> HasPermissionAsync(long userId, long businessId, string permissionName, CancellationToken cancellationToken = default);
 
+    /// <summary>Module keys the user can open; null means every module (owners, or roles with no limit).</summary>
+    Task<IReadOnlyCollection<string>?> GetAllowedModulesAsync(long userId, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyCollection<string>> GetPermissionNamesAsync(long userId, CancellationToken cancellationToken = default);
 }
