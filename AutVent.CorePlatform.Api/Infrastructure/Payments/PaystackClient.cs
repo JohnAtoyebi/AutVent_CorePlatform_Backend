@@ -27,8 +27,12 @@ public sealed record PaystackTransfer(string Status, string? TransferCode, strin
 /// <summary>
 /// What Paystack says about a transaction, in the smallest unit (kobo). AmountMinor is what was charged;
 /// when the customer bears Paystack's fee it is higher than RequestedAmountMinor, the price we asked for.
+/// FeesMinor is Paystack's cut; for a transfer into a virtual account, ReceiverAccountNumber is that account.
 /// </summary>
-public sealed record PaystackTransaction(string Status, long AmountMinor, long? RequestedAmountMinor, string Currency, string? GatewayResponse, long? Id);
+public sealed record PaystackTransaction(
+    string Status, long AmountMinor, long? RequestedAmountMinor, string Currency, string? GatewayResponse, long? Id,
+    long? FeesMinor = null, string? Channel = null, DateTime? PaidAtUtc = null,
+    string? ReceiverAccountNumber = null, string? SenderName = null);
 
 public interface IPaystackClient
 {
@@ -100,8 +104,21 @@ public sealed class PaystackClient(IHttpClientFactory httpClientFactory, Microso
             RequestedAmountMinor: data.TryGetProperty("requested_amount", out var ra) && ra.TryGetInt64(out var requested) ? requested : null,
             Currency: data.TryGetProperty("currency", out var c) ? c.GetString() ?? string.Empty : string.Empty,
             GatewayResponse: data.TryGetProperty("gateway_response", out var g) ? g.GetString() : null,
-            Id: data.TryGetProperty("id", out var i) && i.TryGetInt64(out var id) ? id : null);
+            Id: data.TryGetProperty("id", out var i) && i.TryGetInt64(out var id) ? id : null,
+            FeesMinor: data.TryGetProperty("fees", out var f) && f.TryGetInt64(out var fees) ? fees : null,
+            Channel: data.TryGetProperty("channel", out var ch) && ch.ValueKind == JsonValueKind.String ? ch.GetString() : null,
+            PaidAtUtc: data.TryGetProperty("paid_at", out var pa) && pa.ValueKind == JsonValueKind.String && pa.TryGetDateTime(out var paidAt)
+                ? paidAt.ToUniversalTime()
+                : null,
+            ReceiverAccountNumber: StringIn(data, "authorization", "receiver_bank_account_number"),
+            SenderName: StringIn(data, "authorization", "sender_name"));
     }
+
+    private static string? StringIn(JsonElement data, string parent, string name) =>
+        data.TryGetProperty(parent, out var p) && p.ValueKind == JsonValueKind.Object &&
+        p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString()
+            : null;
 
     public async Task<string> InitializeTransactionAsync(
         string email, long amountMinor, string reference, string callbackUrl,
