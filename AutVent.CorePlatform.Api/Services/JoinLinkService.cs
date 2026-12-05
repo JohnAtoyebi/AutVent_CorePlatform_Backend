@@ -356,8 +356,19 @@ public sealed class JoinLinkService(
                 // Negative key: a separate throttle from the owner-used-own-link notice.
                 if (ShouldNoticeOwner(-link.Id, now))
                 {
+                    var name = request.FullName.Trim();
                     await NotifyOwnerAsync(business, "Join link turned someone away",
-                        $"{request.FullName.Trim()} tried to join with '{link.Title}', but {limitReached}", cancellationToken);
+                        $"{name} tried to join with '{link.Title}', but {limitReached}", cancellationToken);
+                    // Email too: the owner may not open the dashboard while people are being turned away.
+                    await SafelyAsync(() => EmailOwnerAsync(business,
+                        $"{name} couldn't join {business.BusinessName}: your plan is full",
+                        $"{name} ({email}) just tried to join {business.BusinessName} with your join link \"{link.Title}\", "
+                        + $"but {limitReached}\n\n"
+                        + "They were told the organization can't take new members right now, and nothing was added or charged. "
+                        + "Once you upgrade, they can open the same link and join.\n\n"
+                        + $"Upgrade your plan: {FrontendBase()}/settings/billing\n\n"
+                        + "If more people are turned away we'll email you again, at most every 30 minutes for this link.",
+                        cancellationToken));
                 }
                 return ApiResponse<JoinWithLinkResponse>.Failed(StatusCodes.Status409Conflict,
                     $"{business.BusinessName} can't take new members right now. Please contact them directly.",
