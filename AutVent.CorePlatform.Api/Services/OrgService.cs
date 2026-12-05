@@ -466,8 +466,9 @@ public sealed class OrgService(
         var rows = await unitOfWork.Query<OrgUnitMembership>()
             .Include(x => x.Person)
             .Include(x => x.Unit)
-            .Where(x => x.UnitId == unitId && x.BusinessId == business.Id && !x.IsDeleted)
-            .OrderByDescending(x => x.Id)
+            // People deleted from the workspace aren't shown as group members.
+            .Where(x => x.UnitId == unitId && x.BusinessId == business.Id && !x.IsDeleted && !x.Person.IsDeleted)
+            .OrderBy(x => x.Person.FullName)
             .ToListAsync(cancellationToken);
 
         IReadOnlyCollection<OrgUnitMembershipResponse> items = rows.Select(MapUnitMembership).ToList();
@@ -1872,6 +1873,8 @@ public sealed class OrgService(
         UnitName = x.Unit?.Name ?? string.Empty,
         PersonId = x.PersonId,
         PersonName = x.Person?.FullName ?? string.Empty,
+        PersonEmail = x.Person?.Email,
+        PersonPhone = x.Person?.Phone,
         RoleLabel = x.RoleLabel,
         Notes = x.Notes,
         DateCreated = x.DateCreated

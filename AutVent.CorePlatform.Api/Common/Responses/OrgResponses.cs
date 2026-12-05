@@ -115,6 +115,8 @@ public sealed class OrgUnitMembershipResponse
     public string UnitName { get; init; } = string.Empty;
     public long PersonId { get; init; }
     public string PersonName { get; init; } = string.Empty;
+    public string? PersonEmail { get; init; }
+    public string? PersonPhone { get; init; }
     public string? RoleLabel { get; init; }
     public string? Notes { get; init; }
     public DateTime DateCreated { get; init; }

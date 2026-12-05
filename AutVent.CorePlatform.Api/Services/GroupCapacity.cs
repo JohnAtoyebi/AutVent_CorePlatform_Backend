@@ -8,7 +8,7 @@ namespace AutVent.CorePlatform.Api.Services;
 public static class GroupCapacity
 {
     public static Task<int> CountMembersAsync(IUnitOfWork unitOfWork, long unitId, CancellationToken cancellationToken) =>
-        unitOfWork.Query<OrgUnitMembership>().CountAsync(x => x.UnitId == unitId && !x.IsDeleted, cancellationToken);
+        unitOfWork.Query<OrgUnitMembership>().CountAsync(x => x.UnitId == unitId && !x.IsDeleted && !x.Person.IsDeleted, cancellationToken);
 
     /// <summary>Places left, or null when the group has no limit.</summary>
     public static async Task<int?> SpotsLeftAsync(IUnitOfWork unitOfWork, OrgUnit unit, CancellationToken cancellationToken)
