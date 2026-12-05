@@ -59,6 +59,8 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<StaffInvite> StaffInvites => Set<StaffInvite>();
     public DbSet<WorkspaceInviteLink> WorkspaceInviteLinks => Set<WorkspaceInviteLink>();
     public DbSet<WorkspaceJoinRequest> WorkspaceJoinRequests => Set<WorkspaceJoinRequest>();
+    public DbSet<OrgDonationLink> OrgDonationLinks => Set<OrgDonationLink>();
+    public DbSet<OrgDonation> OrgDonations => Set<OrgDonation>();
     public DbSet<StaffPermissionRestriction> StaffPermissionRestrictions => Set<StaffPermissionRestriction>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
 
@@ -608,6 +610,36 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
                 .WithMany()
                 .HasForeignKey(x => x.BusinessId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrgDonationLink>(entity =>
+        {
+            entity.Property(x => x.Token).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Title).HasMaxLength(150).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(2000);
+            entity.Property(x => x.Currency).HasMaxLength(3);
+            entity.Property(x => x.FixedAmount).HasPrecision(18, 2);
+            entity.Property(x => x.GoalAmount).HasPrecision(18, 2);
+            entity.Property(x => x.SuggestedAmounts).HasMaxLength(200);
+            entity.HasIndex(x => x.Token).IsUnique();
+            entity.HasIndex(x => x.BusinessId);
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Unit).WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<OrgDonation>(entity =>
+        {
+            entity.Property(x => x.DonorName).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.DonorEmail).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.DonorPhone).HasMaxLength(40);
+            entity.Property(x => x.Message).HasMaxLength(500);
+            entity.Property(x => x.Currency).HasMaxLength(3);
+            entity.Property(x => x.Amount).HasPrecision(18, 2);
+            entity.Property(x => x.PaymentReference).HasMaxLength(100).IsRequired();
+            entity.HasIndex(x => x.PaymentReference).IsUnique();
+            entity.HasIndex(x => new { x.LinkId, x.Status });
+            entity.HasOne(x => x.Link).WithMany(x => x.Donations).HasForeignKey(x => x.LinkId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<WorkspaceJoinRequest>(entity =>

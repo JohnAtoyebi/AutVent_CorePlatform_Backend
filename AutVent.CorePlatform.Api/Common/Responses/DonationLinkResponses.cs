@@ -1,0 +1,66 @@
+namespace AutVent.CorePlatform.Api.Common.Responses;
+
+public sealed class DonationLinkResponse
+{
+    public long Id { get; init; }
+    public string Token { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public long? UnitId { get; init; }
+    public string? UnitName { get; init; }
+    public decimal? FixedAmount { get; init; }
+    public IReadOnlyList<decimal> SuggestedAmounts { get; init; } = [];
+    public decimal? GoalAmount { get; init; }
+    public string Currency { get; init; } = "NGN";
+    public DateTime? ExpiresAtUtc { get; init; }
+    public bool IsActive { get; init; }
+    public decimal Raised { get; init; }
+    public int DonationCount { get; init; }
+    public DateTime DateCreated { get; init; }
+}
+
+public sealed class DonationResponse
+{
+    public long Id { get; init; }
+    public string DonorName { get; init; } = string.Empty;
+    public string DonorEmail { get; init; } = string.Empty;
+    public string? Message { get; init; }
+    public bool Anonymous { get; init; }
+    public decimal Amount { get; init; }
+    public string Currency { get; init; } = "NGN";
+    public DateTime? PaidAtUtc { get; init; }
+}
+
+public sealed class PublicDonationLinkResponse
+{
+    public string Title { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public string WorkspaceName { get; init; } = string.Empty;
+    public string? ProgrammeName { get; init; }
+    public decimal? FixedAmount { get; init; }
+    public IReadOnlyList<decimal> SuggestedAmounts { get; init; } = [];
+    public decimal? GoalAmount { get; init; }
+
+    /// <summary>Only shown with a goal, so the progress bar has something to fill.</summary>
+    public decimal? Raised { get; init; }
+    public int? DonationCount { get; init; }
+    public string Currency { get; init; } = "NGN";
+    public DateTime? ExpiresAtUtc { get; init; }
+}
+
+public sealed class DonateResponse
+{
+    public string PaymentUrl { get; init; } = string.Empty;
+    public string Reference { get; init; } = string.Empty;
+}
+
+public sealed class DonationPaymentStatusResponse
+{
+    /// <summary>"paid", "pending" or "failed".</summary>
+    public string Status { get; init; } = "pending";
+    public string WorkspaceName { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string DonorName { get; init; } = string.Empty;
+    public decimal Amount { get; init; }
+    public string Currency { get; init; } = "NGN";
+}
