@@ -56,6 +56,8 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         ["projects"] = ["projects", "academics"],
         ["announcements"] = ["communication"],
         ["donation-links"] = ["donations"],
+        // Money received through Paystack and payouts: any role that can see a money module.
+        ["transactions"] = ["giving", "dues", "contributions", "donations", "fees"],
     };
 
     public async Task InvokeAsync(HttpContext context, IUnitOfWork unitOfWork)
