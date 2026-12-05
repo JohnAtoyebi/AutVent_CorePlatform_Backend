@@ -42,6 +42,9 @@ public sealed class SaveJoinLinkRequest
 
     /// <summary>Workspace role for joiners who get a login. Empty means the limited Member role.</summary>
     public long? RoleId { get; init; }
+
+    /// <summary>The group joiners are added to. Empty means the workspace only.</summary>
+    public long? UnitId { get; init; }
 }
 
 public sealed class JoinWithLinkRequest

@@ -48,6 +48,9 @@ public sealed class OrgUnitResponse
     public string? Description { get; init; }
     public OrgRecordStatus Status { get; init; }
     public int MemberCount { get; init; }
+
+    /// <summary>Null means no limit.</summary>
+    public int? MaxMembers { get; init; }
     public DateTime DateCreated { get; init; }
 }
 

@@ -363,6 +363,7 @@ public sealed class OrgService(
             Kind = request.Kind,
             Description = NormalizeOptional(request.Description),
             Status = request.Status == default ? OrgRecordStatus.Active : request.Status,
+            MaxMembers = request.MaxMembers,
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = DateTime.UtcNow
@@ -400,10 +401,23 @@ public sealed class OrgService(
             .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
         if (entity is null) return NotFoundEntity<OrgUnitResponse>("Unit");
 
+        // A limit below the people already in the group would leave it over its own limit.
+        var currentMembers = entity.Memberships.Count(m => !m.IsDeleted);
+        if (request.MaxMembers is { } newMax && newMax < currentMembers)
+        {
+            var message = $"{entity.Name} already has {currentMembers:N0} {(currentMembers == 1 ? "person" : "people")}. "
+                + $"Set the limit to at least {currentMembers:N0}, or remove people first.";
+            return ApiResponse<OrgUnitResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                message,
+                [new ApiError("GroupLimitBelowMembers", message, nameof(request.MaxMembers))]);
+        }
+
         entity.Name = request.Name.Trim();
         entity.Kind = request.Kind;
         entity.Description = NormalizeOptional(request.Description);
         entity.Status = request.Status == default ? entity.Status : request.Status;
+        entity.MaxMembers = request.MaxMembers;
         entity.DateUpdated = DateTime.UtcNow;
         entity.UpdatedBy = SystemActor;
         unitOfWork.Update(entity);
@@ -472,6 +486,15 @@ public sealed class OrgService(
             existing.Person = person;
             existing.Unit = unit;
             return ApiResponse<OrgUnitMembershipResponse>.Ok(MapUnitMembership(existing), "Member updated");
+        }
+
+        if (await GroupCapacity.IsFullAsync(unitOfWork, unit, cancellationToken))
+        {
+            var message = GroupCapacity.FullMessage(unit);
+            return ApiResponse<OrgUnitMembershipResponse>.Failed(
+                StatusCodes.Status409Conflict,
+                message,
+                [new ApiError("GroupFull", message, nameof(request.PersonId))]);
         }
 
         var entity = new OrgUnitMembership
@@ -1798,6 +1821,7 @@ public sealed class OrgService(
         Description = x.Description,
         Status = x.Status,
         MemberCount = memberCount,
+        MaxMembers = x.MaxMembers,
         DateCreated = x.DateCreated
     };
 

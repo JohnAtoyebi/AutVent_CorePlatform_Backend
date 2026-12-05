@@ -87,14 +87,21 @@ public sealed class JoinLinkService(
 
         var links = await unitOfWork.Query<WorkspaceInviteLink>()
             .Include(x => x.Role)
+            .Include(x => x.Unit)
             .Where(x => x.BusinessId == business.Id && !x.IsDeleted)
             .OrderByDescending(x => x.Id)
             .ToListAsync(cancellationToken);
 
         var pending = await PendingCountsAsync(links.Select(x => x.Id).ToList(), cancellationToken);
         var reserved = await ReservedCountsAsync(links.Select(x => x.Id).ToList(), cancellationToken);
+        var groupFull = new HashSet<long>();
+        foreach (var unit in links.Select(x => LiveUnit(x)).OfType<OrgUnit>().DistinctBy(x => x.Id))
+        {
+            if (await GroupCapacity.IsFullAsync(unitOfWork, unit, cancellationToken)) groupFull.Add(unit.Id);
+        }
         return ApiResponse<IReadOnlyCollection<JoinLinkResponse>>.Ok(
-            links.Select(l => MapLink(l, pending.GetValueOrDefault(l.Id), reserved.GetValueOrDefault(l.Id))).ToList());
+            links.Select(l => MapLink(l, pending.GetValueOrDefault(l.Id), reserved.GetValueOrDefault(l.Id),
+                l.UnitId is { } unitId && groupFull.Contains(unitId))).ToList());
     }
 
     public async Task<ApiResponse<JoinLinkResponse>> CreateAsync(long userId, SaveJoinLinkRequest request, CancellationToken cancellationToken = default)
@@ -107,6 +114,9 @@ public sealed class JoinLinkService(
 
         var (role, roleError) = await ResolveLinkRoleAsync<JoinLinkResponse>(business.Id, request.RoleId, cancellationToken);
         if (roleError is not null) return roleError;
+
+        var (unit, unitError) = await ResolveLinkUnitAsync<JoinLinkResponse>(business.Id, request.UnitId, cancellationToken);
+        if (unitError is not null) return unitError;
 
         var now = DateTime.UtcNow;
         var link = new WorkspaceInviteLink
@@ -121,6 +131,8 @@ public sealed class JoinLinkService(
         Apply(link, request);
         link.RoleId = role?.Id;
         link.Role = role;
+        link.UnitId = unit?.Id;
+        link.Unit = unit;
         link.IsActive = true;
         await unitOfWork.CreateAsync(link, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -129,7 +141,8 @@ public sealed class JoinLinkService(
             $"Join link '{link.Title}' created{(IsPaid(link) ? $" with a {Money(link.FeeAmount!.Value, link.Currency)} fee" : string.Empty)}.",
             businessId: business.Id, entityId: link.Id, cancellationToken: cancellationToken);
 
-        return ApiResponse<JoinLinkResponse>.Created(MapLink(link, 0, 0), "Join link ready");
+        var full = unit is not null && await GroupCapacity.IsFullAsync(unitOfWork, unit, cancellationToken);
+        return ApiResponse<JoinLinkResponse>.Created(MapLink(link, 0, 0, full), "Join link ready");
     }
 
     public async Task<ApiResponse<JoinLinkResponse>> UpdateAsync(long userId, long id, SaveJoinLinkRequest request, CancellationToken cancellationToken = default)
@@ -142,6 +155,9 @@ public sealed class JoinLinkService(
 
         var (role, roleError) = await ResolveLinkRoleAsync<JoinLinkResponse>(business.Id, request.RoleId, cancellationToken);
         if (roleError is not null) return roleError;
+
+        var (unit, unitError) = await ResolveLinkUnitAsync<JoinLinkResponse>(business.Id, request.UnitId, cancellationToken);
+        if (unitError is not null) return unitError;
 
         var link = await unitOfWork.Query<WorkspaceInviteLink>()
             .Include(x => x.Role)
@@ -162,6 +178,8 @@ public sealed class JoinLinkService(
         Apply(link, request);
         link.RoleId = role?.Id;
         link.Role = role;
+        link.UnitId = unit?.Id;
+        link.Unit = unit;
         link.IsActive = request.IsActive;
         link.DateUpdated = DateTime.UtcNow;
         link.UpdatedBy = userId.ToString();
@@ -173,7 +191,9 @@ public sealed class JoinLinkService(
 
         var pending = await PendingCountsAsync([link.Id], cancellationToken);
         var reserved = await ReservedCountsAsync([link.Id], cancellationToken);
-        return ApiResponse<JoinLinkResponse>.Ok(MapLink(link, pending.GetValueOrDefault(link.Id), reserved.GetValueOrDefault(link.Id)), "Join link updated");
+        var groupIsFull = unit is not null && await GroupCapacity.IsFullAsync(unitOfWork, unit, cancellationToken);
+        return ApiResponse<JoinLinkResponse>.Ok(
+            MapLink(link, pending.GetValueOrDefault(link.Id), reserved.GetValueOrDefault(link.Id), groupIsFull), "Join link updated");
     }
 
     public async Task<ApiResponse<bool>> DisableAsync(long userId, long id, CancellationToken cancellationToken = default)
@@ -237,6 +257,11 @@ public sealed class JoinLinkService(
         var taken = await SpotsTakenAsync(link, cancellationToken);
         if (link.MaxJoins is { } max && taken >= max) return LinkFull<PublicJoinLinkResponse>();
 
+        var group = LiveUnit(link);
+        int? groupSpots = group is null ? null : await GroupCapacity.SpotsLeftAsync(unitOfWork, group, cancellationToken);
+        if (groupSpots is 0) return LinkFull<PublicJoinLinkResponse>();
+        int? linkSpots = link.MaxJoins is { } m ? Math.Max(0, m - taken) : null;
+
         return ApiResponse<PublicJoinLinkResponse>.Ok(new PublicJoinLinkResponse
         {
             Title = link.Title,
@@ -248,7 +273,14 @@ public sealed class JoinLinkService(
             ExpiresAtUtc = link.ExpiresAtUtc,
             FeeAmount = IsPaid(link) ? link.FeeAmount : null,
             Currency = link.Currency,
-            SpotsLeft = link.MaxJoins is { } m ? Math.Max(0, m - taken) : null,
+            SpotsLeft = (linkSpots, groupSpots) switch
+            {
+                ({ } a, { } b) => Math.Min(a, b),
+                ({ } a, null) => a,
+                (null, { } b) => b,
+                _ => null
+            },
+            GroupName = group?.Name,
             CustomFields = JoinLinkFields.ReadFields(link.CustomFieldsJson)
         });
     }
@@ -258,6 +290,7 @@ public sealed class JoinLinkService(
         var link = await FindOpenLinkAsync(token, cancellationToken);
         if (link is null) return LinkClosed<JoinWithLinkResponse>();
         if (link.MaxJoins is { } max && await SpotsTakenAsync(link, cancellationToken) >= max) return LinkFull<JoinWithLinkResponse>();
+        if (LiveUnit(link) is { } group && await GroupCapacity.IsFullAsync(unitOfWork, group, cancellationToken)) return LinkFull<JoinWithLinkResponse>();
 
         var (answers, answerField, answerError) = JoinLinkFields.Validate(JoinLinkFields.ReadFields(link.CustomFieldsJson), request.Answers);
         if (answerError is not null) return Invalid<JoinWithLinkResponse>($"Answers.{answerField}", answerError);
@@ -529,7 +562,7 @@ public sealed class JoinLinkService(
     public async Task<string?> CheckCanAcceptAsync(long joinRequestId, CancellationToken cancellationToken = default)
     {
         var joinRequest = await unitOfWork.Query<WorkspaceJoinRequest>()
-            .Include(x => x.Link)
+            .Include(x => x.Link).ThenInclude(x => x.Unit)
             .FirstOrDefaultAsync(x => x.Id == joinRequestId && !x.IsDeleted, cancellationToken);
         if (joinRequest is null || joinRequest.Status == JoinRequestStatus.Cancelled) return "This invite is no longer valid.";
         if (joinRequest.Status == JoinRequestStatus.Joined) return null;
@@ -539,13 +572,19 @@ public sealed class JoinLinkService(
         var link = joinRequest.Link;
         if (link.IsDeleted || !link.IsActive || link.ExpiresAtUtc <= DateTime.UtcNow) return "This join link has closed.";
         if (link.MaxJoins is { } max && await SpotsTakenAsync(link, cancellationToken) >= max) return "This join link is full.";
+        if (LiveUnit(link) is { } group
+            && !(joinRequest.PersonId is { } personId && await GroupCapacity.IsMemberAsync(unitOfWork, group.Id, personId, cancellationToken))
+            && await GroupCapacity.IsFullAsync(unitOfWork, group, cancellationToken))
+        {
+            return $"{group.Name} is full.";
+        }
         return null;
     }
 
     public async Task CompleteJoinAsync(long joinRequestId, CancellationToken cancellationToken = default)
     {
         var joinRequest = await unitOfWork.Query<WorkspaceJoinRequest>()
-            .Include(x => x.Link)
+            .Include(x => x.Link).ThenInclude(x => x.Unit)
             .Include(x => x.Business)
             .FirstOrDefaultAsync(x => x.Id == joinRequestId && !x.IsDeleted, cancellationToken);
         if (joinRequest is null || joinRequest.Status == JoinRequestStatus.Joined) return;
@@ -566,6 +605,23 @@ public sealed class JoinLinkService(
         link.DateUpdated = now;
         link.UpdatedBy = SystemActor;
         unitOfWork.Update(link);
+
+        // A group link also puts them in the group. The limit was checked before they could join or pay,
+        // so someone who got through (or paid) is added even if the group filled up in between.
+        var group = LiveUnit(link);
+        if (group is not null && !await GroupCapacity.IsMemberAsync(unitOfWork, group.Id, person.Id, cancellationToken))
+        {
+            await unitOfWork.CreateAsync(new OrgUnitMembership
+            {
+                BusinessId = business.Id,
+                UnitId = group.Id,
+                PersonId = person.Id,
+                Notes = $"Joined with the link \"{link.Title}\"",
+                IsActive = true,
+                CreatedBy = SystemActor,
+                DateCreated = now
+            }, cancellationToken);
+        }
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await SafelyAsync(() => orgEmails.WelcomeAsync(business, person, cancellationToken));
@@ -573,7 +629,10 @@ public sealed class JoinLinkService(
             $"{joinRequest.FullName} joined with '{link.Title}'.",
             businessId: business.Id, entityId: joinRequest.Id, cancellationToken: cancellationToken);
         await NotifyOwnerAsync(business, "New member joined",
-            $"{joinRequest.FullName} joined with '{link.Title}'.", cancellationToken);
+            group is null
+                ? $"{joinRequest.FullName} joined with '{link.Title}'."
+                : $"{joinRequest.FullName} joined {group.Name} with '{link.Title}'.",
+            cancellationToken);
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────
@@ -777,6 +836,7 @@ public sealed class JoinLinkService(
         var now = DateTime.UtcNow;
         return unitOfWork.Query<WorkspaceInviteLink>()
             .Include(x => x.Business)
+            .Include(x => x.Unit)
             .FirstOrDefaultAsync(x => x.Token == clean && x.IsActive && !x.IsDeleted && x.ExpiresAtUtc > now
                                       && !x.Business.IsDeleted && x.Business.IsActive, cancellationToken);
     }
@@ -846,7 +906,7 @@ public sealed class JoinLinkService(
         return JoinLinkFields.AsNotes(answers, PersonNotesLimit - used);
     }
 
-    private JoinLinkResponse MapLink(WorkspaceInviteLink link, int pending, int reserved) => new()
+    private JoinLinkResponse MapLink(WorkspaceInviteLink link, int pending, int reserved, bool groupFull = false) => new()
     {
         Id = link.Id,
         Title = link.Title,
@@ -863,13 +923,29 @@ public sealed class JoinLinkService(
         Currency = link.Currency,
         FeeEntryType = link.FeeEntryType,
         IsActive = link.IsActive,
-        IsOpen = link.IsActive && link.ExpiresAtUtc > DateTime.UtcNow
+        IsOpen = link.IsActive && link.ExpiresAtUtc > DateTime.UtcNow && !groupFull
                  && (link.MaxJoins is not { } max || link.JoinedCount + reserved < max),
         DateCreated = link.DateCreated,
         CustomFields = JoinLinkFields.ReadFields(link.CustomFieldsJson),
         RoleId = link.Role is { IsDeleted: false } ? link.RoleId : null,
-        RoleName = link.Role is { IsDeleted: false } role ? role.Name : MemberRoleName
+        RoleName = link.Role is { IsDeleted: false } role ? role.Name : MemberRoleName,
+        UnitId = LiveUnit(link)?.Id,
+        UnitName = LiveUnit(link)?.Name
     };
+
+    /// <summary>The link's group, unless it has since been deleted (then the link adds people to the workspace only).</summary>
+    private static OrgUnit? LiveUnit(WorkspaceInviteLink link) => link.Unit is { IsDeleted: false } unit ? unit : null;
+
+    private async Task<(OrgUnit? Unit, ApiResponse<T>? Error)> ResolveLinkUnitAsync<T>(
+        long businessId, long? unitId, CancellationToken cancellationToken)
+    {
+        if (unitId is null or <= 0) return (null, null);
+        var unit = await unitOfWork.Query<OrgUnit>()
+            .FirstOrDefaultAsync(x => x.Id == unitId && x.BusinessId == businessId && !x.IsDeleted, cancellationToken);
+        return unit is null
+            ? (null, Invalid<T>(nameof(SaveJoinLinkRequest.UnitId), "Pick one of your workspace's groups."))
+            : (unit, null);
+    }
 
     private static ApiResponse<JoinPaymentStatusResponse> Status(WorkspaceJoinRequest joinRequest, string status) =>
         ApiResponse<JoinPaymentStatusResponse>.Ok(new JoinPaymentStatusResponse
