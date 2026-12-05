@@ -125,6 +125,9 @@ public sealed class OrgLedgerEntryResponse
     public string? Notes { get; init; }
     public OrgLedgerEntryStatus Status { get; init; }
     public DateTime DateCreated { get; init; }
+
+    /// <summary>Paystack confirmed this payment, so it can't be edited or deleted.</summary>
+    public bool IsPaystackPayment { get; init; }
 }
 
 public sealed class OrgProjectResponse

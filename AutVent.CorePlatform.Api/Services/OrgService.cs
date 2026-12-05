@@ -880,7 +880,9 @@ public sealed class OrgService(
             var rows = await query.OrderByDescending(x => x.OccurredAtUtc)
                 .Skip((page - 1) * size).Take(size)
                 .ToListAsync(ct);
-            IReadOnlyCollection<OrgLedgerEntryResponse> items = rows.Select(MapLedger).ToList();
+            var pageIds = rows.Select(x => x.Id).ToList();
+            var paystackIds = (await PaystackEntryIds(businessId).Where(id => pageIds.Contains(id)).ToListAsync(ct)).ToHashSet();
+            IReadOnlyCollection<OrgLedgerEntryResponse> items = rows.Select(x => MapLedger(x, paystackIds.Contains(x.Id))).ToList();
             return (total, items);
         }, cancellationToken);
 
@@ -1158,6 +1160,9 @@ public sealed class OrgService(
             .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
         if (entity is null) return NotFoundEntity<OrgLedgerEntryResponse>("Ledger entry");
 
+        var locked = await RefuseIfPaystackEntryAsync<OrgLedgerEntryResponse>(business.Id, entity.Id, "edited", cancellationToken);
+        if (locked is not null) return locked;
+
         if (request.EventId.HasValue)
         {
             var eventExists = await unitOfWork.Query<OrgEvent>()
@@ -1202,8 +1207,41 @@ public sealed class OrgService(
         return ApiResponse<OrgLedgerEntryResponse>.Ok(MapLedger(entity), "Ledger entry updated");
     }
 
-    public Task<ApiResponse<object>> DeleteLedgerEntryAsync(long userId, long id, CancellationToken cancellationToken = default) =>
-        SoftDeleteAsync<OrgLedgerEntry>(userId, id, "Ledger entry", nameof(OrgLedgerEntry), cancellationToken);
+    public async Task<ApiResponse<object>> DeleteLedgerEntryAsync(long userId, long id, CancellationToken cancellationToken = default)
+    {
+        var business = await ResolveBusinessAsync(userId, cancellationToken);
+        if (business is not null)
+        {
+            var locked = await RefuseIfPaystackEntryAsync<object>(business.Id, id, "deleted", cancellationToken);
+            if (locked is not null) return locked;
+        }
+        return await SoftDeleteAsync<OrgLedgerEntry>(userId, id, "Ledger entry", nameof(OrgLedgerEntry), cancellationToken);
+    }
+
+    /// <summary>
+    /// Ledger entries for money Paystack confirmed: donation-link gifts, join-link fees and transfers into
+    /// a virtual account. The amount came from Paystack, so the organization must not be able to change it.
+    /// </summary>
+    private IQueryable<long> PaystackEntryIds(long businessId) =>
+        unitOfWork.Query<OrgDonation>()
+            .Where(x => x.BusinessId == businessId && x.LedgerEntryId != null)
+            .Select(x => x.LedgerEntryId!.Value)
+            .Concat(unitOfWork.Query<WorkspaceJoinRequest>()
+                .Where(x => x.BusinessId == businessId && x.LedgerEntryId != null)
+                .Select(x => x.LedgerEntryId!.Value))
+            .Concat(unitOfWork.Query<InboundTransfer>()
+                .Where(x => x.BusinessId == businessId && x.LedgerEntryId != null)
+                .Select(x => x.LedgerEntryId!.Value));
+
+    private async Task<ApiResponse<T>?> RefuseIfPaystackEntryAsync<T>(
+        long businessId, long entryId, string action, CancellationToken cancellationToken)
+    {
+        if (!await PaystackEntryIds(businessId).AnyAsync(id => id == entryId, cancellationToken)) return null;
+        return ApiResponse<T>.Failed(
+            StatusCodes.Status409Conflict,
+            $"This payment was confirmed by Paystack and can't be {action}",
+            [new ApiError("PaystackPaymentLocked", $"Payments received through Paystack can't be {action}.", "id")]);
+    }
 
     public Task<ApiResponse<PagedResponse<OrgProjectResponse>>> ListProjectsAsync(
         long userId, PagedQueryRequest request, CancellationToken cancellationToken = default) =>
@@ -1822,8 +1860,11 @@ public sealed class OrgService(
         DateCreated = x.DateCreated
     };
 
-    private static OrgLedgerEntryResponse MapLedger(OrgLedgerEntry x) => new()
+    private static OrgLedgerEntryResponse MapLedger(OrgLedgerEntry x) => MapLedger(x, false);
+
+    private static OrgLedgerEntryResponse MapLedger(OrgLedgerEntry x, bool isPaystackPayment) => new()
     {
+        IsPaystackPayment = isPaystackPayment,
         Id = x.Id,
         BusinessId = x.BusinessId,
         EntryType = x.EntryType,
