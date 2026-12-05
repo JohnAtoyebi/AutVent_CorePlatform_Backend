@@ -259,7 +259,7 @@ public sealed class JoinLinkService(
 
         var group = LiveUnit(link);
         int? groupSpots = group is null ? null : await GroupCapacity.SpotsLeftAsync(unitOfWork, group, cancellationToken);
-        if (groupSpots is 0) return LinkFull<PublicJoinLinkResponse>();
+        if (groupSpots is 0) return GroupFull<PublicJoinLinkResponse>(group!);
         int? linkSpots = link.MaxJoins is { } m ? Math.Max(0, m - taken) : null;
 
         return ApiResponse<PublicJoinLinkResponse>.Ok(new PublicJoinLinkResponse
@@ -290,7 +290,7 @@ public sealed class JoinLinkService(
         var link = await FindOpenLinkAsync(token, cancellationToken);
         if (link is null) return LinkClosed<JoinWithLinkResponse>();
         if (link.MaxJoins is { } max && await SpotsTakenAsync(link, cancellationToken) >= max) return LinkFull<JoinWithLinkResponse>();
-        if (LiveUnit(link) is { } group && await GroupCapacity.IsFullAsync(unitOfWork, group, cancellationToken)) return LinkFull<JoinWithLinkResponse>();
+        if (LiveUnit(link) is { } group && await GroupCapacity.IsFullAsync(unitOfWork, group, cancellationToken)) return GroupFull<JoinWithLinkResponse>(group);
 
         var (answers, answerField, answerError) = JoinLinkFields.Validate(JoinLinkFields.ReadFields(link.CustomFieldsJson), request.Answers);
         if (answerError is not null) return Invalid<JoinWithLinkResponse>($"Answers.{answerField}", answerError);
@@ -1038,6 +1038,11 @@ public sealed class JoinLinkService(
     private static ApiResponse<T> LinkFull<T>() =>
         ApiResponse<T>.Failed(StatusCodes.Status410Gone, "This join link is full",
             [new ApiError("JoinLinkFull", "Join link has reached its limit", "token")]);
+
+    /// <summary>The link still has room, but the group it adds people to doesn't.</summary>
+    private static ApiResponse<T> GroupFull<T>(OrgUnit group) =>
+        ApiResponse<T>.Failed(StatusCodes.Status410Gone, $"{group.Name} is full",
+            [new ApiError("JoinGroupFull", $"{group.Name} is full", "token")]);
 
     /// <summary>
     /// The workspace's own Member role, made the first time someone joins with a login.
