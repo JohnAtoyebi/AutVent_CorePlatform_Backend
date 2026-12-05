@@ -11,7 +11,8 @@ public sealed class AdminUserService(
     IUnitOfWork unitOfWork,
     IAuditLogService auditLogService,
     INotificationService notificationService,
-    IAccessContext accessContext) : IAdminUserService
+    IAccessContext accessContext,
+    IAdminProtectionService adminProtection) : IAdminUserService
 {
     private const string SystemActor = "system";
 
@@ -198,6 +199,9 @@ public sealed class AdminUserService(
                 "User is already inactive",
                 [new ApiError("AlreadyInactive", "This user is already inactive", nameof(id))]);
         }
+
+        var blocked = await adminProtection.BlockIfProtectedAsync<bool>(user, "suspended", cancellationToken);
+        if (blocked is not null) return blocked;
 
         user.IsActive = false;
         user.DateSuspended = DateTime.UtcNow;
