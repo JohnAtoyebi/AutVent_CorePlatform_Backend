@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Domain.Enums;
 
 namespace AutVent.CorePlatform.Api.Common.Requests;
@@ -34,6 +35,10 @@ public sealed class SaveJoinLinkRequest
 
     /// <summary>On update: false turns the link off.</summary>
     public bool IsActive { get; init; } = true;
+
+    /// <summary>Extra questions for joiners. Null on update keeps the current ones; [] removes them.</summary>
+    [MaxLength(JoinLinkFields.MaxFields)]
+    public List<JoinLinkField>? CustomFields { get; init; }
 }
 
 public sealed class JoinWithLinkRequest
@@ -46,6 +51,9 @@ public sealed class JoinWithLinkRequest
 
     [MaxLength(20)]
     public string? PhoneNumber { get; init; }
+
+    /// <summary>Answers to the link's extra questions, by question key.</summary>
+    public Dictionary<string, string?>? Answers { get; init; }
 }
 
 public sealed class JoinPaymentWebhookRequest

@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Domain.Enums;
 
 namespace AutVent.CorePlatform.Api.Common.Responses;
@@ -24,6 +25,7 @@ public sealed class JoinLinkResponse
     /// <summary>Active, not expired and not full.</summary>
     public bool IsOpen { get; init; }
     public DateTime DateCreated { get; init; }
+    public IReadOnlyList<JoinLinkField> CustomFields { get; init; } = [];
 }
 
 public sealed class JoinRequestResponse
@@ -40,6 +42,7 @@ public sealed class JoinRequestResponse
     public DateTime? JoinedAtUtc { get; init; }
     public long? PersonId { get; init; }
     public DateTime DateCreated { get; init; }
+    public IReadOnlyList<JoinLinkAnswer> Answers { get; init; } = [];
 }
 
 /// <summary>What someone opening a shared link sees before joining.</summary>
@@ -57,6 +60,9 @@ public sealed class PublicJoinLinkResponse
 
     /// <summary>Null when there's no limit.</summary>
     public int? SpotsLeft { get; init; }
+
+    /// <summary>Extra questions to show on the form, after name, email and phone.</summary>
+    public IReadOnlyList<JoinLinkField> CustomFields { get; init; } = [];
 }
 
 public sealed class JoinWithLinkResponse

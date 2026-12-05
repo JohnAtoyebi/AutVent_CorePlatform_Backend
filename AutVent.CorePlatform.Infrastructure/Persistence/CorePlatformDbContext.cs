@@ -597,6 +597,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Description).HasMaxLength(1000);
             entity.Property(x => x.Currency).HasMaxLength(3);
             entity.Property(x => x.FeeAmount).HasPrecision(18, 2);
+            entity.Property(x => x.CustomFieldsJson).HasColumnType("text");
             entity.HasIndex(x => x.Token).IsUnique();
             entity.HasIndex(x => x.BusinessId);
             entity.HasOne(x => x.Business)
@@ -612,6 +613,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.PhoneNumber).HasMaxLength(20);
             entity.Property(x => x.PaymentReference).HasMaxLength(100);
             entity.Property(x => x.AmountPaid).HasPrecision(18, 2);
+            entity.Property(x => x.AnswersJson).HasColumnType("text");
             entity.HasIndex(x => x.PaymentReference).IsUnique();
             entity.HasIndex(x => new { x.LinkId, x.EmailAddress });
             entity.HasOne(x => x.Link)

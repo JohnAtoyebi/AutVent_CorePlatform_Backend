@@ -38,6 +38,9 @@ public class WorkspaceInviteLink : BaseEntity
     /// <summary>How a paid join is recorded in the workspace ledger (Dues by default).</summary>
     public OrgLedgerEntryType FeeEntryType { get; set; } = OrgLedgerEntryType.Dues;
 
+    /// <summary>Extra questions the owner asks joiners, as JSON. Null when there are none.</summary>
+    public string? CustomFieldsJson { get; set; }
+
     public virtual Business Business { get; set; } = null!;
     public virtual ICollection<WorkspaceJoinRequest> Requests { get; set; } = new List<WorkspaceJoinRequest>();
 }
