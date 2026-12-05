@@ -173,6 +173,17 @@ public class StaffController(IStaffService staffService) : ApiControllerBase
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>Which modules people with this role can open. A new role opens none until set.</summary>
+    [HttpPut("roles/{roleId:long}/modules")]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<RoleDetailResponse>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateRoleModules(long roleId, [FromBody] UpdateRoleModulesRequest request, CancellationToken cancellationToken)
+    {
+        var response = await staffService.UpdateRoleModulesAsync(roleId, request, CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpDelete("roles/{roleId:long}")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status409Conflict)]

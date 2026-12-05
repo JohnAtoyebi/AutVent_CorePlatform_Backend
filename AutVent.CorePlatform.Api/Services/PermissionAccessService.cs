@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -45,6 +46,20 @@ public sealed class PermissionAccessService(IUnitOfWork unitOfWork) : IPermissio
                     .Any(r => r.StaffId == x.Id && r.PermissionId == rp.PermissionId && !r.IsDeleted)))
             .Where(rp => rp.IsActive && !rp.IsDeleted && rp.Permission != null && rp.Permission.IsActive)
             .AnyAsync(rp => rp.Permission.Name.ToLower() == normalized, cancellationToken);
+    }
+
+    public async Task<IReadOnlyCollection<string>?> GetAllowedModulesAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
+    {
+        var business = await ResolveBusinessAsync(userId, cancellationToken);
+        if (business is null || business.UserId == userId) return null;
+
+        var json = await unitOfWork.Query<Staff>()
+            .Where(x => x.UserId == userId && x.BusinessId == business.Id && !x.IsDeleted && x.IsActive)
+            .Select(x => x.Role.AllowedModulesJson)
+            .FirstOrDefaultAsync(cancellationToken);
+        return BusinessModulesJson.Deserialize(json);
     }
 
     public async Task<IReadOnlyCollection<string>> GetPermissionNamesAsync(

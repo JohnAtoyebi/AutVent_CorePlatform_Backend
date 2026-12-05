@@ -26,6 +26,10 @@ public sealed class JoinLinkResponse
     public bool IsOpen { get; init; }
     public DateTime DateCreated { get; init; }
     public IReadOnlyList<JoinLinkField> CustomFields { get; init; } = [];
+
+    /// <summary>Role joiners get. Null means the limited Member role.</summary>
+    public long? RoleId { get; init; }
+    public string RoleName { get; init; } = "Member";
 }
 
 public sealed class JoinRequestResponse

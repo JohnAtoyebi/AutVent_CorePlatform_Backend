@@ -599,6 +599,10 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.FeeAmount).HasPrecision(18, 2);
             entity.Property(x => x.CustomFieldsJson).HasColumnType("text");
             entity.HasIndex(x => x.Token).IsUnique();
+            entity.HasOne(x => x.Role)
+                .WithMany()
+                .HasForeignKey(x => x.RoleId)
+                .OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(x => x.BusinessId);
             entity.HasOne(x => x.Business)
                 .WithMany()

@@ -2272,6 +2272,9 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("AllowedModulesJson")
+                        .HasColumnType("text");
+
                     b.Property<long?>("BusinessId")
                         .HasColumnType("bigint");
 
@@ -3774,6 +3777,9 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<int>("PersonRole")
                         .HasColumnType("integer");
 
+                    b.Property<long?>("RoleId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -3791,6 +3797,8 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BusinessId");
+
+                    b.HasIndex("RoleId");
 
                     b.HasIndex("Token")
                         .IsUnique();
@@ -4695,7 +4703,14 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.Role", "Role")
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Business");
+
+                    b.Navigation("Role");
                 });
 
             modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.WorkspaceJoinRequest", b =>

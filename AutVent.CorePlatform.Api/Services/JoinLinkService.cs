@@ -56,6 +56,7 @@ public sealed class JoinLinkService(
     private const string SystemActor = "system";
     private const string ManagePermission = "staff.manage";
     public const string MemberRoleName = "Member";
+    private const string OwnerRoleName = "Owner";
     private const string MemberPermission = "dashboard.view";
     public const string ReferencePrefix = "avjoin_";
 
@@ -73,6 +74,7 @@ public sealed class JoinLinkService(
         if (error is not null) return error;
 
         var links = await unitOfWork.Query<WorkspaceInviteLink>()
+            .Include(x => x.Role)
             .Where(x => x.BusinessId == business.Id && !x.IsDeleted)
             .OrderByDescending(x => x.Id)
             .ToListAsync(cancellationToken);
@@ -91,6 +93,9 @@ public sealed class JoinLinkService(
         var invalid = Validate<JoinLinkResponse>(request);
         if (invalid is not null) return invalid;
 
+        var (role, roleError) = await ResolveLinkRoleAsync<JoinLinkResponse>(business.Id, request.RoleId, cancellationToken);
+        if (roleError is not null) return roleError;
+
         var now = DateTime.UtcNow;
         var link = new WorkspaceInviteLink
         {
@@ -102,6 +107,8 @@ public sealed class JoinLinkService(
             DateCreated = now
         };
         Apply(link, request);
+        link.RoleId = role?.Id;
+        link.Role = role;
         link.IsActive = true;
         await unitOfWork.CreateAsync(link, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -121,7 +128,11 @@ public sealed class JoinLinkService(
         var invalid = Validate<JoinLinkResponse>(request, isUpdate: true);
         if (invalid is not null) return invalid;
 
+        var (role, roleError) = await ResolveLinkRoleAsync<JoinLinkResponse>(business.Id, request.RoleId, cancellationToken);
+        if (roleError is not null) return roleError;
+
         var link = await unitOfWork.Query<WorkspaceInviteLink>()
+            .Include(x => x.Role)
             .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
         if (link is null) return NotFound<JoinLinkResponse>("Join link");
 
@@ -137,6 +148,8 @@ public sealed class JoinLinkService(
         }
 
         Apply(link, request);
+        link.RoleId = role?.Id;
+        link.Role = role;
         link.IsActive = request.IsActive;
         link.DateUpdated = DateTime.UtcNow;
         link.UpdatedBy = userId.ToString();
@@ -541,7 +554,7 @@ public sealed class JoinLinkService(
 
         if (staff is null)
         {
-            var memberRole = await EnsureMemberRoleAsync(business.Id, now, cancellationToken);
+            var memberRole = await JoinerRoleAsync(link, business.Id, now, cancellationToken);
 
             staff = new Staff
             {
@@ -786,7 +799,9 @@ public sealed class JoinLinkService(
         IsOpen = link.IsActive && link.ExpiresAtUtc > DateTime.UtcNow
                  && (link.MaxJoins is not { } max || link.JoinedCount + reserved < max),
         DateCreated = link.DateCreated,
-        CustomFields = JoinLinkFields.ReadFields(link.CustomFieldsJson)
+        CustomFields = JoinLinkFields.ReadFields(link.CustomFieldsJson),
+        RoleId = link.Role is { IsDeleted: false } ? link.RoleId : null,
+        RoleName = link.Role is { IsDeleted: false } role ? role.Name : MemberRoleName
     };
 
     private static ApiResponse<JoinPaymentStatusResponse> Status(WorkspaceJoinRequest joinRequest, string status) =>
@@ -885,6 +900,33 @@ public sealed class JoinLinkService(
     /// The workspace's own Member role, made the first time someone joins with a login.
     /// It only opens the dashboard; owners can widen it under roles like any other.
     /// </summary>
+    /// <summary>
+    /// The role a link may hand out: one of this workspace's own roles, never Owner. Null in, null out
+    /// (the limited Member role is used).
+    /// </summary>
+    private async Task<(Role? Role, ApiResponse<T>? Error)> ResolveLinkRoleAsync<T>(
+        long businessId, long? roleId, CancellationToken cancellationToken)
+    {
+        if (roleId is null or <= 0) return (null, null);
+        var role = await unitOfWork.Query<Role>()
+            .FirstOrDefaultAsync(x => x.Id == roleId && x.BusinessId == businessId && !x.IsDeleted && x.IsActive, cancellationToken);
+        if (role is null || string.Equals(role.Name, OwnerRoleName, StringComparison.OrdinalIgnoreCase))
+            return (null, Invalid<T>(nameof(SaveJoinLinkRequest.RoleId), "Pick one of your workspace's roles for joiners."));
+        return (role, null);
+    }
+
+    /// <summary>The link's role if it's still there, otherwise the limited Member role.</summary>
+    private async Task<Role> JoinerRoleAsync(WorkspaceInviteLink link, long businessId, DateTime now, CancellationToken cancellationToken)
+    {
+        if (link.RoleId is { } roleId)
+        {
+            var role = await unitOfWork.Query<Role>()
+                .FirstOrDefaultAsync(x => x.Id == roleId && x.BusinessId == businessId && !x.IsDeleted && x.IsActive, cancellationToken);
+            if (role is not null && !string.Equals(role.Name, OwnerRoleName, StringComparison.OrdinalIgnoreCase)) return role;
+        }
+        return await EnsureMemberRoleAsync(businessId, now, cancellationToken);
+    }
+
     private async Task<Role> EnsureMemberRoleAsync(long businessId, DateTime now, CancellationToken cancellationToken)
     {
         var role = await unitOfWork.Query<Role>()
@@ -897,6 +939,8 @@ public sealed class JoinLinkService(
             Name = MemberRoleName,
             Description = "Joined with a workspace link. Can sign in and see the dashboard.",
             IsDefault = false,
+            // Opens no modules until the owner chooses what members can see.
+            AllowedModulesJson = "[]",
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = now

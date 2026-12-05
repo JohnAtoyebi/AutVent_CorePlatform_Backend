@@ -41,6 +41,13 @@ public class WorkspaceInviteLink : BaseEntity
     /// <summary>Extra questions the owner asks joiners, as JSON. Null when there are none.</summary>
     public string? CustomFieldsJson { get; set; }
 
+    /// <summary>
+    /// The workspace role joiners get when the link gives a login. Null means the limited
+    /// Member role (dashboard only), which the owner can change under staff roles.
+    /// </summary>
+    public long? RoleId { get; set; }
+    public virtual Role? Role { get; set; }
+
     public virtual Business Business { get; set; } = null!;
     public virtual ICollection<WorkspaceJoinRequest> Requests { get; set; } = new List<WorkspaceJoinRequest>();
 }

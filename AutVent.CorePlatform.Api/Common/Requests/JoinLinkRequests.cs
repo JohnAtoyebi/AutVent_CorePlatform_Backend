@@ -39,6 +39,9 @@ public sealed class SaveJoinLinkRequest
     /// <summary>Extra questions for joiners. Null on update keeps the current ones; [] removes them.</summary>
     [MaxLength(JoinLinkFields.MaxFields)]
     public List<JoinLinkField>? CustomFields { get; init; }
+
+    /// <summary>Workspace role for joiners who get a login. Empty means the limited Member role.</summary>
+    public long? RoleId { get; init; }
 }
 
 public sealed class JoinWithLinkRequest
