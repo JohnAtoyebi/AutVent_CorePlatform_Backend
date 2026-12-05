@@ -111,10 +111,15 @@ public sealed class OrgEmailService(
         // Not saved: just carries the donor's name and address to the template.
         var donor = new OrgPerson { Id = entry.PersonId ?? 0, FullName = donorName, Email = donorEmail.Trim() };
         await SendAsync(business, donor, "payment-receipt", entry.Id, Templates.OrgPaymentReceipt,
-            kind == "dues" ? $"Receipt: your dues to {business.BusinessName}" : $"Thank you: your donation to {business.BusinessName}",
+            kind switch
+            {
+                "dues" => $"Receipt: your dues to {business.BusinessName}",
+                "contribution" => $"Receipt: your contribution to {business.BusinessName}",
+                _ => $"Thank you: your donation to {business.BusinessName}"
+            },
             new Dictionary<string, object>
             {
-                ["paymentLabel"] = Encode($"{(kind == "dues" ? "Dues" : "Donation")}: {linkTitle}"),
+                ["paymentLabel"] = Encode($"{char.ToUpperInvariant(kind[0])}{kind[1..]}: {linkTitle}"),
                 ["paymentLabelLower"] = Encode(kind),
                 ["amount"] = Encode(FormatMoney(entry.Amount, entry.Currency)),
                 ["paidOn"] = Encode(FormatDate(entry.OccurredAtUtc)),

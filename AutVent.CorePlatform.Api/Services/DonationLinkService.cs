@@ -253,7 +253,12 @@ public sealed class DonationLinkService(
                 callback,
                 new Dictionary<string, string>
                 {
-                    ["purpose"] = link.EntryType == OrgLedgerEntryType.Dues ? "dues" : "donation",
+                    ["purpose"] = link.EntryType switch
+                    {
+                        OrgLedgerEntryType.Dues => "dues",
+                        OrgLedgerEntryType.Contribution => "contribution",
+                        _ => "donation"
+                    },
                     ["workspace"] = link.Business.BusinessName,
                     ["link"] = link.Title
                 },
@@ -331,18 +336,28 @@ public sealed class DonationLinkService(
             var unitId = link.UnitId is { } id && await unitOfWork.Query<OrgUnit>().AnyAsync(u => u.Id == id && !u.IsDeleted, cancellationToken)
                 ? link.UnitId
                 : null;
-            var isDues = link.EntryType == OrgLedgerEntryType.Dues;
-            var donorLabel = donation.Anonymous && !isDues ? "Anonymous donor" : donation.DonorName;
+            // Dues and contributions can settle what a member already owes; only dues are never anonymous.
+            var type = link.EntryType is OrgLedgerEntryType.Dues or OrgLedgerEntryType.Contribution
+                ? link.EntryType
+                : OrgLedgerEntryType.Donation;
+            var isMemberPayment = type != OrgLedgerEntryType.Donation;
+            var kind = type switch
+            {
+                OrgLedgerEntryType.Dues => "dues",
+                OrgLedgerEntryType.Contribution => "contribution",
+                _ => "donation"
+            };
+            var donorLabel = donation.Anonymous && type != OrgLedgerEntryType.Dues ? "Anonymous donor" : donation.DonorName;
             var notes = string.IsNullOrWhiteSpace(donation.Message)
                 ? $"{link.Title}: {donorLabel}"
                 : $"{link.Title}: {donorLabel}. \"{donation.Message}\"";
 
-            // Dues they already owe (recorded as pending, same amount): mark that one paid
-            // instead of adding a second dues record.
-            var entry = isDues && person is not null
+            // Dues or a contribution they already owe (recorded as pending, same amount): mark that
+            // one paid instead of adding a second record.
+            var entry = isMemberPayment && person is not null
                 ? await unitOfWork.Query<OrgLedgerEntry>()
                     .Where(x => x.BusinessId == business.Id && !x.IsDeleted && x.PersonId == person.Id
-                        && x.EntryType == OrgLedgerEntryType.Dues && x.Status == OrgLedgerEntryStatus.Pending
+                        && x.EntryType == type && x.Status == OrgLedgerEntryStatus.Pending
                         && x.Amount == amount && x.Currency == donation.Currency)
                     .OrderBy(x => x.OccurredAtUtc)
                     .FirstOrDefaultAsync(cancellationToken)
@@ -362,7 +377,7 @@ public sealed class DonationLinkService(
                 entry = new OrgLedgerEntry
                 {
                     BusinessId = business.Id,
-                    EntryType = isDues ? OrgLedgerEntryType.Dues : OrgLedgerEntryType.Donation,
+                    EntryType = type,
                     Amount = amount,
                     Currency = donation.Currency,
                     OccurredAtUtc = now,
@@ -378,7 +393,7 @@ public sealed class DonationLinkService(
                 await unitOfWork.CreateAsync(entry, cancellationToken);
             }
             await CheckoutInflows.RecordAsync(unitOfWork, clean, transaction, business.Id, entry,
-                donation.DonorName, $"{(isDues ? "Dues link" : "Donation link")}: {link.Title}", cancellationToken);
+                donation.DonorName, $"{char.ToUpperInvariant(kind[0])}{kind[1..]} link: {link.Title}", cancellationToken);
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
             donation.Status = OrgDonationStatus.Paid;
@@ -392,11 +407,16 @@ public sealed class DonationLinkService(
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
             await SafelyAsync(() => orgEmails.DonationReceiptAsync(business, entry, donation.DonorName, donation.DonorEmail, link.Title,
-                cancellationToken, isDues ? "dues" : "donation"));
+                cancellationToken, kind));
 
             var money = Money(amount, donation.Currency);
-            var what = isDues ? $"{donorLabel} paid {money} dues" : $"{donorLabel} gave {money}";
-            if (isDues && person is null) what += " (not on your members list yet)";
+            var what = type switch
+            {
+                OrgLedgerEntryType.Dues => $"{donorLabel} paid {money} dues",
+                OrgLedgerEntryType.Contribution => $"{donorLabel} contributed {money}",
+                _ => $"{donorLabel} gave {money}"
+            };
+            if (type == OrgLedgerEntryType.Dues && person is null) what += " (not on your members list yet)";
             await SafelyAsync(() => auditLogService.LogAsync(business.UserId, AuditAction.DonationReceived, nameof(OrgDonation),
                 $"{what} through '{link.Title}'.",
                 businessId: business.Id, entityId: donation.Id, cancellationToken: cancellationToken));
@@ -405,9 +425,19 @@ public sealed class DonationLinkService(
                 UserId = business.UserId,
                 BusinessId = business.Id,
                 Type = NotificationType.General,
-                Title = isDues ? "Dues paid" : "Donation received",
+                Title = type switch
+                {
+                    OrgLedgerEntryType.Dues => "Dues paid",
+                    OrgLedgerEntryType.Contribution => "Contribution received",
+                    _ => "Donation received"
+                },
                 Message = $"{what} through '{link.Title}'.",
-                ActionUrl = isDues ? "/dues" : "/donations"
+                ActionUrl = type switch
+                {
+                    OrgLedgerEntryType.Dues => "/dues",
+                    OrgLedgerEntryType.Contribution => "/finance",
+                    _ => "/donations"
+                }
             }, cancellationToken));
 
             return (Status(donation, "paid"), false);
@@ -440,9 +470,10 @@ public sealed class DonationLinkService(
         long businessId, SaveDonationLinkRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Title)) return (null, Invalid<T>("Title", "Give the link a title, e.g. \"School feeding drive\"."));
-        if (request.EntryType is { } entryType && entryType is not (OrgLedgerEntryType.Donation or OrgLedgerEntryType.Dues))
+        if (request.EntryType is { } entryType
+            && entryType is not (OrgLedgerEntryType.Donation or OrgLedgerEntryType.Dues or OrgLedgerEntryType.Contribution))
         {
-            return (null, Invalid<T>("EntryType", "A payment link takes donations or dues."));
+            return (null, Invalid<T>("EntryType", "A payment link takes donations, dues or contributions."));
         }
         if (request.FixedAmount is { } fixedAmount && (fixedAmount < MinimumAmount || fixedAmount > MaximumAmount))
         {

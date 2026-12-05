@@ -28,7 +28,7 @@ public class OrgDonationLink : BaseEntity
 
     public string Currency { get; set; } = "NGN";
 
-    /// <summary>What payments through it are recorded as: Donation (default) or Dues.</summary>
+    /// <summary>What payments through it are recorded as: Donation (default), Dues or Contribution.</summary>
     public OrgLedgerEntryType EntryType { get; set; } = OrgLedgerEntryType.Donation;
     public DateTime? ExpiresAtUtc { get; set; }
 

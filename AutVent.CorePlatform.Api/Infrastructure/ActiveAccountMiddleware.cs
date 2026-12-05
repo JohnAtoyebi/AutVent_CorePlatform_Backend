@@ -56,8 +56,8 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         ["ledger"] = ["giving", "dues", "contributions", "donations", "fees", "expenses", "purchases"],
         ["projects"] = ["projects", "academics"],
         ["announcements"] = ["communication"],
-        // Donation links, and dues payment links (same pages, recorded as Dues).
-        ["donation-links"] = ["donations", "dues"],
+        // Payment links: donations, dues and contributions (same pages, recorded as each).
+        ["donation-links"] = ["donations", "dues", "contributions"],
         // Money received through Paystack and payouts: any role that can see a money module.
         ["transactions"] = ["giving", "dues", "contributions", "donations", "fees"],
     };
