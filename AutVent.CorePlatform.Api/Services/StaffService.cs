@@ -701,7 +701,7 @@ public sealed partial class StaffService(
         await unitOfWork.CreateAsync(new RefreshToken
         {
             UserId = user.Id,
-            Token = rawRefreshToken,
+            Token = SecretHasher.Sha256(rawRefreshToken),
             DateExpired = refreshExpiresAt,
             IsUsed = false,
             IsRevoked = false,

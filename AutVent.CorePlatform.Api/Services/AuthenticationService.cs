@@ -1,4 +1,4 @@
-using System.IdentityModel.Tokens.Jwt;
+﻿using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -522,14 +522,21 @@ public sealed class AuthenticationService(
         return ApiResponse<ResetPasswordResponse>.Ok(response, "Password reset successful");
     }
 
+    /// <summary>How long a just-rotated refresh token may still be used by requests already in flight.</summary>
+    private static readonly TimeSpan ReuseGrace = TimeSpan.FromSeconds(30);
+
     public async Task<ApiResponse<RefreshTokenResponse>> RefreshTokenAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
 
+        // Refresh tokens are stored hashed. Older rows written by this method held the raw
+        // value, so match either until those expire.
+        var rawToken = request.RefreshToken?.Trim() ?? string.Empty;
+        var tokenHash = SecretHasher.Sha256(rawToken);
         var storedToken = await unitOfWork.Query<RefreshToken>()
             .Include(x => x.User)
                 .ThenInclude(x => x.Role)
-            .FirstOrDefaultAsync(x => x.Token == request.RefreshToken, cancellationToken);
+            .FirstOrDefaultAsync(x => x.Token == tokenHash || x.Token == rawToken, cancellationToken);
 
         if (storedToken is null)
         {
@@ -539,7 +546,12 @@ public sealed class AuthenticationService(
                 [new ApiError("InvalidRefreshToken", "The refresh token is invalid", nameof(request.RefreshToken))]);
         }
 
-        if (storedToken.IsUsed || storedToken.IsRevoked || storedToken.DateExpired <= now)
+        // A page often fires several requests at once, and each may try to refresh with the same
+        // token. Let a token that was rotated a moment ago be used again, so those don't sign the
+        // user out; anything older, or revoked, is refused.
+        var justRotated = storedToken.IsUsed && !storedToken.IsRevoked
+            && storedToken.DateUpdated is { } usedAt && now - usedAt <= ReuseGrace;
+        if ((storedToken.IsUsed && !justRotated) || storedToken.IsRevoked || storedToken.DateExpired <= now)
         {
             return ApiResponse<RefreshTokenResponse>.Failed(
                 StatusCodes.Status401Unauthorized,
@@ -580,18 +592,21 @@ public sealed class AuthenticationService(
                 [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Please sign in again.", nameof(request.RefreshToken))]);
         }
 
-        storedToken.IsUsed = true;
-        storedToken.IsActive = false;
-        storedToken.DateUpdated = now;
-        storedToken.UpdatedBy = SystemActor;
-        unitOfWork.Update(storedToken);
+        if (!justRotated)
+        {
+            storedToken.IsUsed = true;
+            storedToken.IsActive = false;
+            storedToken.DateUpdated = now;
+            storedToken.UpdatedBy = SystemActor;
+            unitOfWork.Update(storedToken);
+        }
 
         var (rawRefreshToken, refreshExpiresAt) = jwtTokenService.GenerateRefreshToken();
 
         var newRefreshToken = new RefreshToken
         {
             UserId = storedToken.UserId,
-            Token = rawRefreshToken,
+            Token = SecretHasher.Sha256(rawRefreshToken),
             DateExpired = refreshExpiresAt,
             IsUsed = false,
             IsRevoked = false,
