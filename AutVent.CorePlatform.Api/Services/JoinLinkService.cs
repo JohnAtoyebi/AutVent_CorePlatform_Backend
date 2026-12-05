@@ -435,6 +435,8 @@ public sealed class JoinLinkService(
                 DateCreated = now
             };
             await unitOfWork.CreateAsync(entry, cancellationToken);
+            await CheckoutInflows.RecordAsync(unitOfWork, clean, transaction, business.Id, entry,
+                joinRequest.FullName, $"Join fee: {link.Title}", cancellationToken);
 
             joinRequest.AmountPaid = amount;
             joinRequest.PaidAtUtc = now;

@@ -34,6 +34,13 @@ public sealed class AssignInboundTransferRequest
     public string? Note { get; init; }
 }
 
+public sealed class RecordPaystackPaymentRequest
+{
+    /// <summary>The Paystack transaction reference, as shown on the Paystack dashboard.</summary>
+    [Required, MaxLength(100)]
+    public string Reference { get; init; } = string.Empty;
+}
+
 public sealed class IgnoreInboundTransferRequest
 {
     [Required, MaxLength(500)]

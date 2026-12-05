@@ -348,6 +348,8 @@ public sealed class DonationLinkService(
                 DateCreated = now
             };
             await unitOfWork.CreateAsync(entry, cancellationToken);
+            await CheckoutInflows.RecordAsync(unitOfWork, clean, transaction, business.Id, entry,
+                donation.DonorName, $"Donation link: {link.Title}", cancellationToken);
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
             donation.Status = OrgDonationStatus.Paid;
