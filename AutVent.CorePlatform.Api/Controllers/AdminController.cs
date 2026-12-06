@@ -1489,6 +1489,7 @@ public sealed class AdminController(
     }
 
     [Authorize]
+    [RequireAdminPermission("admin.users", "admin.support")]
     [HttpGet("auditlog/user/{userId:long}")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<AuditLogResponse>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAuditLogsByUser(long userId, [FromQuery] PagedQueryRequest request, CancellationToken cancellationToken)
