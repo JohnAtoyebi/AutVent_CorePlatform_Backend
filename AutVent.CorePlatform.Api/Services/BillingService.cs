@@ -272,6 +272,9 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
             }
 
             change = await PlanChange.ApplyAsync(unitOfWork, transaction, now, cancellationToken);
+            transaction.PeriodStart = change.PaidFrom;
+            transaction.PeriodEnd = change.EndsAt;
+            transaction.PlanChange = change.Kind.ToString();
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);

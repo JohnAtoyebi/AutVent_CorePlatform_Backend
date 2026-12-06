@@ -74,7 +74,10 @@ public sealed class AdminBillingService(IUnitOfWork unitOfWork) : IAdminBillingS
                 x.VerificationStatus,
                 x.FailureReason,
                 x.DateCreated,
-                x.VerifiedAt
+                x.VerifiedAt,
+                x.PeriodStart,
+                x.PeriodEnd,
+                x.PlanChange
             })
             .ToListAsync(cancellationToken);
 
@@ -101,7 +104,10 @@ public sealed class AdminBillingService(IUnitOfWork unitOfWork) : IAdminBillingS
                 Status = x.VerificationStatus.ToString(),
                 FailureReason = x.FailureReason,
                 CreatedAt = x.DateCreated,
-                PaidAt = x.VerifiedAt
+                PaidAt = x.VerifiedAt,
+                PeriodStart = x.PeriodStart,
+                PeriodEnd = x.PeriodEnd,
+                PlanChange = x.PlanChange
             }).ToList(),
             PaidAmount = paidAmount,
             PaidCount = CountOf(TransactionVerificationStatus.Verified),

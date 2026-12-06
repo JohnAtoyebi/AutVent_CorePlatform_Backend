@@ -758,6 +758,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.BillingCycle).HasConversion<string>().HasMaxLength(20).IsRequired();
             entity.Property(x => x.VerificationStatus).HasConversion<string>().HasMaxLength(50).IsRequired();
             entity.Property(x => x.FailureReason).HasMaxLength(500);
+            entity.Property(x => x.PlanChange).HasMaxLength(20);
 
             entity.HasIndex(x => x.TransactionReference).IsUnique();
 

@@ -15,6 +15,15 @@ public class BillingSubscriptionTransaction : BaseEntity
     public string? FailureReason { get; set; }
     public DateTime? VerifiedAt { get; set; }
 
+    /// <summary>When the time this payment bought starts (set once the plan is applied).</summary>
+    public DateTime? PeriodStart { get; set; }
+
+    /// <summary>When the time this payment bought ends, extra days from an upgrade included.</summary>
+    public DateTime? PeriodEnd { get; set; }
+
+    /// <summary>What the payment did: Started, Renewed, Upgraded or Scheduled (a downgrade that waits).</summary>
+    public string? PlanChange { get; set; }
+
     public virtual Business Business { get; set; } = null!;
     public virtual SubscriptionPlanDefinition SubscriptionPlan { get; set; } = null!;
 }

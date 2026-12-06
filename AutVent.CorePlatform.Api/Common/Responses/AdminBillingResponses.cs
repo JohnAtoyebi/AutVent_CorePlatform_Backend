@@ -19,6 +19,13 @@ public sealed class SubscriptionPaymentResponse
     public string? FailureReason { get; init; }
     public DateTime CreatedAt { get; init; }
     public DateTime? PaidAt { get; init; }
+
+    /// <summary>The time this payment bought. Null until paid, and for some payments made before it was recorded.</summary>
+    public DateTime? PeriodStart { get; init; }
+    public DateTime? PeriodEnd { get; init; }
+
+    /// <summary>Started, Renewed, Upgraded or Scheduled (a downgrade that waits for the current plan).</summary>
+    public string? PlanChange { get; init; }
 }
 
 public sealed class SubscriptionPaymentListResponse
