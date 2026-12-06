@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common.Validation;
 using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
@@ -374,14 +375,15 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             business.StaffRange = staffRange;
         }
 
-        if (request.LogoUrl is not null) business.LogoUrl = request.LogoUrl.Trim();
-        if (request.Email is not null) business.Email = request.Email.Trim().ToLowerInvariant();
-        if (request.PhoneNumber is not null) business.PhoneNumber = request.PhoneNumber.Trim();
-        if (request.Website is not null) business.Website = request.Website.Trim();
-        if (request.Address is not null) business.Address = request.Address.Trim();
-        if (request.City is not null) business.City = request.City.Trim();
-        if (request.State is not null) business.State = request.State.Trim();
-        if (request.Country is not null) business.Country = request.Country.Trim();
+        // Null keeps the saved value; blank clears it.
+        if (request.LogoUrl is not null) business.LogoUrl = OptionalText.Clean(request.LogoUrl);
+        if (request.Email is not null) business.Email = OptionalText.Clean(request.Email)?.ToLowerInvariant();
+        if (request.PhoneNumber is not null) business.PhoneNumber = OptionalText.Clean(request.PhoneNumber);
+        if (request.Website is not null) business.Website = OptionalText.Clean(request.Website);
+        if (request.Address is not null) business.Address = OptionalText.Clean(request.Address);
+        if (request.City is not null) business.City = OptionalText.Clean(request.City);
+        if (request.State is not null) business.State = OptionalText.Clean(request.State);
+        if (request.Country is not null) business.Country = OptionalText.Clean(request.Country);
         if (request.Category is not null)
             business.Category = string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim();
 

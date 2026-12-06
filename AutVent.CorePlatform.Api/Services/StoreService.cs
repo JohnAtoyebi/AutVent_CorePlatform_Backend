@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common.Validation;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Domain.Entities;
@@ -297,10 +298,11 @@ public sealed class StoreService(
 
         if (request.EmailAddress is not null) store.EmailAddress = request.EmailAddress.Trim().ToLowerInvariant();
         if (request.PhoneNumber is not null)  store.PhoneNumber  = request.PhoneNumber.Trim();
-        if (request.Address is not null)      store.Address      = request.Address.Trim();
-        if (request.City is not null)         store.City         = request.City.Trim();
-        if (request.State is not null)        store.State        = request.State.Trim();
-        if (request.Country is not null)      store.Country      = request.Country.Trim();
+        // Null keeps the saved value; blank clears these optional fields.
+        if (request.Address is not null)      store.Address      = OptionalText.Clean(request.Address);
+        if (request.City is not null)         store.City         = OptionalText.Clean(request.City);
+        if (request.State is not null)        store.State        = OptionalText.Clean(request.State);
+        if (request.Country is not null)      store.Country      = OptionalText.Clean(request.Country);
 
         store.UpdatedBy = SystemActor;
         store.DateUpdated = DateTime.UtcNow;

@@ -1,8 +1,12 @@
 using System.ComponentModel.DataAnnotations;
+using AutVent.CorePlatform.Api.Common.Validation;
 using AutVent.CorePlatform.Domain.Enums;
 
 namespace AutVent.CorePlatform.Api.Common.Requests;
 
+/// <summary>
+/// Partial update: a null field keeps the saved value; a blank optional field clears it.
+/// </summary>
 public sealed class UpdateBusinessRequest
 {
     [MaxLength(200)]
@@ -17,11 +21,11 @@ public sealed class UpdateBusinessRequest
     [MaxLength(1000)]
     public string? LogoUrl { get; init; }
 
-    [EmailAddress]
+    [OptionalEmailAddress]
     [MaxLength(200)]
     public string? Email { get; init; }
 
-    [Phone]
+    [OptionalPhone]
     [MaxLength(20)]
     public string? PhoneNumber { get; init; }
 
