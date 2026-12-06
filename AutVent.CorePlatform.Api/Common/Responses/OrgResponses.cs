@@ -62,6 +62,12 @@ public sealed class OrgUnitResponse
     /// <summary>Null means no limit.</summary>
     public int? MaxMembers { get; init; }
     public DateTime DateCreated { get; init; }
+
+    /// <summary>Departments: who leads it, and how many staff work in it.</summary>
+    public long? HeadStaffId { get; init; }
+    public string? HeadName { get; init; }
+    public string? HeadJobTitle { get; init; }
+    public int StaffCount { get; init; }
 }
 
 public sealed class OrgEventResponse
@@ -77,6 +83,7 @@ public sealed class OrgEventResponse
     public string? Notes { get; init; }
     public string? MeetingUrl { get; init; }
     public IReadOnlyList<long> RecipientPersonIds { get; init; } = [];
+    public IReadOnlyList<long> RecipientStaffIds { get; init; } = [];
 
     /// <summary>When the "new event" email is due, if it hasn't gone yet.</summary>
     public DateTime? NoticeAtUtc { get; init; }

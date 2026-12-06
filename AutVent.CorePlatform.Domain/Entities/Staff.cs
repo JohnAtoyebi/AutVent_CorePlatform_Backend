@@ -14,6 +14,17 @@ public class Staff : BaseEntity
     public bool HasAccessToAllStores { get; set; }
     public string? Notes { get; set; }
     public string InviteStatus { get; set; } = "Pending";
+
+    /// <summary>Their position, e.g. "Finance Manager". Company workspaces show it on People / HR.</summary>
+    public string? JobTitle { get; set; }
+
+    /// <summary>The department (an OrgUnit of kind Department) they work in.</summary>
+    public long? DepartmentId { get; set; }
+    public virtual OrgUnit? Department { get; set; }
+
+    /// <summary>Who they report to: their line manager, another staff member of the same workspace.</summary>
+    public long? ManagerId { get; set; }
+    public virtual Staff? Manager { get; set; }
     public virtual ICollection<StaffStoreAccess> StoreAccess { get; set; } = new List<StaffStoreAccess>();
     public virtual ICollection<StaffInvite> Invites { get; set; } = new List<StaffInvite>();
 }

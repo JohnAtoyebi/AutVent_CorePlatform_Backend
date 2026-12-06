@@ -14,6 +14,8 @@ public class Business : BaseEntity
     public string? City { get; set; }
     public string? State { get; set; }
     public string? Country { get; set; }
+    /// <summary>What kind of organization it is, in the owner's words: a church's denomination, an NGO's focus, an association's category.</summary>
+    public string? Category { get; set; }
     public long StaffRangeId { get; set; }
     public virtual StaffRange StaffRange { get; set; } = null!;
     public long UserId { get; set; }

@@ -19,6 +19,9 @@ public class OrgEvent : BaseEntity
     /// <summary>Comma-separated OrgPerson ids to email. Empty means everyone in the usual audience.</summary>
     public string? RecipientPersonIds { get; set; }
 
+    /// <summary>Comma-separated Staff ids to email too (company meetings). Staff aren't org people.</summary>
+    public string? RecipientStaffIds { get; set; }
+
     /// <summary>When set (and in the future), the "new event" email waits until then. Cleared once sent.</summary>
     public DateTime? NoticeAtUtc { get; set; }
 

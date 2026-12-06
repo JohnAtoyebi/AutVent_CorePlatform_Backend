@@ -6,8 +6,12 @@ namespace AutVent.CorePlatform.Api.Common.Requests;
 
 public sealed class CreateInvoiceItemRequest
 {
-    [Required]
-    public long ProductId { get; init; }
+    /// <summary>Required on a store invoice; an organization's line can use Description instead.</summary>
+    public long? ProductId { get; init; }
+
+    /// <summary>Free-text line, e.g. "Website design". Used when there's no product.</summary>
+    [MaxLength(300)]
+    public string? Description { get; init; }
 
     [Range(1, long.MaxValue)]
     public long Quantity { get; init; }
@@ -22,6 +26,9 @@ public sealed class CreateInvoiceItemRequest
 public sealed class CreateInvoiceRequest
 {
     public long? CustomerId { get; init; }
+
+    /// <summary>An organization's client (OrgPerson) to bill. Organization invoices only.</summary>
+    public long? ClientId { get; init; }
 
     [Required]
     public DateTime IssueDate { get; init; }
@@ -61,6 +68,9 @@ public sealed class CreateInvoiceRequest
 public sealed class UpdateInvoiceRequest
 {
     public long? CustomerId { get; init; }
+
+    /// <summary>An organization's client (OrgPerson) to bill. Organization invoices only.</summary>
+    public long? ClientId { get; init; }
 
     [Required]
     public DateTime IssueDate { get; init; }
