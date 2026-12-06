@@ -71,6 +71,7 @@ public static class DependencyInjection
         services.AddScoped<IBillingService, BillingService>();
         services.AddScoped<ISubscriptionPlanService, SubscriptionPlanService>();
         services.AddScoped<IInvoiceService, InvoiceService>();
+        services.AddScoped<IOrgInvoiceService, OrgInvoiceService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IWaitlistService, WaitlistService>();

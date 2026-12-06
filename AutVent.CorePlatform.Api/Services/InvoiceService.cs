@@ -38,7 +38,12 @@ public sealed class InvoiceService(
                 return NotFound("Customer not found", "CustomerNotFound", nameof(request.CustomerId));
         }
 
-        var productIds = request.Items.Select(i => i.ProductId).Distinct().ToList();
+        // A shop's invoice lines are its products; free-text lines are for organizations.
+        if (request.Items.Any(i => !i.ProductId.HasValue))
+            return ApiResponse<InvoiceResponse>.Failed(StatusCodes.Status400BadRequest, "Pick a product for every line",
+                [new ApiError("ProductRequired", "Every line needs a product", nameof(request.Items))]);
+
+        var productIds = request.Items.Select(i => i.ProductId!.Value).Distinct().ToList();
         var products = await unitOfWork.Query<Product>()
             .Where(x => productIds.Contains(x.Id) && !x.IsDeleted)
             .ToListAsync(cancellationToken);
@@ -71,6 +76,7 @@ public sealed class InvoiceService(
         invoice.InvoiceItems = request.Items.Select(i => new InvoiceItem
         {
             ProductId = i.ProductId,
+            Description = string.IsNullOrWhiteSpace(i.Description) ? null : i.Description.Trim(),
             Quantity = i.Quantity,
             UnitPrice = i.UnitPrice,
             Discount = i.Discount,
@@ -175,7 +181,12 @@ public sealed class InvoiceService(
                 return NotFound("Customer not found", "CustomerNotFound", nameof(request.CustomerId));
         }
 
-        var productIds = request.Items.Select(i => i.ProductId).Distinct().ToList();
+        // A shop's invoice lines are its products; free-text lines are for organizations.
+        if (request.Items.Any(i => !i.ProductId.HasValue))
+            return ApiResponse<InvoiceResponse>.Failed(StatusCodes.Status400BadRequest, "Pick a product for every line",
+                [new ApiError("ProductRequired", "Every line needs a product", nameof(request.Items))]);
+
+        var productIds = request.Items.Select(i => i.ProductId!.Value).Distinct().ToList();
         var products = await unitOfWork.Query<Product>()
             .Where(x => productIds.Contains(x.Id) && !x.IsDeleted)
             .ToListAsync(cancellationToken);
@@ -203,6 +214,7 @@ public sealed class InvoiceService(
         {
             InvoiceId = invoice.Id,
             ProductId = i.ProductId,
+            Description = string.IsNullOrWhiteSpace(i.Description) ? null : i.Description.Trim(),
             Quantity = i.Quantity,
             UnitPrice = i.UnitPrice,
             Discount = i.Discount,
@@ -354,7 +366,7 @@ public sealed class InvoiceService(
         return ApiResponse<bool>.Ok(true, "Invoice deleted successfully");
     }
 
-    private static void ComputeTotals(Invoice invoice)
+    internal static void ComputeTotals(Invoice invoice)
     {
         var subTotal = invoice.InvoiceItems.Sum(i => i.LineTotal);
         invoice.SubTotal = subTotal;
@@ -389,15 +401,21 @@ public sealed class InvoiceService(
         return store?.Business?.UserId;
     }
 
-    private static InvoiceResponse MapToResponse(Invoice invoice, List<Product>? products)
+    internal static InvoiceResponse MapToResponse(Invoice invoice, List<Product>? products)
     {
         return new InvoiceResponse
         {
             Id = invoice.Id,
             InvoiceNumber = invoice.InvoiceNumber,
             StoreId = invoice.StoreId,
+            BusinessId = invoice.BusinessId,
             CustomerId = invoice.CustomerId,
-            CustomerName = invoice.Customer?.FullName,
+            CustomerName = invoice.Customer?.FullName ?? invoice.Client?.FullName,
+            ClientId = invoice.ClientId,
+            ClientName = invoice.Client?.FullName,
+            ClientEmail = invoice.Client?.Email,
+            ClientPhone = invoice.Client?.Phone,
+            ClientAddress = invoice.Client?.Address,
             IssueDate = invoice.IssueDate,
             DueDate = invoice.DueDate,
             PaymentTerms = invoice.PaymentTerms,
@@ -418,7 +436,11 @@ public sealed class InvoiceService(
             {
                 Id = i.Id,
                 ProductId = i.ProductId,
-                ProductName = i.Product?.Name ?? products?.FirstOrDefault(p => p.Id == i.ProductId)?.Name ?? string.Empty,
+                ProductName = i.Product?.Name
+                    ?? products?.FirstOrDefault(p => p.Id == i.ProductId)?.Name
+                    ?? i.Description
+                    ?? string.Empty,
+                Description = i.Description,
                 Quantity = i.Quantity,
                 UnitPrice = i.UnitPrice,
                 Discount = i.Discount,

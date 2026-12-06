@@ -118,6 +118,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             City = request.City?.Trim(),
             State = request.State?.Trim(),
             Country = request.Country?.Trim(),
+            Category = string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(),
             // null keeps the type's defaults; otherwise only what the owner picked.
             EnabledModulesJson = request.EnabledModules is null
                 ? null
@@ -347,6 +348,8 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
         if (request.City is not null) business.City = request.City.Trim();
         if (request.State is not null) business.State = request.State.Trim();
         if (request.Country is not null) business.Country = request.Country.Trim();
+        if (request.Category is not null)
+            business.Category = string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim();
 
         business.UpdatedBy = SystemActor;
         business.DateUpdated = DateTime.UtcNow;
@@ -451,6 +454,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 City = x.City,
                 State = x.State,
                 Country = x.Country,
+                Category = x.Category,
                 IsActive = x.IsActive,
                 DateSuspended = x.DateSuspended,
                 EnabledModules = BusinessModulesJson.Deserialize(x.EnabledModulesJson),
@@ -499,6 +503,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             City = business.City,
             State = business.State,
             Country = business.Country,
+            Category = business.Category,
             IsActive = business.IsActive,
             DateSuspended = business.DateSuspended,
             EnabledModules = BusinessModulesJson.Deserialize(business.EnabledModulesJson),
@@ -533,6 +538,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
         City = business.City,
         State = business.State,
         Country = business.Country,
+        Category = business.Category,
         IsActive = business.IsActive,
         DateSuspended = business.DateSuspended,
         EnabledModules = BusinessModulesJson.Deserialize(business.EnabledModulesJson),

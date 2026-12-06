@@ -13,6 +13,10 @@ public class OrgUnit : BaseEntity
     /// <summary>Most people the group can hold. Null means no limit.</summary>
     public int? MaxMembers { get; set; }
 
+    /// <summary>Departments: the staff member who leads it (head of department).</summary>
+    public long? HeadStaffId { get; set; }
+    public virtual Staff? HeadStaff { get; set; }
+
     public virtual Business Business { get; set; } = null!;
     public virtual ICollection<OrgUnitMembership> Memberships { get; set; } = new List<OrgUnitMembership>();
 }

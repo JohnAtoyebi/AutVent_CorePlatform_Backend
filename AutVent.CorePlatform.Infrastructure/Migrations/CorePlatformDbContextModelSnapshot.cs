@@ -203,6 +203,10 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<string>("Category")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
                     b.Property<string>("City")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -794,6 +798,12 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<decimal>("BalanceRemaining")
                         .HasColumnType("numeric");
 
+                    b.Property<long?>("BusinessId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ClientId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -857,7 +867,7 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
-                    b.Property<long>("StoreId")
+                    b.Property<long?>("StoreId")
                         .HasColumnType("bigint");
 
                     b.Property<decimal>("SubTotal")
@@ -877,6 +887,10 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasColumnType("decimal(5,2)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BusinessId");
+
+                    b.HasIndex("ClientId");
 
                     b.HasIndex("CustomerId");
 
@@ -910,6 +924,10 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<DateTime?>("DateUpdated")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Description")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
                     b.Property<decimal>("Discount")
                         .HasColumnType("numeric");
 
@@ -925,7 +943,7 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<decimal>("LineTotal")
                         .HasColumnType("numeric");
 
-                    b.Property<long>("ProductId")
+                    b.Property<long?>("ProductId")
                         .HasColumnType("bigint");
 
                     b.Property<long>("Quantity")
@@ -1466,6 +1484,10 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasMaxLength(4000)
                         .HasColumnType("character varying(4000)");
 
+                    b.Property<string>("RecipientStaffIds")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
                     b.Property<DateTime>("StartsAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -1921,6 +1943,9 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
 
+                    b.Property<long?>("HeadStaffId")
+                        .HasColumnType("bigint");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -1946,6 +1971,8 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasColumnType("character varying(200)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("HeadStaffId");
 
                     b.HasIndex("BusinessId", "Kind");
 
@@ -2824,6 +2851,9 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<DateTime?>("DateUpdated")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<long?>("DepartmentId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("EmailAddress")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -2848,6 +2878,13 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("JobTitle")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<long?>("ManagerId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
@@ -2869,6 +2906,10 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BusinessId");
+
+                    b.HasIndex("DepartmentId");
+
+                    b.HasIndex("ManagerId");
 
                     b.HasIndex("RoleId");
 
@@ -4266,6 +4307,16 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
 
             modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.Invoice", b =>
                 {
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.Business", "Business")
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.OrgPerson", "Client")
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("AutVent.CorePlatform.Domain.Entities.Customer", "Customer")
                         .WithMany()
                         .HasForeignKey("CustomerId")
@@ -4274,8 +4325,11 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.HasOne("AutVent.CorePlatform.Domain.Entities.Store", "Store")
                         .WithMany()
                         .HasForeignKey("StoreId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Business");
+
+                    b.Navigation("Client");
 
                     b.Navigation("Customer");
 
@@ -4293,8 +4347,7 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.HasOne("AutVent.CorePlatform.Domain.Entities.Product", "Product")
                         .WithMany()
                         .HasForeignKey("ProductId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Invoice");
 
@@ -4526,7 +4579,14 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.Staff", "HeadStaff")
+                        .WithMany()
+                        .HasForeignKey("HeadStaffId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Business");
+
+                    b.Navigation("HeadStaff");
                 });
 
             modelBuilder.Entity("AutVent.CorePlatform.Domain.Entities.OrgUnitMembership", b =>
@@ -4725,6 +4785,16 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.OrgUnit", "Department")
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("AutVent.CorePlatform.Domain.Entities.Staff", "Manager")
+                        .WithMany()
+                        .HasForeignKey("ManagerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AutVent.CorePlatform.Domain.Entities.Role", "Role")
                         .WithMany("StaffMembers")
                         .HasForeignKey("RoleId")
@@ -4737,6 +4807,10 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Business");
+
+                    b.Navigation("Department");
+
+                    b.Navigation("Manager");
 
                     b.Navigation("Role");
 

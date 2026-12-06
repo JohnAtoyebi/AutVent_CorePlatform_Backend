@@ -39,4 +39,10 @@ public sealed class UpdateBusinessRequest
 
     [MaxLength(100)]
     public string? Country { get; init; }
+
+    /// <summary>
+    /// A church's denomination, an NGO's focus or an association's category. Free text.
+    /// </summary>
+    [MaxLength(120)]
+    public string? Category { get; init; }
 }

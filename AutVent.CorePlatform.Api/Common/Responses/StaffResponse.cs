@@ -14,6 +14,13 @@ public sealed class StaffResponse
     public string InviteStatus { get; init; } = "Pending";
     public bool IsActive { get; init; }
     public DateTime CreatedAt { get; init; }
+    public string? JobTitle { get; init; }
+    public long? DepartmentId { get; init; }
+    public string? DepartmentName { get; init; }
+    public long? ManagerId { get; init; }
+    public string? ManagerName { get; init; }
+    /// <summary>True when they're the head of their department.</summary>
+    public bool IsDepartmentHead { get; init; }
 }
 
 public sealed class StaffStoreAccessResponse
