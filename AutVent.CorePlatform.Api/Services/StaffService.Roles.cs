@@ -134,7 +134,7 @@ public sealed partial class StaffService
         if (nameProblem is not null) return nameProblem.As<RoleDetailResponse>();
 
         var permissionIds = request.PermissionIds ?? [];
-        var permissionProblem = await CheckPermissionIdsAsync(permissionIds, cancellationToken);
+        var permissionProblem = await CheckPermissionIdsAsync(permissionIds, cancellationToken, business.OrganizationType);
         if (permissionProblem is not null) return permissionProblem.As<RoleDetailResponse>();
 
         var now = DateTime.UtcNow;
@@ -292,7 +292,7 @@ public sealed partial class StaffService
         var role = await OwnRoleAsync(roleId, business.Id, cancellationToken);
         if (role is null) return SystemRoleOrMissing<RoleDetailResponse>(roleId, business.Id, cancellationToken);
 
-        var permissionProblem = await CheckPermissionIdsAsync([permissionId], cancellationToken);
+        var permissionProblem = await CheckPermissionIdsAsync([permissionId], cancellationToken, isActive ? business.OrganizationType : null);
         if (permissionProblem is not null) return permissionProblem.As<RoleDetailResponse>();
 
         var now = DateTime.UtcNow;
@@ -325,7 +325,7 @@ public sealed partial class StaffService
         if (role is null) return SystemRoleOrMissing<RoleDetailResponse>(roleId, business.Id, cancellationToken);
 
         var wanted = request.PermissionIds.Distinct().ToList();
-        var permissionProblem = await CheckPermissionIdsAsync(wanted, cancellationToken);
+        var permissionProblem = await CheckPermissionIdsAsync(wanted, cancellationToken, business.OrganizationType);
         if (permissionProblem is not null) return permissionProblem.As<RoleDetailResponse>();
 
         var existing = await unitOfWork.Query<RolePermission>()
@@ -697,10 +697,21 @@ public sealed partial class StaffService
         return null;
     }
 
-    private async Task<ApiResponse<bool>?> CheckPermissionIdsAsync(IReadOnlyCollection<long> permissionIds, CancellationToken cancellationToken)
+    /// <param name="workspaceType">
+    /// When granting, the workspace's type: stock and till permissions belong to store businesses only.
+    /// Left out when only taking permissions away.
+    /// </param>
+    private async Task<ApiResponse<bool>?> CheckPermissionIdsAsync(
+        IReadOnlyCollection<long> permissionIds,
+        CancellationToken cancellationToken,
+        OrganizationType? workspaceType = null)
     {
         if (permissionIds.Count == 0) return null;
-        var allowed = (await AssignablePermissionsAsync(cancellationToken)).Select(p => p.Id).ToHashSet();
+        var allowed = (await AssignablePermissionsAsync(cancellationToken))
+            .Where(p => workspaceType is null or OrganizationType.Business ||
+                        !StorePermissionPrefixes.Any(prefix => p.Name.StartsWith(prefix, StringComparison.Ordinal)))
+            .Select(p => p.Id)
+            .ToHashSet();
         var bad = permissionIds.Where(id => !allowed.Contains(id)).Distinct().ToList();
         if (bad.Count == 0) return null;
 

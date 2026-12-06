@@ -208,7 +208,9 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         var force = business.AccessForce?.Trim().ToLowerInvariant();
         if (force == "locked") return true;
         if (force is "trial" or "active") return false;
-        if (business.OrganizationType != OrganizationType.Business) return false;
+        // Every paying workspace goes view-only when its plan lapses. Schools can't buy a plan yet,
+        // so locking them would leave no way back.
+        if (business.OrganizationType == OrganizationType.School) return false;
 
         var status = await unitOfWork.Query<BusinessSubscription>()
             .AsNoTracking()
