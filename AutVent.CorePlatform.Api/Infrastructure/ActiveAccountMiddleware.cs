@@ -183,9 +183,13 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
             .FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, ct);
         if (owned is not null) return owned;
 
+        // Same rule as PermissionAccessService.ResolveBusinessAsync, so these checks run against the
+        // workspace the request will actually act on: a suspended or removed membership elsewhere
+        // must not be the one that gets checked.
         var staffBusinessId = await unitOfWork.Query<Staff>()
             .AsNoTracking()
-            .Where(x => x.UserId == userId && !x.IsDeleted)
+            .Where(x => x.UserId == userId && !x.IsDeleted && x.IsActive && x.Business != null && !x.Business.IsDeleted)
+            .OrderBy(x => x.Id)
             .Select(x => (long?)x.BusinessId)
             .FirstOrDefaultAsync(ct);
         if (staffBusinessId is null) return null;

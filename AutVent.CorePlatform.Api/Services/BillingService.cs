@@ -91,6 +91,13 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
 
         if (request.VerificationStatus != TransactionVerificationStatus.Verified)
         {
+            // The popup closes the same way whether the customer gave up, the bank declined the card,
+            // or they paid and then closed it. Paystack knows which, so its final answer wins.
+            if (paystack.IsConfigured)
+            {
+                var (paystackResponse, retry) = await ConfirmWithPaystackAsync(transaction, cancellationToken);
+                if (!retry) return paystackResponse;
+            }
             // Closing or failing a checkout grants nothing, so the merchant's word is fine here.
             return await VerifyAsync(request, cancellationToken);
         }
@@ -182,8 +189,15 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
                 VerificationStatus = status == "abandoned" ? TransactionVerificationStatus.Abandoned : TransactionVerificationStatus.Failed,
                 FailureReason = result?.GatewayResponse ?? $"Paystack reported {status}."
             }, cancellationToken);
-            return (ApiResponse<BillingTransactionResponse>.Failed(
-                StatusCodes.Status402PaymentRequired, "Paystack says this payment didn't go through. You haven't been upgraded."), false);
+            var message = status switch
+            {
+                "abandoned" => "Checkout cancelled. You haven't been charged.",
+                "failed" => string.IsNullOrWhiteSpace(result?.GatewayResponse)
+                    ? "Your payment was declined. You haven't been charged or upgraded."
+                    : $"Your payment was declined ({result.GatewayResponse.Trim().TrimEnd('.')}). You haven't been charged or upgraded.",
+                _ => "Paystack says this payment didn't go through. You haven't been upgraded.",
+            };
+            return (ApiResponse<BillingTransactionResponse>.Failed(StatusCodes.Status402PaymentRequired, message), false);
         }
 
         if (result is not null && string.Equals(result.Status, "success", StringComparison.OrdinalIgnoreCase))

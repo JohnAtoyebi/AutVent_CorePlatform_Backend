@@ -32,6 +32,17 @@ public sealed partial class StaffService
         "pos.sales_history",
     ];
 
+    /// <summary>Stock and till permissions only mean something to store businesses.</summary>
+    private static readonly string[] StorePermissionPrefixes = ["inventory.", "pos."];
+
+    /// <summary>The starter Staff role's permissions for this kind of workspace: no stock or till access outside store businesses.</summary>
+    private static string[] StarterStaffPermissionsFor(OrganizationType type) =>
+        type == OrganizationType.Business
+            ? StarterStaffPermissions
+            : StarterStaffPermissions
+                .Where(name => !StorePermissionPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal)))
+                .ToArray();
+
     public async Task<ApiResponse<IReadOnlyCollection<RoleResponse>>> GetRolesAsync(long userId, CancellationToken cancellationToken = default)
     {
         var business = await MemberBusinessAsync(userId, cancellationToken);
@@ -518,8 +529,9 @@ public sealed partial class StaffService
 
         if (starter is not null)
         {
+            var starterNames = StarterStaffPermissionsFor(business.OrganizationType);
             var starterIds = await unitOfWork.Query<Permission>()
-                .Where(p => StarterStaffPermissions.Contains(p.Name) && p.IsActive && !p.IsDeleted)
+                .Where(p => starterNames.Contains(p.Name) && p.IsActive && !p.IsDeleted)
                 .Select(p => p.Id)
                 .ToListAsync(cancellationToken);
             await GrantAsync(starter.Id, starterIds, now, cancellationToken);

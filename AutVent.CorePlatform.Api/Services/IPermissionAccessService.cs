@@ -12,4 +12,7 @@ public interface IPermissionAccessService
     Task<IReadOnlyCollection<string>?> GetAllowedModulesAsync(long userId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyCollection<string>> GetPermissionNamesAsync(long userId, CancellationToken cancellationToken = default);
+
+    /// <summary>"Owner" for the workspace owner, otherwise the active staff role's name; null when there is none.</summary>
+    Task<string?> GetRoleNameAsync(long userId, CancellationToken cancellationToken = default);
 }

@@ -221,8 +221,20 @@ public sealed class NotificationService(IUnitOfWork unitOfWork) : INotificationS
             DateCreated = DateTime.UtcNow
         };
         await unitOfWork.CreateAsync(created, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-        return created;
+        try
+        {
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            return created;
+        }
+        catch (DbUpdateException)
+        {
+            // The bell and the page load together, so two requests can both find no row and both
+            // insert; the unique index rejects the second. Drop ours and use the one that won.
+            unitOfWork.Delete(created);
+            return await unitOfWork.Query<UserNotificationPreference>()
+                .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken)
+                ?? throw new InvalidOperationException($"Notification preferences for user {userId} could not be created.");
+        }
     }
 
     private static IQueryable<Notification> ApplyPreferenceFilters(
