@@ -18,7 +18,9 @@ public enum PlanChangeKind
     Scheduled,
 }
 
-public sealed record PlanChangeResult(PlanChangeKind Kind, DateTime StartsAt, DateTime EndsAt, int CreditDays);
+/// <param name="StartsAt">When the resulting subscription started (for a renewal, the original start).</param>
+/// <param name="PaidFrom">When the time this payment bought starts (for a renewal, where the old period ended).</param>
+public sealed record PlanChangeResult(PlanChangeKind Kind, DateTime StartsAt, DateTime EndsAt, int CreditDays, DateTime PaidFrom);
 
 /// <summary>
 /// Turns a paid plan into a subscription without anyone losing time they paid for. Nothing renews by itself:
@@ -64,11 +66,12 @@ public static class PlanChange
             var startsAt = scheduled.Select(x => x.PlanEndDate ?? now).Append(current!.PlanEndDate!.Value).Max();
             var endsAt = AddPeriod(startsAt, transaction.BillingCycle);
             await unitOfWork.CreateAsync(NewSubscription(businessId, newPlan.Id, SubscriptionStatus.Scheduled, false, startsAt, endsAt, actor, now), cancellationToken);
-            return new PlanChangeResult(kind, startsAt, endsAt, 0);
+            return new PlanChangeResult(kind, startsAt, endsAt, 0, startsAt);
         }
 
         var creditDays = 0;
         DateTime end;
+        var paidFrom = kind == PlanChangeKind.Renewed ? current!.PlanEndDate!.Value : now;
         if (kind == PlanChangeKind.Renewed)
         {
             end = AddPeriod(current!.PlanEndDate!.Value, transaction.BillingCycle);
@@ -117,7 +120,7 @@ public static class PlanChange
             next = queued.PlanEndDate.Value;
         }
 
-        return new PlanChangeResult(kind, startedAt, end, creditDays);
+        return new PlanChangeResult(kind, startedAt, end, creditDays, paidFrom);
     }
 
     /// <summary>

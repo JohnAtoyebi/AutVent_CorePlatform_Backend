@@ -11,11 +11,19 @@ using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IOptions<AppOptions> appOptions, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext, ILogger<BusinessService> logger) : IBusinessService
+/// <summary>How a workspace is being created. Signup uses the defaults; the admin portal can relax them.</summary>
+/// <param name="AllowUnofferedType">Admins may create any workspace type, even ones not open for signup yet.</param>
+/// <param name="SendWelcomeEmail">False when the caller sends its own email (e.g. the admin's sign-in details).</param>
+public sealed record BusinessCreateOptions(bool AllowUnofferedType = false, bool SendWelcomeEmail = true);
+
+public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IOptions<AppOptions> appOptions, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext, IPlatformSettingsService platformSettings, ILogger<BusinessService> logger) : IBusinessService
 {
     private const string SystemActor = "system";
 
-    public async Task<ApiResponse<CreateBusinessResponse>> CreateAsync(CreateBusinessRequest request, long userId, CancellationToken cancellationToken = default)
+    public Task<ApiResponse<CreateBusinessResponse>> CreateAsync(CreateBusinessRequest request, long userId, CancellationToken cancellationToken = default) =>
+        CreateAsync(request, userId, new BusinessCreateOptions(), cancellationToken);
+
+    public async Task<ApiResponse<CreateBusinessResponse>> CreateAsync(CreateBusinessRequest request, long userId, BusinessCreateOptions options, CancellationToken cancellationToken = default)
     {
         var businessName = request.Name.Trim();
         var now = DateTime.UtcNow;
@@ -51,6 +59,17 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
         }
 
         var organizationType = request.OrganizationType ?? OrganizationType.Business;
+        var platform = await platformSettings.GetConfigAsync(cancellationToken);
+
+        // Only types open for signup, unless an admin is creating it. Requests that name no type are
+        // the older store-business clients (the desktop app), which keep working.
+        if (request.OrganizationType is { } picked && !options.AllowUnofferedType && !platform.OfferedTypes.Contains(picked))
+        {
+            return ApiResponse<CreateBusinessResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "This kind of workspace isn't open for signup yet",
+                [new ApiError("TypeNotOffered", "Pick one of the workspace types offered at signup", nameof(request.OrganizationType))]);
+        }
 
         BusinessIndustry? industry = null;
         if (request.IndustryId is > 0)
@@ -172,7 +191,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             SubscriptionPlanId = starterPlan.Id,
             Status = SubscriptionStatus.Trial,
             TrialStartDate = now,
-            TrialEndDate = now.AddDays(30),
+            TrialEndDate = now.AddDays(platform.TrialDays),
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = now
@@ -207,6 +226,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
 
         // After everything is saved, so the email can quote the real trial end date and a send
         // failure can never undo the signup.
+        if (options.SendWelcomeEmail)
         try
         {
             var dashboardLink = (appOptions.Value.FrontendBaseUrl ?? string.Empty).TrimEnd('/') + "/dashboard";

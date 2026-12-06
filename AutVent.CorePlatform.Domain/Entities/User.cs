@@ -15,4 +15,7 @@ public class User : BaseEntity
     public DateTime? DateSuspended { get; set; }
     /// <summary>When on, signing in also needs a code emailed to the user. On by default.</summary>
     public bool TwoFactorEnabled { get; set; } = true;
+
+    /// <summary>Signed in with a password someone else set (an admin): they must choose their own first.</summary>
+    public bool MustChangePassword { get; set; }
 }

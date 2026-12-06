@@ -48,7 +48,8 @@ public sealed class UserService(IUnitOfWork unitOfWork, IAuditLogService auditLo
             ProfilePhotoUrl = user.ProfilePhotoUrl,
             MemberSince = user.DateCreated,
             DateSuspended = user.DateSuspended,
-            TwoFactorEnabled = user.TwoFactorEnabled
+            TwoFactorEnabled = user.TwoFactorEnabled,
+            MustChangePassword = user.MustChangePassword
         };
 
         return ApiResponse<UserProfileResponse>.Ok(response);
@@ -149,6 +150,7 @@ public sealed class UserService(IUnitOfWork unitOfWork, IAuditLogService auditLo
         }
 
         user.Password = PasswordHasher.Hash(request.NewPassword);
+        user.MustChangePassword = false;
         user.UpdatedBy = SystemActor;
         user.DateUpdated = now;
 

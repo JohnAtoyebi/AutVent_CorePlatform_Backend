@@ -52,6 +52,8 @@ public static class DependencyInjection
         services.AddScoped<IStoreService, StoreService>();
         services.AddScoped<IBankAccountService, BankAccountService>();
         services.AddScoped<IReconciliationService, ReconciliationService>();
+        services.AddScoped<IAdminBillingService, AdminBillingService>();
+        services.AddScoped<IPlatformSettingsService, PlatformSettingsService>();
         services.AddScoped<IAdminActivityService, AdminActivityService>();
         services.AddScoped<IProductService, ProductService>();
         services.AddScoped<ICategoryService, CategoryService>();

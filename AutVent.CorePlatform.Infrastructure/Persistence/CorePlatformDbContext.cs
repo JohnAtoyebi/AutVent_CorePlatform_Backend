@@ -63,6 +63,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<OrgDonation> OrgDonations => Set<OrgDonation>();
     public DbSet<StaffPermissionRestriction> StaffPermissionRestrictions => Set<StaffPermissionRestriction>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
+    public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -758,6 +759,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.BillingCycle).HasConversion<string>().HasMaxLength(20).IsRequired();
             entity.Property(x => x.VerificationStatus).HasConversion<string>().HasMaxLength(50).IsRequired();
             entity.Property(x => x.FailureReason).HasMaxLength(500);
+            entity.Property(x => x.PlanChange).HasMaxLength(20);
 
             entity.HasIndex(x => x.TransactionReference).IsUnique();
 
@@ -869,6 +871,13 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(x => x.Event).WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(x => x.Unit).WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<PlatformSetting>(entity =>
+        {
+            entity.Property(x => x.Key).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.ValueJson).HasColumnType("jsonb").IsRequired();
+            entity.HasIndex(x => x.Key).IsUnique();
         });
 
         modelBuilder.Entity<UserNotificationPreference>(entity =>

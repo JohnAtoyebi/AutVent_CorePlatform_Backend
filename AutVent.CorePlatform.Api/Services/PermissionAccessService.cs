@@ -20,6 +20,7 @@ public sealed class PermissionAccessService(IUnitOfWork unitOfWork) : IPermissio
                 x.IsActive &&
                 x.Business != null &&
                 !x.Business.IsDeleted)
+            .OrderBy(x => x.Id)
             .Select(x => x.Business)
             .FirstOrDefaultAsync(cancellationToken);
     }
@@ -60,6 +61,18 @@ public sealed class PermissionAccessService(IUnitOfWork unitOfWork) : IPermissio
             .Select(x => x.Role.AllowedModulesJson)
             .FirstOrDefaultAsync(cancellationToken);
         return BusinessModulesJson.Deserialize(json);
+    }
+
+    public async Task<string?> GetRoleNameAsync(long userId, CancellationToken cancellationToken = default)
+    {
+        var business = await ResolveBusinessAsync(userId, cancellationToken);
+        if (business is null) return null;
+        if (business.UserId == userId) return "Owner";
+
+        return await unitOfWork.Query<Staff>()
+            .Where(x => x.UserId == userId && x.BusinessId == business.Id && !x.IsDeleted && x.IsActive)
+            .Select(x => x.Role.Name)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyCollection<string>> GetPermissionNamesAsync(
