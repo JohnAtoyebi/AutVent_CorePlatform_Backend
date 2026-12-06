@@ -407,6 +407,47 @@ public static class EmailTemplates
         };
     }
 
+    /// <summary>
+    /// A plain notice from AutVent (restrictions, new chat messages). Reuses the announcement
+    /// template, which takes a title and an HTML body, so no new template has to be set up.
+    /// </summary>
+    public static EmailMessage AutVentNotice(
+        string toEmail,
+        string fullName,
+        string subject,
+        string title,
+        IEnumerable<string> paragraphs,
+        string? linkText,
+        string? linkUrl,
+        string kind,
+        long? businessId,
+        IOptions<EmailOptions> options)
+    {
+        var body = string.Join("<br /><br />", paragraphs.Select(p => Encode(p).Replace("\n", "<br />")));
+        if (!string.IsNullOrWhiteSpace(linkText) && !string.IsNullOrWhiteSpace(linkUrl))
+        {
+            body += $"<br /><br /><a href=\"{Encode(linkUrl)}\">{Encode(linkText)}</a>";
+        }
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = subject,
+            TemplateAlias = options.Value.Resend.Templates.OrgAnnouncement,
+            Kind = kind,
+            BusinessId = businessId,
+            FromName = "AutVent",
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["organizationName"] = "AutVent",
+                ["title"] = Encode(title),
+                ["bodyHtml"] = body,
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
     public static EmailMessage ContactSupport(
         string supportEmail,
         string fullName,

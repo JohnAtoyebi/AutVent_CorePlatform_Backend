@@ -6,7 +6,7 @@ namespace AutVent.CorePlatform.Api.Services;
 public interface IAdminBusinessService
 {
     Task<ApiResponse<bool>> ActivateAsync(long id, long userId, CancellationToken cancellationToken = default);
-    Task<ApiResponse<bool>> DeactivateAsync(long id, long userId, CancellationToken cancellationToken = default);
+    Task<ApiResponse<bool>> DeactivateAsync(long id, Common.Requests.SuspendBusinessRequest request, long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<bool>> UpdateModulesAsync(long id, UpdateBusinessModulesRequest request, long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<bool>> UpdateAccessAsync(long id, UpdateBusinessAccessRequest request, long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<BusinessOverviewResponse>> GetOverviewAsync(CancellationToken cancellationToken = default);

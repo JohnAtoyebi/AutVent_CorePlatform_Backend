@@ -48,5 +48,9 @@ public enum AuditAction
     DonationLinkUpdated = 43,
     DonationReceived = 44,
     InboundTransferRecorded = 45,
+    WorkspaceRestricted = 46,
+    WorkspaceRestrictionLifted = 47,
+    MemberRestricted = 48,
+    MemberRestrictionLifted = 49,
 }
 
