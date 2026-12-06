@@ -498,6 +498,7 @@ public sealed class AuthenticationService(
         }
 
         user.Password = PasswordHasher.Hash(request.NewPassword);
+        user.MustChangePassword = false;
         user.UpdatedBy = SystemActor;
         user.DateUpdated = now;
 

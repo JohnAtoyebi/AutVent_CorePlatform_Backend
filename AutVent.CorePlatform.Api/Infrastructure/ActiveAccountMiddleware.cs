@@ -118,7 +118,10 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
                     {
                         var path = context.Request.Path.Value ?? string.Empty;
 
-                        if (!IsLockExempt(path) && await IsLockedAsync(unitOfWork, business, ct))
+                        var billingHidden = (await context.RequestServices
+                            .GetRequiredService<IPlatformSettingsService>()
+                            .GetConfigAsync(ct)).BillingHiddenTypes;
+                        if (!IsLockExempt(path) && await IsLockedAsync(unitOfWork, business, billingHidden, ct))
                         {
                             await WriteForbiddenAsync(context, "WorkspaceLocked",
                                 "This workspace is view-only. Upgrade or contact support to make changes.");
@@ -183,9 +186,13 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
             .FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, ct);
         if (owned is not null) return owned;
 
+        // Same rule as PermissionAccessService.ResolveBusinessAsync, so these checks run against the
+        // workspace the request will actually act on: a suspended or removed membership elsewhere
+        // must not be the one that gets checked.
         var staffBusinessId = await unitOfWork.Query<Staff>()
             .AsNoTracking()
-            .Where(x => x.UserId == userId && !x.IsDeleted)
+            .Where(x => x.UserId == userId && !x.IsDeleted && x.IsActive && x.Business != null && !x.Business.IsDeleted)
+            .OrderBy(x => x.Id)
             .Select(x => (long?)x.BusinessId)
             .FirstOrDefaultAsync(ct);
         if (staffBusinessId is null) return null;
@@ -199,12 +206,15 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
     /// Admin access force wins: locked → locked; trial/active → writable.
     /// Otherwise commerce businesses lock when their latest subscription is expired/cancelled.
     /// </summary>
-    private static async Task<bool> IsLockedAsync(IUnitOfWork unitOfWork, Business business, CancellationToken ct)
+    private static async Task<bool> IsLockedAsync(
+        IUnitOfWork unitOfWork, Business business, IReadOnlySet<OrganizationType> billingHidden, CancellationToken ct)
     {
         var force = business.AccessForce?.Trim().ToLowerInvariant();
         if (force == "locked") return true;
         if (force is "trial" or "active") return false;
-        if (business.OrganizationType != OrganizationType.Business) return false;
+        // Every paying workspace goes view-only when its plan lapses. Types whose billing page is
+        // hidden (set in the admin's Product settings) can't buy a plan, so locking them would leave no way back.
+        if (billingHidden.Contains(business.OrganizationType)) return false;
 
         var status = await unitOfWork.Query<BusinessSubscription>()
             .AsNoTracking()

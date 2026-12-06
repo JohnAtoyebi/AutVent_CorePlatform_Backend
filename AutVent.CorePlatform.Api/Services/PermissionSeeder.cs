@@ -47,18 +47,28 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
 
         // Control plane (BackOffice*)
         ("admin.overview",              "View control-plane overview and analytics",        "ControlPlane"),
-        ("admin.workspaces",            "Manage merchant workspaces",                       "ControlPlane"),
+        ("admin.workspaces",            "View merchant workspaces",                         "ControlPlane"),
+        ("admin.workspaces.manage",     "Suspend, lock and change workspaces; extend trials", "ControlPlane"),
         ("admin.users",                 "Manage platform users",                            "ControlPlane"),
         ("admin.product",               "Manage product registry and modules",              "ControlPlane"),
-        ("admin.plans",                 "Manage subscription plans",                        "ControlPlane"),
+        ("admin.plans",                 "View subscription plans and trial codes",          "ControlPlane"),
+        ("admin.plans.manage",          "Edit plan prices and limits; create trial codes",  "ControlPlane"),
         ("admin.support",               "Manage support inbox",                             "ControlPlane"),
         ("admin.operators",             "Invite and manage operators",                      "ControlPlane"),
         ("admin.merchants",             "Provision merchants",                              "ControlPlane"),
         ("admin.payouts",               "Reconcile inflows and send payouts",               "ControlPlane"),
     ];
 
+    /// <summary>Write permissions split out of a view one: (new write permission, the view permission it came from).</summary>
+    private static readonly (string Manage, string View)[] SplitPermissions =
+    [
+        ("admin.workspaces.manage", "admin.workspaces"),
+        ("admin.plans.manage", "admin.plans")
+    ];
+
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
+        var created = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, description, group) in DefaultPermissions)
         {
             var exists = unitOfWork.Query<Permission>()
@@ -66,6 +76,7 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
 
             if (!exists)
             {
+                created.Add(name);
                 await unitOfWork.CreateAsync(new Permission
                 {
                     Name = name,
@@ -80,8 +91,47 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
+        await CarryOverSplitGrantsAsync(created, cancellationToken);
         await SeedOwnerRolePermissionsAsync(cancellationToken);
         await SeedBackOfficeRolePermissionsAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The first time a write permission is split out of a view one, operators who were picked
+    /// that section by hand get the write permission too, so nobody loses what they could do.
+    /// Runs only when the permission is created, so a later removal by a super admin sticks.
+    /// </summary>
+    private async Task CarryOverSplitGrantsAsync(IReadOnlySet<string> created, CancellationToken cancellationToken)
+    {
+        foreach (var (manage, view) in SplitPermissions)
+        {
+            if (!created.Contains(manage)) continue;
+
+            var manageId = await unitOfWork.Query<Permission>()
+                .Where(x => x.Name == manage)
+                .Select(x => x.Id)
+                .FirstAsync(cancellationToken);
+
+            var userIds = await unitOfWork.Query<UserPermission>()
+                .Where(x => x.IsActive && !x.IsDeleted && x.Permission.Name == view)
+                .Select(x => x.UserId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            foreach (var userId in userIds)
+            {
+                await unitOfWork.CreateAsync(new UserPermission
+                {
+                    UserId = userId,
+                    PermissionId = manageId,
+                    IsActive = true,
+                    CreatedBy = SystemActor,
+                    DateCreated = DateTime.UtcNow
+                }, cancellationToken);
+            }
+        }
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
     // Grant the Owner role all permissions by default
@@ -129,6 +179,7 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
             "BackOfficeSupport",
             "admin.overview",
             "admin.workspaces",
+            "admin.workspaces.manage",
             "admin.users",
             "admin.support");
 
