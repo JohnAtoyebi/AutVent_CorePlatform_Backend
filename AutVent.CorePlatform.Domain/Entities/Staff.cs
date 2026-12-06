@@ -25,6 +25,12 @@ public class Staff : BaseEntity
     /// <summary>Who they report to: their line manager, another staff member of the same workspace.</summary>
     public long? ManagerId { get; set; }
     public virtual Staff? Manager { get; set; }
+    /// <summary>Set by AutVent, not the owner: "ViewOnly" (can look, can't change) or "Blocked" (can't open the workspace). Null when not restricted.</summary>
+    public string? RestrictionMode { get; set; }
+    /// <summary>Why AutVent restricted this person. They and the owner see it.</summary>
+    public string? RestrictionReason { get; set; }
+    /// <summary>UTC time the restriction lifts by itself; null means until an admin lifts it.</summary>
+    public DateTime? RestrictedUntil { get; set; }
     public virtual ICollection<StaffStoreAccess> StoreAccess { get; set; } = new List<StaffStoreAccess>();
     public virtual ICollection<StaffInvite> Invites { get; set; } = new List<StaffInvite>();
 }

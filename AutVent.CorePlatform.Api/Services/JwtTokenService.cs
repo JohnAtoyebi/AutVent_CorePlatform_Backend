@@ -12,7 +12,15 @@ public sealed class JwtTokenService(IConfiguration configuration) : IJwtTokenSer
 {
     public string GenerateAccessToken(User user) => GenerateAccessTokenWithExpiry(user).Token;
 
-    public (string Token, DateTime ExpiresAt) GenerateAccessTokenWithExpiry(User user)
+    public const string ScopeClaim = "scope";
+    public const string RealtimeScope = "realtime";
+
+    public (string Token, DateTime ExpiresAt) GenerateRealtimeTicket(User user) =>
+        Generate(user, TimeSpan.FromMinutes(2), RealtimeScope);
+
+    public (string Token, DateTime ExpiresAt) GenerateAccessTokenWithExpiry(User user) => Generate(user, null, null);
+
+    private (string Token, DateTime ExpiresAt) Generate(User user, TimeSpan? lifetime, string? scope)
     {
         var jwt = configuration.GetSection("Jwt").Get<JwtOptions>()
             ?? throw new InvalidOperationException("JWT settings are missing.");
@@ -22,7 +30,9 @@ public sealed class JwtTokenService(IConfiguration configuration) : IJwtTokenSer
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-        var expiresAt = DateTime.UtcNow.AddMinutes(jwt.ExpiryMinutes <= 0 ? 60 : jwt.ExpiryMinutes);
+        var expiresAt = lifetime is { } span
+            ? DateTime.UtcNow.Add(span)
+            : DateTime.UtcNow.AddMinutes(jwt.ExpiryMinutes <= 0 ? 60 : jwt.ExpiryMinutes);
 
         var claims = new List<Claim>
         {
@@ -38,6 +48,11 @@ public sealed class JwtTokenService(IConfiguration configuration) : IJwtTokenSer
         if (!string.IsNullOrWhiteSpace(user.Role?.Name) && user.Role.BusinessId is null)
         {
             claims.Add(new Claim(ClaimTypes.Role, user.Role.Name));
+        }
+
+        if (scope is not null)
+        {
+            claims.Add(new Claim(ScopeClaim, scope));
         }
 
         var token = new JwtSecurityToken(

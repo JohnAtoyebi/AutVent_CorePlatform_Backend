@@ -20,8 +20,12 @@ public sealed class AdminWorkspaceService(
                 [new ApiError("Forbidden", "Only platform admins can view workspace staff", nameof(businessId))]);
         }
 
-        var businessExists = await unitOfWork.Query<Business>()
-            .AnyAsync(b => b.Id == businessId && !b.IsDeleted, cancellationToken);
+        var ownerUserId = await unitOfWork.Query<Business>()
+            .Where(b => b.Id == businessId && !b.IsDeleted)
+            .Select(b => (long?)b.UserId)
+            .FirstOrDefaultAsync(cancellationToken);
+        var businessExists = ownerUserId is not null;
+        var now = DateTime.UtcNow;
 
         if (!businessExists)
         {
@@ -42,7 +46,11 @@ public sealed class AdminWorkspaceService(
                 Email = s.EmailAddress,
                 RoleName = s.Role.Name,
                 IsActive = s.IsActive,
-                InviteStatus = s.InviteStatus
+                InviteStatus = s.InviteStatus,
+                IsOwner = s.UserId == ownerUserId,
+                RestrictionMode = s.RestrictedUntil == null || s.RestrictedUntil > now ? s.RestrictionMode : null,
+                RestrictionReason = s.RestrictedUntil == null || s.RestrictedUntil > now ? s.RestrictionReason : null,
+                RestrictedUntil = s.RestrictedUntil == null || s.RestrictedUntil > now ? s.RestrictedUntil : null
             })
             .ToListAsync(cancellationToken);
 

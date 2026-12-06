@@ -12,7 +12,8 @@ public sealed class AdminBusinessService(
     IUnitOfWork unitOfWork,
     IAuditLogService auditLogService,
     INotificationService notificationService,
-    IAccessContext accessContext) : IAdminBusinessService
+    IAccessContext accessContext,
+    IRestrictionService restrictionService) : IAdminBusinessService
 {
     private const string SystemActor = "system";
 
@@ -81,6 +82,12 @@ public sealed class AdminBusinessService(
 
         business.IsActive = true;
         business.DateSuspended = null;
+        // The reason and end date belong to whatever restriction is left; with no lock, nothing is.
+        if (!string.Equals(business.AccessForce, "locked", StringComparison.OrdinalIgnoreCase))
+        {
+            business.RestrictionReason = null;
+            business.RestrictedUntil = null;
+        }
         business.UpdatedBy = SystemActor;
         business.DateUpdated = DateTime.UtcNow;
 
@@ -96,21 +103,18 @@ public sealed class AdminBusinessService(
             entityId: business.Id,
             cancellationToken: cancellationToken);
 
-        await notificationService.CreateAsync(new CreateNotificationRequest
-        {
-            UserId = business.UserId,
-            BusinessId = business.Id,
-            Type = NotificationType.General,
-            Title = "Business Activated",
-            Message = $"Business '{business.BusinessName}' has been activated.",
-            ActionUrl = "/business"
-        }, cancellationToken);
+        await restrictionService.NotifyWorkspaceLiftedAsync(business, cancellationToken);
 
         return ApiResponse<bool>.Ok(true, "Business activated successfully");
     }
 
-    public async Task<ApiResponse<bool>> DeactivateAsync(long id, long userId, CancellationToken cancellationToken = default)
+    public async Task<ApiResponse<bool>> DeactivateAsync(long id, SuspendBusinessRequest request, long userId, CancellationToken cancellationToken = default)
     {
+        if (RestrictionService.Validate(request.Reason, request.Until) is { } invalid)
+        {
+            return ApiResponse<bool>.Failed(StatusCodes.Status400BadRequest, invalid.Message, [invalid]);
+        }
+
         if (!accessContext.IsPlatformAdmin)
         {
             return ApiResponse<bool>.Failed(
@@ -140,6 +144,8 @@ public sealed class AdminBusinessService(
 
         business.IsActive = false;
         business.DateSuspended = DateTime.UtcNow;
+        business.RestrictionReason = request.Reason!.Trim();
+        business.RestrictedUntil = request.Until;
         business.UpdatedBy = SystemActor;
         business.DateUpdated = DateTime.UtcNow;
 
@@ -151,20 +157,12 @@ public sealed class AdminBusinessService(
             userId,
             AuditAction.BusinessUpdated,
             nameof(Business),
-            $"Business '{business.BusinessName}' deactivated.",
+            $"Business '{business.BusinessName}' suspended{(request.Until is null ? "" : $" until {request.Until:u}")}: {business.RestrictionReason}",
             businessId: business.Id,
             entityId: business.Id,
             cancellationToken: cancellationToken);
 
-        await notificationService.CreateAsync(new CreateNotificationRequest
-        {
-            UserId = business.UserId,
-            BusinessId = business.Id,
-            Type = NotificationType.General,
-            Title = "Business Deactivated",
-            Message = $"Business '{business.BusinessName}' has been deactivated.",
-            ActionUrl = "/business"
-        }, cancellationToken);
+        await restrictionService.NotifyWorkspaceRestrictedAsync(business, "Suspended", cancellationToken);
 
         return ApiResponse<bool>.Ok(true, "Business deactivated successfully");
     }
@@ -246,6 +244,23 @@ public sealed class AdminBusinessService(
                 [new ApiError("InvalidAccessForce", "Use inherit, trial, active, or locked", nameof(request.AccessForce))]);
         }
 
+        var wasLocked = string.Equals(business.AccessForce, "locked", StringComparison.OrdinalIgnoreCase);
+        if (force == "locked")
+        {
+            if (RestrictionService.Validate(request.Reason, request.Until) is { } invalid)
+            {
+                return ApiResponse<bool>.Failed(StatusCodes.Status400BadRequest, invalid.Message, [invalid]);
+            }
+            business.RestrictionReason = request.Reason!.Trim();
+            business.RestrictedUntil = request.Until;
+        }
+        else if (business.IsActive && business.DateSuspended is null)
+        {
+            // Not locked and not suspended: no restriction left to explain.
+            business.RestrictionReason = null;
+            business.RestrictedUntil = null;
+        }
+
         business.AccessForce = force == "inherit" ? null : force;
 
         if (!string.IsNullOrWhiteSpace(request.OrganizationTypeOverride) &&
@@ -263,10 +278,19 @@ public sealed class AdminBusinessService(
             userId,
             AuditAction.BusinessUpdated,
             nameof(Business),
-            $"Business '{business.BusinessName}' access updated (force={force}).",
+            $"Business '{business.BusinessName}' access updated (force={force}){(force == "locked" ? $": {business.RestrictionReason}" : "")}.",
             businessId: business.Id,
             entityId: business.Id,
             cancellationToken: cancellationToken);
+
+        if (force == "locked")
+        {
+            await restrictionService.NotifyWorkspaceRestrictedAsync(business, RestrictionService.ViewOnly, cancellationToken);
+        }
+        else if (wasLocked && business.IsActive && business.DateSuspended is null)
+        {
+            await restrictionService.NotifyWorkspaceLiftedAsync(business, cancellationToken);
+        }
 
         return ApiResponse<bool>.Ok(true, "Access updated successfully");
     }

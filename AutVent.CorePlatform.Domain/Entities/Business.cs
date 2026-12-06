@@ -28,6 +28,10 @@ public class Business : BaseEntity
     public string? EnabledModulesJson { get; set; }
     /// <summary>inherit | trial | active | locked — admin access force for the merchant.</summary>
     public string? AccessForce { get; set; }
+    /// <summary>Why AutVent suspended or locked the workspace. The owner sees it; staff don't.</summary>
+    public string? RestrictionReason { get; set; }
+    /// <summary>UTC time the suspension or lock lifts by itself; null means until an admin lifts it.</summary>
+    public DateTime? RestrictedUntil { get; set; }
     /// <summary>JSON of which automatic emails go to members (welcome, receipts...); null means defaults.</summary>
     public string? MemberEmailSettingsJson { get; set; }
     public virtual ICollection<Store> Stores { get; set; } = [];
