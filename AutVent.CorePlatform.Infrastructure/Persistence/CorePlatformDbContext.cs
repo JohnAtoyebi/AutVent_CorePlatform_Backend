@@ -98,6 +98,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Email).HasMaxLength(200);
             entity.Property(x => x.PhoneNumber).HasMaxLength(20);
             entity.Property(x => x.Website).HasMaxLength(500);
+            entity.Property(x => x.Category).HasMaxLength(120);
             entity.Property(x => x.Address).HasMaxLength(500);
             entity.Property(x => x.City).HasMaxLength(100);
             entity.Property(x => x.State).HasMaxLength(100);
@@ -291,11 +292,25 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.HasOne(x => x.Store)
                 .WithMany()
                 .HasForeignKey(x => x.StoreId)
+                .IsRequired(false)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(x => x.Business)
+                .WithMany()
+                .HasForeignKey(x => x.BusinessId)
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(x => x.BusinessId);
 
             entity.HasOne(x => x.Customer)
                 .WithMany()
                 .HasForeignKey(x => x.CustomerId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(x => x.Client)
+                .WithMany()
+                .HasForeignKey(x => x.ClientId)
+                .IsRequired(false)
                 .OnDelete(DeleteBehavior.SetNull);
         });
 
@@ -309,7 +324,10 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.HasOne(x => x.Product)
                 .WithMany()
                 .HasForeignKey(x => x.ProductId)
+                .IsRequired(false)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            entity.Property(x => x.Description).HasMaxLength(300);
         });
 
         modelBuilder.Entity<BusinessBankAccount>(entity =>
@@ -554,6 +572,18 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.PhoneNumber).HasMaxLength(20);
             entity.Property(x => x.Notes).HasMaxLength(500);
             entity.Property(x => x.InviteStatus).HasMaxLength(50).IsRequired();
+            entity.Property(x => x.JobTitle).HasMaxLength(120);
+
+            // Departments and managers are soft-deleted; the services clear these links when they go.
+            entity.HasOne(x => x.Department)
+                .WithMany()
+                .HasForeignKey(x => x.DepartmentId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(x => x.Manager)
+                .WithMany()
+                .HasForeignKey(x => x.ManagerId)
+                .OnDelete(DeleteBehavior.Restrict);
 
             entity.HasOne(x => x.Business)
                 .WithMany()
@@ -784,6 +814,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Description).HasMaxLength(1000);
             entity.HasIndex(x => new { x.BusinessId, x.Kind });
             entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.HeadStaff).WithMany().HasForeignKey(x => x.HeadStaffId).OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<OrgEvent>(entity =>
@@ -793,6 +824,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Notes).HasMaxLength(2000);
             entity.Property(x => x.MeetingUrl).HasMaxLength(500);
             entity.Property(x => x.RecipientPersonIds).HasMaxLength(4000);
+            entity.Property(x => x.RecipientStaffIds).HasMaxLength(4000);
             entity.HasIndex(x => new { x.BusinessId, x.Kind, x.StartsAtUtc });
             entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
         });

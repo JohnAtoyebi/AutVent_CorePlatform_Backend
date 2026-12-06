@@ -5,8 +5,17 @@ namespace AutVent.CorePlatform.Domain.Entities;
 public class Invoice : BaseEntity
 {
     public string InvoiceNumber { get; set; } = string.Empty;
-    public long StoreId { get; set; }
-    public virtual Store Store { get; set; } = null!;
+    /// <summary>Set for a shop's invoices; organizations (companies) have no store.</summary>
+    public long? StoreId { get; set; }
+    public virtual Store? Store { get; set; }
+
+    /// <summary>Set for an organization's invoices, which are billed from the business itself.</summary>
+    public long? BusinessId { get; set; }
+    public virtual Business? Business { get; set; }
+
+    /// <summary>An organization's client (an OrgPerson) being billed, in place of a store customer.</summary>
+    public long? ClientId { get; set; }
+    public virtual OrgPerson? Client { get; set; }
     public long? CustomerId { get; set; }
     public virtual Customer? Customer { get; set; }
     public DateTime IssueDate { get; set; }

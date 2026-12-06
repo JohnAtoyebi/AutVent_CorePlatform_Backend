@@ -353,16 +353,21 @@ public sealed class OrgService(
             }
 
             var total = await query.CountAsync(ct);
+            var staff = unitOfWork.Query<Staff>().Where(s => s.BusinessId == businessId && !s.IsDeleted);
             var rows = await query
                 .Select(x => new
                 {
                     Unit = x,
-                    MemberCount = x.Memberships.Count(m => !m.IsDeleted)
+                    MemberCount = x.Memberships.Count(m => !m.IsDeleted),
+                    Head = staff.Where(s => s.Id == x.HeadStaffId).Select(s => new { s.FullName, s.JobTitle }).FirstOrDefault(),
+                    StaffCount = staff.Count(s => s.DepartmentId == x.Id)
                 })
                 .OrderByDescending(x => x.Unit.Id)
                 .Skip((page - 1) * size).Take(size)
                 .ToListAsync(ct);
-            IReadOnlyCollection<OrgUnitResponse> items = rows.Select(x => MapUnit(x.Unit, x.MemberCount)).ToList();
+            IReadOnlyCollection<OrgUnitResponse> items = rows
+                .Select(x => MapUnit(x.Unit, x.MemberCount, new DepartmentFacts(x.Head?.FullName, x.Head?.JobTitle, x.StaffCount)))
+                .ToList();
             return (total, items);
         }, cancellationToken);
 
@@ -383,8 +388,15 @@ public sealed class OrgService(
             CreatedBy = SystemActor,
             DateCreated = DateTime.UtcNow
         };
+        var head = await DepartmentHeadAsync(business.Id, request.HeadStaffId, cancellationToken);
+        if (request.HeadStaffId is > 0 && head is null) return HeadNotFound<OrgUnitResponse>();
+        entity.HeadStaffId = head?.Id;
         await unitOfWork.CreateAsync(entity, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (head is not null && entity.Kind == OrgUnitKind.Department)
+        {
+            await PlaceHeadInDepartmentAsync(head, entity.Id, cancellationToken);
+        }
 
         var unitHref = entity.Kind switch
         {
@@ -403,7 +415,7 @@ public sealed class OrgService(
             unitHref,
             cancellationToken);
 
-        return ApiResponse<OrgUnitResponse>.Created(MapUnit(entity), "Unit created");
+        return ApiResponse<OrgUnitResponse>.Created(MapUnit(entity, 0, await DepartmentFactsAsync(entity, cancellationToken)), "Unit created");
     }
 
     public async Task<ApiResponse<OrgUnitResponse>> UpdateUnitAsync(long userId, long id, UpdateOrgUnitRequest request, CancellationToken cancellationToken = default)
@@ -433,10 +445,29 @@ public sealed class OrgService(
         entity.Description = NormalizeOptional(request.Description);
         entity.Status = request.Status == default ? entity.Status : request.Status;
         entity.MaxMembers = request.MaxMembers;
+        Staff? newHead = null;
+        if (request.HeadStaffId is { } headId)
+        {
+            if (headId <= 0)
+            {
+                entity.HeadStaffId = null;
+            }
+            else
+            {
+                newHead = await DepartmentHeadAsync(business.Id, headId, cancellationToken);
+                if (newHead is null) return HeadNotFound<OrgUnitResponse>();
+                entity.HeadStaffId = newHead.Id;
+            }
+        }
+
         entity.DateUpdated = DateTime.UtcNow;
         entity.UpdatedBy = SystemActor;
         unitOfWork.Update(entity);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        if (newHead is not null && entity.Kind == OrgUnitKind.Department)
+        {
+            await PlaceHeadInDepartmentAsync(newHead, entity.Id, cancellationToken);
+        }
         await AuditAsync(
             userId,
             business.Id,
@@ -446,12 +477,70 @@ public sealed class OrgService(
             $"{entity.Name} was updated.",
             cancellationToken);
         return ApiResponse<OrgUnitResponse>.Ok(
-            MapUnit(entity, entity.Memberships.Count(m => !m.IsDeleted)),
+            MapUnit(entity, entity.Memberships.Count(m => !m.IsDeleted), await DepartmentFactsAsync(entity, cancellationToken)),
             "Unit updated");
     }
 
-    public Task<ApiResponse<object>> DeleteUnitAsync(long userId, long id, CancellationToken cancellationToken = default) =>
-        SoftDeleteAsync<OrgUnit>(userId, id, "Unit", nameof(OrgUnit), cancellationToken);
+    public async Task<ApiResponse<object>> DeleteUnitAsync(long userId, long id, CancellationToken cancellationToken = default)
+    {
+        var result = await SoftDeleteAsync<OrgUnit>(userId, id, "Unit", nameof(OrgUnit), cancellationToken);
+        if (!result.Success) return result;
+
+        // Staff in a department that's gone are in no department.
+        var placed = await unitOfWork.Query<Staff>().Where(x => x.DepartmentId == id).ToListAsync(cancellationToken);
+        if (placed.Count > 0)
+        {
+            var now = DateTime.UtcNow;
+            foreach (var person in placed)
+            {
+                person.DepartmentId = null;
+                person.DateUpdated = now;
+                person.UpdatedBy = SystemActor;
+                unitOfWork.Update(person);
+            }
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return result;
+    }
+
+    /// <summary>A staff member of this workspace who can lead a department, or null.</summary>
+    private Task<Staff?> DepartmentHeadAsync(long businessId, long? staffId, CancellationToken cancellationToken) =>
+        staffId is > 0
+            ? unitOfWork.Query<Staff>().FirstOrDefaultAsync(x => x.Id == staffId && x.BusinessId == businessId && !x.IsDeleted, cancellationToken)
+            : Task.FromResult<Staff?>(null);
+
+    /// <summary>A new head who isn't in any department yet joins the one they lead.</summary>
+    private async Task PlaceHeadInDepartmentAsync(Staff head, long departmentId, CancellationToken cancellationToken)
+    {
+        if (head.DepartmentId is not null) return;
+        head.DepartmentId = departmentId;
+        head.DateUpdated = DateTime.UtcNow;
+        head.UpdatedBy = SystemActor;
+        unitOfWork.Update(head);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<DepartmentFacts> DepartmentFactsAsync(OrgUnit unit, CancellationToken cancellationToken)
+    {
+        var head = unit.HeadStaffId is { } headId
+            ? await unitOfWork.Query<Staff>()
+                .Where(x => x.Id == headId && !x.IsDeleted)
+                .Select(x => new { x.FullName, x.JobTitle })
+                .FirstOrDefaultAsync(cancellationToken)
+            : null;
+        var staffCount = await unitOfWork.Query<Staff>().CountAsync(x => x.DepartmentId == unit.Id && !x.IsDeleted, cancellationToken);
+        return new DepartmentFacts(head?.FullName, head?.JobTitle, staffCount);
+    }
+
+    private static ApiResponse<T> HeadNotFound<T>() =>
+        ApiResponse<T>.Failed(
+            StatusCodes.Status400BadRequest,
+            "That head of department isn't on this team.",
+            [new ApiError("HeadNotFound", "That head of department isn't on this team.", "headStaffId")]);
+
+    private sealed record DepartmentFacts(string? HeadName, string? HeadJobTitle, int StaffCount);
 
     public async Task<ApiResponse<IReadOnlyCollection<OrgUnitMembershipResponse>>> ListUnitMembershipsAsync(
         long userId, long unitId, CancellationToken cancellationToken = default)
@@ -616,6 +705,8 @@ public sealed class OrgService(
 
         var (meetingUrl, recipients, meetingError) = await ReadMeetingAsync<OrgEventResponse>(business.Id, request.MeetingUrl, request.RecipientPersonIds, cancellationToken);
         if (meetingError is not null) return meetingError;
+        var (staffRecipients, staffError) = await ReadStaffRecipientsAsync<OrgEventResponse>(business.Id, request.RecipientStaffIds, cancellationToken);
+        if (staffError is not null) return staffError;
         var sendTimeError = EventSendTimeError<OrgEventResponse>(request.NotifyAtUtc, DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc), current: null);
         if (sendTimeError is not null) return sendTimeError;
 
@@ -634,6 +725,7 @@ public sealed class OrgService(
             Notes = NormalizeOptional(request.Notes),
             MeetingUrl = meetingUrl,
             RecipientPersonIds = recipients,
+            RecipientStaffIds = staffRecipients,
             NoticeAtUtc = FutureUtc(request.NotifyAtUtc),
             IsActive = true,
             CreatedBy = SystemActor,
@@ -674,6 +766,8 @@ public sealed class OrgService(
 
         var (meetingUrl, recipients, meetingError) = await ReadMeetingAsync<OrgEventResponse>(business.Id, request.MeetingUrl, request.RecipientPersonIds, cancellationToken);
         if (meetingError is not null) return meetingError;
+        var (staffRecipients, staffError) = await ReadStaffRecipientsAsync<OrgEventResponse>(business.Id, request.RecipientStaffIds, cancellationToken);
+        if (staffError is not null) return staffError;
         var sendTimeError = EventSendTimeError<OrgEventResponse>(request.NotifyAtUtc, DateTime.SpecifyKind(request.StartsAtUtc, DateTimeKind.Utc), entity.NoticeAtUtc);
         if (sendTimeError is not null) return sendTimeError;
         var linkChanged = !string.Equals(entity.MeetingUrl, meetingUrl, StringComparison.Ordinal);
@@ -690,6 +784,7 @@ public sealed class OrgService(
         entity.Notes = NormalizeOptional(request.Notes);
         entity.MeetingUrl = meetingUrl;
         entity.RecipientPersonIds = recipients;
+        entity.RecipientStaffIds = staffRecipients;
         entity.NoticeAtUtc = FutureUtc(request.NotifyAtUtc);
         entity.DateUpdated = DateTime.UtcNow;
         entity.UpdatedBy = SystemActor;
@@ -1624,7 +1719,9 @@ public sealed class OrgService(
             BeneficiariesCount = await people.CountAsync(x => x.Role == OrgPersonRole.Beneficiary, cancellationToken),
             ClientsCount = await people.CountAsync(x => x.Role == OrgPersonRole.Client, cancellationToken),
             StudentsCount = await people.CountAsync(x => x.Role == OrgPersonRole.Student, cancellationToken),
-            StaffCount = await people.CountAsync(x => x.Role == OrgPersonRole.Staff, cancellationToken),
+            // Staff added under Staff management live in their own table; people tagged Staff count too.
+            StaffCount = await people.CountAsync(x => x.Role == OrgPersonRole.Staff, cancellationToken)
+                + await unitOfWork.Query<Staff>().CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken),
             UnitsCount = await unitOfWork.Query<OrgUnit>().CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken),
             EventsCount = await unitOfWork.Query<OrgEvent>().CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken),
             ProjectsCount = await unitOfWork.Query<OrgProject>().CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken),
@@ -1746,6 +1843,32 @@ public sealed class OrgService(
     }
 
     /// <summary>Checks the meeting link is a web address and the recipients belong to this workspace.</summary>
+    /// <summary>Staff picked to hear about a meeting: they must work for this business.</summary>
+    private async Task<(string? Recipients, ApiResponse<T>? Error)> ReadStaffRecipientsAsync<T>(
+        long businessId, List<long>? staffIds, CancellationToken cancellationToken)
+    {
+        var ids = (staffIds ?? []).Where(x => x > 0).Distinct().ToList();
+        if (ids.Count == 0) return (null, null);
+
+        var found = await unitOfWork.Query<Staff>()
+            .Where(x => ids.Contains(x.Id) && x.BusinessId == businessId && !x.IsDeleted)
+            .Select(x => x.Id)
+            .ToListAsync(cancellationToken);
+        if (found.Count != ids.Count)
+        {
+            return (null, ApiResponse<T>.Failed(StatusCodes.Status400BadRequest,
+                "Some of the staff picked aren't in this workspace",
+                [new ApiError("InvalidRecipients", "Staff member not found in this workspace", "recipientStaffIds")]));
+        }
+
+        var joined = string.Join(',', found.OrderBy(x => x));
+        return joined.Length > 4000
+            ? (null, ApiResponse<T>.Failed(StatusCodes.Status400BadRequest,
+                "That's too many staff to pick one by one. Leave the list empty to email everyone.",
+                [new ApiError("TooManyRecipients", "Too many recipients", "recipientStaffIds")]))
+            : (joined, null);
+    }
+
     private async Task<(string? Url, string? Recipients, ApiResponse<T>? Error)> ReadMeetingAsync<T>(
         long businessId, string? meetingUrl, List<long>? recipientIds, CancellationToken cancellationToken)
     {
@@ -1853,8 +1976,12 @@ public sealed class OrgService(
     private static DateTime? DateOnlyUtc(DateTime? value) =>
         value.HasValue ? DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc) : null;
 
-    private static OrgUnitResponse MapUnit(OrgUnit x, int memberCount = 0) => new()
+    private static OrgUnitResponse MapUnit(OrgUnit x, int memberCount = 0, DepartmentFacts? department = null) => new()
     {
+        HeadStaffId = department?.HeadName is null ? null : x.HeadStaffId,
+        HeadName = department?.HeadName,
+        HeadJobTitle = department?.HeadJobTitle,
+        StaffCount = department?.StaffCount ?? 0,
         Id = x.Id,
         BusinessId = x.BusinessId,
         Name = x.Name,
@@ -1893,6 +2020,7 @@ public sealed class OrgService(
         Notes = x.Notes,
         MeetingUrl = x.MeetingUrl,
         RecipientPersonIds = OrgEmailService.ParseIds(x.RecipientPersonIds),
+        RecipientStaffIds = OrgEmailService.ParseIds(x.RecipientStaffIds),
         NoticeAtUtc = x.NoticeAtUtc,
         AttendanceCount = attendanceCount,
         AssignmentCount = assignmentCount,

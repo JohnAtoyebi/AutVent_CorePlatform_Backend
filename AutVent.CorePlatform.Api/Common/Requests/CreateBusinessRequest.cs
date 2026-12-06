@@ -51,6 +51,12 @@ public sealed class CreateBusinessRequest
     public string? Country { get; init; }
 
     /// <summary>
+    /// A church's denomination, an NGO's focus or an association's category. Free text.
+    /// </summary>
+    [MaxLength(120)]
+    public string? Category { get; init; }
+
+    /// <summary>
     /// Module keys the owner ticked during onboarding (e.g. "members", "giving").
     /// Omit to use the organization type's defaults; send [] for none.
     /// </summary>
