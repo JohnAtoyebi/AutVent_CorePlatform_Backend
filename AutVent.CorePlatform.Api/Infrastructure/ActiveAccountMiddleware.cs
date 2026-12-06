@@ -118,7 +118,10 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
                     {
                         var path = context.Request.Path.Value ?? string.Empty;
 
-                        if (!IsLockExempt(path) && await IsLockedAsync(unitOfWork, business, ct))
+                        var billingHidden = (await context.RequestServices
+                            .GetRequiredService<IPlatformSettingsService>()
+                            .GetConfigAsync(ct)).BillingHiddenTypes;
+                        if (!IsLockExempt(path) && await IsLockedAsync(unitOfWork, business, billingHidden, ct))
                         {
                             await WriteForbiddenAsync(context, "WorkspaceLocked",
                                 "This workspace is view-only. Upgrade or contact support to make changes.");
@@ -203,14 +206,15 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
     /// Admin access force wins: locked → locked; trial/active → writable.
     /// Otherwise commerce businesses lock when their latest subscription is expired/cancelled.
     /// </summary>
-    private static async Task<bool> IsLockedAsync(IUnitOfWork unitOfWork, Business business, CancellationToken ct)
+    private static async Task<bool> IsLockedAsync(
+        IUnitOfWork unitOfWork, Business business, IReadOnlySet<OrganizationType> billingHidden, CancellationToken ct)
     {
         var force = business.AccessForce?.Trim().ToLowerInvariant();
         if (force == "locked") return true;
         if (force is "trial" or "active") return false;
-        // Every paying workspace goes view-only when its plan lapses. Schools can't buy a plan yet,
-        // so locking them would leave no way back.
-        if (business.OrganizationType == OrganizationType.School) return false;
+        // Every paying workspace goes view-only when its plan lapses. Types whose billing page is
+        // hidden (set in the admin's Product settings) can't buy a plan, so locking them would leave no way back.
+        if (billingHidden.Contains(business.OrganizationType)) return false;
 
         var status = await unitOfWork.Query<BusinessSubscription>()
             .AsNoTracking()
