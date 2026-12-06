@@ -882,8 +882,14 @@ public sealed partial class StaffService(
         return staff.UserId.HasValue && staff.UserId.Value == staff.Business.UserId;
     }
 
-    private static StaffResponse MapToResponse(Staff staff) => new()
+    private static StaffResponse MapToResponse(Staff staff)
     {
+        var restricted = staff.RestrictionMode is not null && RestrictionService.IsInForce(staff.RestrictedUntil);
+        return new StaffResponse
+        {
+        RestrictionMode = restricted ? staff.RestrictionMode : null,
+        RestrictionReason = restricted ? staff.RestrictionReason : null,
+        RestrictedUntil = restricted ? staff.RestrictedUntil : null,
         StaffId = staff.Id,
         FullName = staff.FullName,
         EmailAddress = staff.EmailAddress,
@@ -907,5 +913,6 @@ public sealed partial class StaffService(
         ManagerId = staff.Manager is { IsDeleted: false } ? staff.ManagerId : null,
         ManagerName = staff.Manager is { IsDeleted: false } manager ? manager.FullName : null,
         IsDepartmentHead = staff.Department is { IsDeleted: false } head && head.HeadStaffId == staff.Id
-    };
+        };
+    }
 }

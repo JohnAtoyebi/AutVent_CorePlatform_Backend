@@ -280,11 +280,25 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
 
     public async Task<ApiResponse<CreateBusinessResponse>> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default)
     {
-        var business = await unitOfWork.Query<Business>()
-            .Include(x => x.BusinessIndustry)
-            .Include(x => x.StaffRange)
-            .Include(x => x.User)
-            .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+        // The workspace they own, else the one they're active staff in (the access checks use the
+        // same rule). Without the fallback, invited staff were sent to onboarding after signing in.
+        var businessId = await unitOfWork.Query<Business>()
+            .Where(x => x.UserId == userId && !x.IsDeleted)
+            .Select(x => (long?)x.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? await unitOfWork.Query<Staff>()
+                .Where(x => x.UserId == userId && !x.IsDeleted && x.IsActive && x.Business != null && !x.Business.IsDeleted)
+                .OrderBy(x => x.Id)
+                .Select(x => (long?)x.BusinessId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+        var business = businessId is null
+            ? null
+            : await unitOfWork.Query<Business>()
+                .Include(x => x.BusinessIndustry)
+                .Include(x => x.StaffRange)
+                .Include(x => x.User)
+                .FirstOrDefaultAsync(x => x.Id == businessId.Value, cancellationToken);
 
         if (business is null)
         {
