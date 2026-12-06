@@ -64,8 +64,7 @@ public sealed class AuthenticationService(
                 [new ApiError("AccountSuspended", "This account has been suspended. Contact support.", nameof(request.EmailAddress))]);
         }
 
-        var business = await unitOfWork.Query<Business>()
-            .FirstOrDefaultAsync(x => x.UserId == user.Id, cancellationToken);
+        var business = await WorkspaceOfAsync(user.Id, cancellationToken);
 
 
         if (!user.IsEmailVerified)
@@ -229,8 +228,7 @@ public sealed class AuthenticationService(
                 [new ApiError("AccountSuspended", "This account has been suspended. Contact support.")]);
         }
 
-        var business = await unitOfWork.Query<Business>()
-            .FirstOrDefaultAsync(x => x.UserId == user.Id, cancellationToken);
+        var business = await WorkspaceOfAsync(user.Id, cancellationToken);
 
         var session = await IssueSessionAsync(user, business, cancellationToken);
         return ApiResponse<SignInResponse>.Ok(session, "Sign in successful");
@@ -328,6 +326,23 @@ public sealed class AuthenticationService(
 
     private static string GenerateTwoFactorCode() =>
         RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+
+    /// <summary>
+    /// The workspace the person owns, else the one they're active staff in (same rule as the
+    /// access checks), so invited staff land in their workspace instead of onboarding.
+    /// </summary>
+    private async Task<Business?> WorkspaceOfAsync(long userId, CancellationToken cancellationToken)
+    {
+        var owned = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, cancellationToken);
+        if (owned is not null) return owned;
+
+        return await unitOfWork.Query<Staff>()
+            .Where(x => x.UserId == userId && !x.IsDeleted && x.IsActive && x.Business != null && !x.Business.IsDeleted)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Business)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
 
     /// <summary>Issues access and refresh tokens and records the sign-in.</summary>
     private async Task<SignInResponse> IssueSessionAsync(User user, Business? business, CancellationToken cancellationToken)
