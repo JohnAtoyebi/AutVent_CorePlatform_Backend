@@ -229,9 +229,9 @@ public sealed class AdminController(
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> DeactivateBusiness(long id, CancellationToken cancellationToken)
+    public async Task<IActionResult> DeactivateBusiness(long id, [FromBody] SuspendBusinessRequest? request, CancellationToken cancellationToken)
     {
-        var response = await adminBusinessService.DeactivateAsync(id, CurrentUserId, cancellationToken);
+        var response = await adminBusinessService.DeactivateAsync(id, request ?? new SuspendBusinessRequest(), CurrentUserId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

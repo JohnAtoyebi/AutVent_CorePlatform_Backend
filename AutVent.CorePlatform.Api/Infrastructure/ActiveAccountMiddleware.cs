@@ -38,6 +38,22 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         "/api/support",
         "/api/notification",
         "/api/onboarding",
+        "/api/realtime",
+        "/hubs",
+    ];
+
+    /// <summary>
+    /// What a suspended workspace or a blocked member can still reach: signing in and out, their own
+    /// profile and restriction details, and the chat with AutVent (the chat checks it's the owner).
+    /// </summary>
+    private static readonly string[] RestrictedExemptPrefixes =
+    [
+        "/api/authentication",
+        "/api/user",
+        "/api/support-chat",
+        "/api/realtime",
+        "/api/notification",
+        "/hubs",
     ];
 
     /// <summary>
@@ -88,14 +104,39 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
 
                 if (business is not null)
                 {
-                    if (!business.IsActive || business.DateSuspended is not null)
+                    var requestPath = context.Request.Path.Value ?? string.Empty;
+                    var restrictedExempt = IsRestrictedExempt(requestPath);
+
+                    if (IsSuspended(business) && !restrictedExempt)
                     {
                         await WriteForbiddenAsync(context, "WorkspaceSuspended",
                             "This workspace has been suspended. Contact support.");
                         return;
                     }
 
-                    var requestPath = context.Request.Path.Value ?? string.Empty;
+                    if (business.UserId != userId)
+                    {
+                        var member = await unitOfWork.Query<Staff>()
+                            .AsNoTracking()
+                            .Where(x => x.BusinessId == business.Id && x.UserId == userId && !x.IsDeleted)
+                            .Select(x => new { x.RestrictionMode, x.RestrictedUntil })
+                            .FirstOrDefaultAsync(ct);
+                        if (member?.RestrictionMode is { } mode && RestrictionService.IsInForce(member.RestrictedUntil))
+                        {
+                            if (mode == RestrictionService.Blocked && !restrictedExempt)
+                            {
+                                await WriteForbiddenAsync(context, "MemberBlocked",
+                                    "AutVent has paused your access to this workspace. Contact the workspace owner.");
+                                return;
+                            }
+                            if (mode == RestrictionService.ViewOnly && IsWrite(context.Request.Method) && !IsLockExempt(requestPath))
+                            {
+                                await WriteForbiddenAsync(context, "MemberViewOnly",
+                                    "AutVent has made your access view-only. Contact the workspace owner.");
+                                return;
+                            }
+                        }
+                    }
                     if (business.UserId != userId &&
                         !IsAccountPath(requestPath) &&
                         await IsOverTeamLimitAsync(unitOfWork, business, userId, ct))
@@ -175,6 +216,13 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         return staffId is null || !withAccess.Contains(staffId.Value);
     }
 
+    private static bool IsRestrictedExempt(string path) =>
+        RestrictedExemptPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Suspended by an admin, unless the end date they set has passed.</summary>
+    private static bool IsSuspended(Business business) =>
+        (!business.IsActive || business.DateSuspended is not null) && RestrictionService.IsInForce(business.RestrictedUntil);
+
     private static bool IsLockExempt(string path) =>
         LockExemptPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
@@ -210,7 +258,7 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         IUnitOfWork unitOfWork, Business business, IReadOnlySet<OrganizationType> billingHidden, CancellationToken ct)
     {
         var force = business.AccessForce?.Trim().ToLowerInvariant();
-        if (force == "locked") return true;
+        if (force == "locked") return RestrictionService.IsInForce(business.RestrictedUntil);
         if (force is "trial" or "active") return false;
         // Every paying workspace goes view-only when its plan lapses. Types whose billing page is
         // hidden (set in the admin's Product settings) can't buy a plan, so locking them would leave no way back.

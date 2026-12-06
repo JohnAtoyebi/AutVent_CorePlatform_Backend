@@ -41,6 +41,10 @@ public static class DependencyInjection
         services.AddHostedService<OrgEmailDispatcher>();
         services.AddHostedService<OrgEmailScheduler>();
         services.AddHostedService<PlanLifecycleScheduler>();
+        services.AddHostedService<RestrictionExpiryScheduler>();
+        services.AddScoped<IRestrictionService, RestrictionService>();
+        services.AddScoped<ISupportChatService, SupportChatService>();
+        services.AddSingleton<AutVent.CorePlatform.Api.Realtime.ISupportChatNotifier, AutVent.CorePlatform.Api.Realtime.SupportChatNotifier>();
         services.AddScoped<IAdminBusinessService, AdminBusinessService>();
         services.AddScoped<IAdminWorkspaceService, AdminWorkspaceService>();
         services.AddScoped<IAdminOperatorService, AdminOperatorService>();

@@ -1,4 +1,4 @@
-﻿using System.IdentityModel.Tokens.Jwt;
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -67,13 +67,6 @@ public sealed class AuthenticationService(
         var business = await unitOfWork.Query<Business>()
             .FirstOrDefaultAsync(x => x.UserId == user.Id, cancellationToken);
 
-        if (business is not null && (!business.IsActive || business.DateSuspended is not null))
-        {
-            return ApiResponse<SignInResponse>.Failed(
-                StatusCodes.Status403Forbidden,
-                "Workspace suspended",
-                [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Contact support.", nameof(request.EmailAddress))]);
-        }
 
         if (!user.IsEmailVerified)
         {
@@ -238,13 +231,6 @@ public sealed class AuthenticationService(
 
         var business = await unitOfWork.Query<Business>()
             .FirstOrDefaultAsync(x => x.UserId == user.Id, cancellationToken);
-        if (business is not null && (!business.IsActive || business.DateSuspended is not null))
-        {
-            return ApiResponse<SignInResponse>.Failed(
-                StatusCodes.Status403Forbidden,
-                "Workspace suspended",
-                [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Contact support.")]);
-        }
 
         var session = await IssueSessionAsync(user, business, cancellationToken);
         return ApiResponse<SignInResponse>.Ok(session, "Sign in successful");
@@ -576,22 +562,6 @@ public sealed class AuthenticationService(
                 [new ApiError("AccountSuspended", "This account has been suspended. Please sign in again.", nameof(request.RefreshToken))]);
         }
 
-        var refreshBusiness = await unitOfWork.Query<Business>()
-            .FirstOrDefaultAsync(x => x.UserId == refreshUser.Id, cancellationToken);
-        if (refreshBusiness is not null && (!refreshBusiness.IsActive || refreshBusiness.DateSuspended is not null))
-        {
-            storedToken.IsRevoked = true;
-            storedToken.IsActive = false;
-            storedToken.DateUpdated = now;
-            storedToken.UpdatedBy = SystemActor;
-            unitOfWork.Update(storedToken);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-
-            return ApiResponse<RefreshTokenResponse>.Failed(
-                StatusCodes.Status403Forbidden,
-                "Workspace suspended",
-                [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Please sign in again.", nameof(request.RefreshToken))]);
-        }
 
         if (!justRotated)
         {

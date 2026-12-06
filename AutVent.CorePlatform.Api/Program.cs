@@ -79,7 +79,33 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSettings.Key)),
             ClockSkew = TimeSpan.Zero
         };
+        options.Events = new JwtBearerEvents
+        {
+            // Browsers can't set headers on a WebSocket, so the chat hub takes its short-lived ticket
+            // from the query string. Only on /hubs.
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(accessToken) && context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            },
+            // A realtime ticket opens the hub and nothing else.
+            OnTokenValidated = context =>
+            {
+                var scope = context.Principal?.FindFirst(JwtTokenService.ScopeClaim)?.Value
+                    ?? context.Principal?.FindFirst("http://schemas.microsoft.com/identity/claims/scope")?.Value;
+                if (scope == JwtTokenService.RealtimeScope && !context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                {
+                    context.Fail("This token only opens the realtime connection.");
+                }
+                return Task.CompletedTask;
+            }
+        };
     });
+builder.Services.AddSignalR();
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("PlatformAdminOnly", policy =>
@@ -241,5 +267,6 @@ app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = check =
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
 
 app.MapControllers().RequireRateLimiting("fixed");
+app.MapHub<AutVent.CorePlatform.Api.Realtime.SupportChatHub>(AutVent.CorePlatform.Api.Realtime.SupportChatHub.Path);
 
 app.Run();

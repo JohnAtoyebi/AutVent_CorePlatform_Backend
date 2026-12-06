@@ -64,6 +64,8 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<StaffPermissionRestriction> StaffPermissionRestrictions => Set<StaffPermissionRestriction>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
     public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
+    public DbSet<SupportConversation> SupportConversations => Set<SupportConversation>();
+    public DbSet<SupportMessage> SupportMessages => Set<SupportMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -105,6 +107,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.State).HasMaxLength(100);
             entity.Property(x => x.Country).HasMaxLength(100);
             entity.Property(x => x.AccessForce).HasMaxLength(32);
+            entity.Property(x => x.RestrictionReason).HasMaxLength(500);
 
             entity.HasOne(x => x.User)
                 .WithMany()
@@ -568,6 +571,8 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
 
         modelBuilder.Entity<Staff>(entity =>
         {
+            entity.Property(x => x.RestrictionMode).HasMaxLength(20);
+            entity.Property(x => x.RestrictionReason).HasMaxLength(500);
             entity.Property(x => x.FullName).HasMaxLength(200).IsRequired();
             entity.Property(x => x.EmailAddress).HasMaxLength(200).IsRequired();
             entity.Property(x => x.PhoneNumber).HasMaxLength(20);
@@ -871,6 +876,22 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(x => x.Event).WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne(x => x.Unit).WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<SupportConversation>(entity =>
+        {
+            entity.Property(x => x.LastMessagePreview).HasMaxLength(200);
+            entity.HasIndex(x => x.BusinessId).IsUnique();
+            entity.HasIndex(x => x.LastMessageAt);
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SupportMessage>(entity =>
+        {
+            entity.Property(x => x.Body).HasMaxLength(4000).IsRequired();
+            entity.HasIndex(x => new { x.ConversationId, x.Id });
+            entity.HasOne(x => x.Conversation).WithMany(x => x.Messages).HasForeignKey(x => x.ConversationId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.SenderUser).WithMany().HasForeignKey(x => x.SenderUserId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<PlatformSetting>(entity =>
