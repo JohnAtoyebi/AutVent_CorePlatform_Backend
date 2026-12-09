@@ -1242,6 +1242,19 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<DateTime?>("DateUpdated")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("EmailChildResults")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("EmailResults")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("EmailToken")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<bool>("EmailWeeklySummary")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("FullName")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -1292,9 +1305,15 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<long>("UserId")
                         .HasColumnType("bigint");
 
+                    b.Property<DateTime?>("WeeklySummarySentAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Country");
+
+                    b.HasIndex("EmailToken")
+                        .IsUnique();
 
                     b.HasIndex("ParentLinkCode");
 

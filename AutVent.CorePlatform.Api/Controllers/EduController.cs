@@ -22,6 +22,8 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpGet("me")] public async Task<IActionResult> Me(CancellationToken ct) => R(await edu.MeAsync(CurrentUserId, ct));
     [HttpPut("me")] public async Task<IActionResult> SaveMe([FromBody] SaveEduProfileRequest r, CancellationToken ct) => R(await edu.SaveProfileAsync(CurrentUserId, r, ct));
     [HttpPost("me/parent-code")] public async Task<IActionResult> ParentCode(CancellationToken ct) => R(await edu.NewParentCodeAsync(CurrentUserId, ct));
+    [HttpPut("me/emails")] public async Task<IActionResult> Emails([FromBody] SaveEduEmailSettingsRequest r, CancellationToken ct) => R(await edu.SaveEmailSettingsAsync(CurrentUserId, r, ct));
+    [AllowAnonymous, HttpPost("emails/by-link")] public async Task<IActionResult> EmailsByLink([FromBody] SetEduEmailByTokenRequest r, CancellationToken ct) => R(await edu.SetEmailByTokenAsync(r, ct));
     [HttpGet("me/parents")] public async Task<IActionResult> MyParents(CancellationToken ct) => R(await edu.MyParentsAsync(CurrentUserId, ct));
     [HttpDelete("me/parents/{parentUserId:long}")] public async Task<IActionResult> RemoveParent(long parentUserId, CancellationToken ct) => R(await edu.RemoveParentAsync(CurrentUserId, parentUserId, ct));
     [HttpGet("progress")] public async Task<IActionResult> Progress(CancellationToken ct) => R(await edu.ProgressAsync(CurrentUserId, ct));

@@ -337,6 +337,39 @@ public static class EmailTemplates
         };
     }
 
+    /// <summary>
+    /// Any other AutVent Edu email (results, weekly summary, tutor decisions), in Edu's look: the
+    /// edu-notice template. bodyHtml and footerHtml are built and encoded by the caller.
+    /// </summary>
+    public static EmailMessage EduNotice(
+        string toEmail, string fullName, string subject, string eyebrow, string heading, string intro,
+        string bodyHtml, string ctaLabel, string ctaLink, string footerHtml, string kind, IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.EduNotice;
+        if (string.IsNullOrWhiteSpace(templateAlias))
+            throw new InvalidOperationException("EduNotice template alias is not configured.");
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = subject,
+            TemplateAlias = templateAlias,
+            Kind = kind,
+            FromName = "AutVent Edu",
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["eyebrow"] = Encode(eyebrow),
+                ["heading"] = Encode(heading),
+                ["introLine"] = Encode(intro),
+                ["bodyHtml"] = bodyHtml,
+                ["ctaLabel"] = Encode(ctaLabel),
+                ["ctaLink"] = Encode(ctaLink),
+                ["footerHtml"] = footerHtml,
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
     private static string EduStepsHtml(IEnumerable<string> steps)
     {
         string[] tints = ["#FFD23F", "#B7E8D2", "#E9E3FF"];

@@ -196,3 +196,19 @@ public sealed class SuspendEduRequest
     public bool Suspended { get; init; }
     public string? Reason { get; init; }
 }
+
+public sealed class SaveEduEmailSettingsRequest
+{
+    public bool? Results { get; init; }
+    public bool? ChildResults { get; init; }
+    public bool? WeeklySummary { get; init; }
+}
+
+/// <summary>From the link in an email: no sign-in, the token says whose emails.</summary>
+public sealed class SetEduEmailByTokenRequest
+{
+    public string? Token { get; init; }
+    /// <summary>results, child or weekly.</summary>
+    public string? Kind { get; init; }
+    public bool? On { get; init; }
+}

@@ -15,6 +15,7 @@ templates = [
     ("merchant-credentials", None),
     ("operator-invite", None),
     ("edu-welcome", None),
+    ("edu-notice", None),
 ]
 
 

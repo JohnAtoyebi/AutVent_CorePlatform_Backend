@@ -42,6 +42,7 @@ public static class DependencyInjection
         services.AddSingleton<IOrgEmailQueue>(sp => sp.GetRequiredService<OrgEmailQueue>());
         services.AddHostedService<OrgEmailDispatcher>();
         services.AddHostedService<OrgEmailScheduler>();
+        services.AddHostedService<AutVent.CorePlatform.Api.Services.Edu.EduEmailScheduler>();
         services.AddHostedService<PlanLifecycleScheduler>();
         services.AddHostedService<RestrictionExpiryScheduler>();
         services.AddScoped<IRestrictionService, RestrictionService>();

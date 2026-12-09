@@ -99,6 +99,17 @@ public class EduProfile : BaseEntity
     public string? SuspendedReason { get; set; }
     /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Chosen at sign-up.</summary>
     public string Country { get; set; } = "NG";
+
+    // Emails. Each person turns their own on or off (Account page, or the link in each email).
+    /// <summary>Email me my own mock exam and course test results.</summary>
+    public bool EmailResults { get; set; } = true;
+    /// <summary>Parents: email me when a child I follow finishes a mock exam or course test.</summary>
+    public bool EmailChildResults { get; set; } = true;
+    /// <summary>Parents: a summary of each child's week, on Mondays.</summary>
+    public bool EmailWeeklySummary { get; set; } = true;
+    /// <summary>Secret in each email's "stop these emails" link, so it works without signing in.</summary>
+    public string? EmailToken { get; set; }
+    public DateTime? WeeklySummarySentAtUtc { get; set; }
 }
 
 public static class EduTutorStatus

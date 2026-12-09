@@ -412,6 +412,7 @@ public sealed partial class EduService(
                 subjectIds = Read<List<long>>(p.SubjectIdsJson) ?? [],
                 parentLinkCode = p.ParentLinkCode,
                 p.Country,
+                emails = EmailSettings(p),
             } : null,
             tutor = ctx.Tutor is { } t ? new
             {

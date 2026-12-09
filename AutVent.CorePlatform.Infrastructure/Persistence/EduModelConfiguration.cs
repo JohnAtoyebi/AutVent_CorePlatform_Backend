@@ -50,6 +50,8 @@ internal static class EduModelConfiguration
             e.Property(x => x.SuspendedReason).HasMaxLength(500);
             e.Property(x => x.Country).HasMaxLength(2);
             e.HasIndex(x => x.Country);
+            e.Property(x => x.EmailToken).HasMaxLength(40);
+            e.HasIndex(x => x.EmailToken).IsUnique();
         });
         b.Entity<EduTutor>(e =>
         {

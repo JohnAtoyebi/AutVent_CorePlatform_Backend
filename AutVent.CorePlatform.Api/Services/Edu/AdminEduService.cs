@@ -231,10 +231,13 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             default:
                 return Bad("Choose approve, reject, suspend or reinstate");
         }
+        var before = (await unitOfWork.Query<EduTutor>().AsNoTracking().Where(x => x.Id == id).Select(x => x.Status).FirstAsync(ct));
         t.ReviewNote = Clip(r.Note, 1000);
         t.DateUpdated = DateTime.UtcNow;
         unitOfWork.Update(t);
         await unitOfWork.SaveChangesAsync(ct);
+        // Only when the answer changes: approving twice, or reinstating a suspended tutor, sends nothing new.
+        if (before == EduTutorStatus.Applied && t.Status != before) await edu.QueueTutorDecisionAsync(t, ct);
         return Ok(new { t.Status }, $"{t.DisplayName} is now {t.Status.ToLowerInvariant()}");
     }
 

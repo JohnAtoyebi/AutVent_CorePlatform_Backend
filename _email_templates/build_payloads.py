@@ -59,6 +59,23 @@ templates = [
             {"key": "year", "type": "number", "fallback_value": 2026},
         ],
     },
+    {
+        "alias": "edu-notice",
+        "name": "Edu Notice",
+        "subject": "AutVent Edu",
+        "file": "edu-notice.html",
+        "variables": [
+            {"key": "fullName", "type": "string", "fallback_value": "there"},
+            {"key": "eyebrow", "type": "string", "fallback_value": "AutVent Edu"},
+            {"key": "heading", "type": "string", "fallback_value": "An update from AutVent Edu"},
+            {"key": "introLine", "type": "string", "fallback_value": ""},
+            {"key": "bodyHtml", "type": "string", "fallback_value": ""},
+            {"key": "ctaLabel", "type": "string", "fallback_value": "Open AutVent Edu"},
+            {"key": "ctaLink", "type": "string", "fallback_value": "https://edu.autvent.com/home"},
+            {"key": "footerHtml", "type": "string", "fallback_value": ""},
+            {"key": "year", "type": "number", "fallback_value": 2026},
+        ],
+    },
 ]
 
 for t in templates:
