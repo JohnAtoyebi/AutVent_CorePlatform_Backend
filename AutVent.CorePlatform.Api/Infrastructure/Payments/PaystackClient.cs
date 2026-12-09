@@ -32,7 +32,13 @@ public sealed record PaystackTransfer(string Status, string? TransferCode, strin
 public sealed record PaystackTransaction(
     string Status, long AmountMinor, long? RequestedAmountMinor, string Currency, string? GatewayResponse, long? Id,
     long? FeesMinor = null, string? Channel = null, DateTime? PaidAtUtc = null,
-    string? ReceiverAccountNumber = null, string? SenderName = null);
+    string? ReceiverAccountNumber = null, string? SenderName = null, string? SubaccountCode = null);
+
+/// <summary>How a payment is split with a business's Paystack subaccount (AutShop).</summary>
+/// <param name="SubaccountCode">ACCT_… of the business; it receives the payment minus the charge.</param>
+/// <param name="TransactionChargeMinor">AutVent's flat cut in kobo (overrides the subaccount's percentage).</param>
+/// <param name="Bearer">Who pays Paystack's fee: "account" (AutVent) or "subaccount" (the business).</param>
+public sealed record PaystackSplit(string SubaccountCode, long TransactionChargeMinor, string Bearer);
 
 public interface IPaystackClient
 {
@@ -43,6 +49,15 @@ public interface IPaystackClient
 
     /// <summary>POST /transaction/initialize. Returns the checkout URL to send the payer to. Amount in kobo.</summary>
     Task<string> InitializeTransactionAsync(string email, long amountMinor, string reference, string callbackUrl, IDictionary<string, string>? metadata = null, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /transaction/initialize, split with a subaccount so the money settles to it directly.</summary>
+    Task<string> InitializeSplitTransactionAsync(string email, long amountMinor, string reference, string callbackUrl, PaystackSplit split, IDictionary<string, string>? metadata = null, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /subaccount. Returns the subaccount code (ACCT_…).</summary>
+    Task<string> CreateSubaccountAsync(string businessName, string bankCode, string accountNumber, decimal percentageCharge, string? contactEmail, CancellationToken cancellationToken = default);
+
+    /// <summary>PUT /subaccount/{code}: new bank details or name for an existing subaccount.</summary>
+    Task UpdateSubaccountAsync(string subaccountCode, string businessName, string bankCode, string accountNumber, decimal percentageCharge, string? contactEmail, CancellationToken cancellationToken = default);
 
     /// <summary>True for an sk_live_ key: transfers would move real money.</summary>
     bool IsLiveMode { get; }
@@ -111,7 +126,8 @@ public sealed class PaystackClient(IHttpClientFactory httpClientFactory, Microso
                 ? paidAt.ToUniversalTime()
                 : null,
             ReceiverAccountNumber: StringIn(data, "authorization", "receiver_bank_account_number"),
-            SenderName: StringIn(data, "authorization", "sender_name"));
+            SenderName: StringIn(data, "authorization", "sender_name"),
+            SubaccountCode: StringIn(data, "subaccount", "subaccount_code"));
     }
 
     private static string? StringIn(JsonElement data, string parent, string name) =>
@@ -135,6 +151,56 @@ public sealed class PaystackClient(IHttpClientFactory httpClientFactory, Microso
         }, cancellationToken);
         var data = doc.RootElement.GetProperty("data");
         return data.TryGetProperty("authorization_url", out var url) ? url.GetString() ?? string.Empty : string.Empty;
+    }
+
+    public async Task<string> InitializeSplitTransactionAsync(
+        string email, long amountMinor, string reference, string callbackUrl, PaystackSplit split,
+        IDictionary<string, string>? metadata = null, CancellationToken cancellationToken = default)
+    {
+        using var doc = await SendAsync(HttpMethod.Post, "/transaction/initialize", new
+        {
+            email,
+            amount = amountMinor,
+            currency = "NGN",
+            reference,
+            callback_url = callbackUrl,
+            subaccount = split.SubaccountCode,
+            transaction_charge = split.TransactionChargeMinor,
+            bearer = split.Bearer,
+            metadata = metadata ?? new Dictionary<string, string>()
+        }, cancellationToken);
+        var data = doc.RootElement.GetProperty("data");
+        return data.TryGetProperty("authorization_url", out var url) ? url.GetString() ?? string.Empty : string.Empty;
+    }
+
+    public async Task<string> CreateSubaccountAsync(
+        string businessName, string bankCode, string accountNumber, decimal percentageCharge, string? contactEmail,
+        CancellationToken cancellationToken = default)
+    {
+        using var doc = await SendAsync(HttpMethod.Post, "/subaccount", new
+        {
+            business_name = businessName,
+            settlement_bank = bankCode,
+            account_number = accountNumber,
+            percentage_charge = percentageCharge,
+            primary_contact_email = string.IsNullOrWhiteSpace(contactEmail) ? null : contactEmail,
+        }, cancellationToken);
+        return doc.RootElement.GetProperty("data").GetProperty("subaccount_code").GetString()
+            ?? throw new PaystackApiException("Paystack didn't return a subaccount code.", 502);
+    }
+
+    public async Task UpdateSubaccountAsync(
+        string subaccountCode, string businessName, string bankCode, string accountNumber, decimal percentageCharge, string? contactEmail,
+        CancellationToken cancellationToken = default)
+    {
+        using var _ = await SendAsync(HttpMethod.Put, $"/subaccount/{Uri.EscapeDataString(subaccountCode)}", new
+        {
+            business_name = businessName,
+            settlement_bank = bankCode,
+            account_number = accountNumber,
+            percentage_charge = percentageCharge,
+            primary_contact_email = string.IsNullOrWhiteSpace(contactEmail) ? null : contactEmail,
+        }, cancellationToken);
     }
 
     public bool IsLiveMode => _options.SecretKey.Trim().StartsWith("sk_live_", StringComparison.Ordinal);
