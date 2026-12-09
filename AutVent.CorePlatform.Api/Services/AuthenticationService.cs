@@ -7,6 +7,7 @@ using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Common.Security;
+using AutVent.CorePlatform.Api.Infrastructure;
 using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
@@ -23,9 +24,13 @@ public sealed class AuthenticationService(
     IOptions<EmailOptions> emailOptions,
     IOptions<AppOptions> appOptions,
     IJwtTokenService jwtTokenService,
-    IAuditLogService auditLogService) : IAuthenticationService
+    IAuditLogService auditLogService,
+    AttemptThrottle throttle,
+    IHttpContextAccessor httpContextAccessor) : IAuthenticationService
 {
     private const string SystemActor = "system";
+
+    private string EduBase() => EduLinks.Base(configuration, appOptions.Value.FrontendBaseUrl);
 
     /// <summary>Hash of a random throwaway value, verified against when the email is unknown.</summary>
     private static readonly string TimingDummyHash =
@@ -34,6 +39,15 @@ public sealed class AuthenticationService(
     public async Task<ApiResponse<SignInResponse>> SignInAsync(SignInRequest request, CancellationToken cancellationToken = default)
     {
         var normalizedEmail = request.EmailAddress.Trim().ToLowerInvariant();
+
+        // Same answer whether or not the account exists.
+        var address = ClientAddressMiddleware.Key(httpContextAccessor.HttpContext);
+        if (!throttle.TryPassword(normalizedEmail, address))
+        {
+            const string message = "Too many wrong passwords. Wait 15 minutes, or reset your password.";
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status429TooManyRequests, message, [new ApiError("TooManyPasswordTries", message)]);
+        }
 
         var user = await unitOfWork.Query<User>()
             .Include(x => x.Role)
@@ -50,6 +64,8 @@ public sealed class AuthenticationService(
                 "Invalid credentials",
                 [new ApiError("InvalidCredentials", "Email or password is incorrect")]);
         }
+
+        throttle.PasswordAccepted(normalizedEmail, address);
 
         // Suspend checks before email verification so merchants never get a
         // misleading "verify your email" prompt after admin deactivation.
@@ -400,6 +416,14 @@ public sealed class AuthenticationService(
             throw new InvalidOperationException("PasswordResetBaseUrl is not configured.");
         }
 
+        // Same answer whether or not the account exists.
+        if (!throttle.TryResetLink(normalizedEmail))
+        {
+            const string message = "Too many reset links asked for. Check your inbox and spam, or try again in 15 minutes.";
+            return ApiResponse<ForgotPasswordResponse>.Failed(
+                StatusCodes.Status429TooManyRequests, message, [new ApiError("TooManyResetLinks", message)]);
+        }
+
         var user = await unitOfWork.Query<User>()
             .FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == normalizedEmail, cancellationToken);
 
@@ -440,10 +464,14 @@ public sealed class AuthenticationService(
         await unitOfWork.CreateAsync(resetToken, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
+        var forEdu = EduLinks.IsEdu(request.App);
+        if (forEdu) resetBaseUrl = $"{EduBase()}/reset-password";
         var resetLink = $"{resetBaseUrl.TrimEnd('/')}?token={Uri.EscapeDataString(rawToken)}";
 
         await emailProvider.SendAsync(
-            EmailTemplates.ForgotPassword(normalizedEmail, user.FullName, resetLink, expiresAt, emailOptions),
+            forEdu
+                ? EmailTemplates.EduForgotPassword(normalizedEmail, user.FullName, resetLink, expiresAt, emailOptions)
+                : EmailTemplates.ForgotPassword(normalizedEmail, user.FullName, resetLink, expiresAt, emailOptions),
             cancellationToken);
 
         var response = new ForgotPasswordResponse
@@ -511,8 +539,19 @@ public sealed class AuthenticationService(
         unitOfWork.Update(resetToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
+        // Sign every device out: whoever prompted the reset may still be signed in somewhere.
+        await unitOfWork.Query<RefreshToken>()
+            .Where(x => x.UserId == user.Id && !x.IsRevoked)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(x => x.IsRevoked, true)
+                .SetProperty(x => x.DateUpdated, now)
+                .SetProperty(x => x.UpdatedBy, SystemActor), cancellationToken);
+        throttle.PasswordReset(user.EmailAddress.ToLowerInvariant(), ClientAddressMiddleware.Key(httpContextAccessor.HttpContext));
+
         await emailProvider.SendAsync(
-            EmailTemplates.PasswordReset(user.EmailAddress, user.FullName, appOptions.Value.AutVentLoginUrl, emailOptions),
+            EduLinks.IsEdu(request.App)
+                ? EmailTemplates.EduPasswordReset(user.EmailAddress, user.FullName, $"{EduBase()}/sign-in", emailOptions)
+                : EmailTemplates.PasswordReset(user.EmailAddress, user.FullName, appOptions.Value.AutVentLoginUrl, emailOptions),
             cancellationToken);
 
         var response = new ResetPasswordResponse
