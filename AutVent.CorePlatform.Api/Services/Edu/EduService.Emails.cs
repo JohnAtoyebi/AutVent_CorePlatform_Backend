@@ -260,6 +260,34 @@ public sealed partial class EduService
         + string.Concat(lines.Select(l => "<p style=\"margin:4px 0;font-family:'Manrope', Arial, Helvetica, sans-serif;font-size:15px;line-height:23px;color:#17142B\">" + Enc(l) + "</p>"))
         + "</div>";
 
+    // ---------------------------------------------------------------- certificates
+
+    /// <summary>Tells a student their tutor issued them a certificate. Follows their "My results and certificates" switch.</summary>
+    private async Task QueueCertificateEmailAsync(EduCertificate cert, User student, CancellationToken ct)
+    {
+        try
+        {
+            if (student.IsDeleted || string.IsNullOrWhiteSpace(student.EmailAddress)) return;
+            var profile = await unitOfWork.Query<EduProfile>().FirstOrDefaultAsync(x => x.UserId == student.Id && !x.IsDeleted, ct);
+            if (profile is not { EmailResults: true, IsSuspended: false }) return;
+            var token = await EmailTokenAsync(profile, ct);
+            Queue(EmailTemplates.EduNotice(
+                student.EmailAddress, student.FullName,
+                subject: $"You've earned a certificate: {cert.CourseTitle}",
+                eyebrow: "Certificate", heading: "You've earned a certificate",
+                intro: $"{cert.TutorName} has given you a certificate for {cert.CourseTitle}. Your course average was {cert.ScorePercent}%. You can download it as a PDF or an image, or share the link.",
+                bodyHtml: (string.IsNullOrWhiteSpace(cert.Note) ? "" : ChildBlock($"Note from {cert.TutorName}", [cert.Note!]))
+                    + ChildBlock("Certificate ID", [$"{cert.Code}. Anyone can use it to check that your certificate is genuine."]),
+                ctaLabel: "View your certificate", ctaLink: $"{EduBase()}/verify/{Uri.EscapeDataString(cert.Code)}",
+                footerHtml: Footer("You're getting this because a tutor gave you a certificate on AutVent Edu.", token, EmailKinds.Results),
+                kind: "edu-certificate", options: emailOptions), student.Id);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Certificate email for {Code} could not be queued.", cert.Code);
+        }
+    }
+
     // ---------------------------------------------------------------- tutor decisions
 
     /// <summary>Tells a tutor AutVent approved (or didn't approve) their application. Not optional: it's about their account.</summary>

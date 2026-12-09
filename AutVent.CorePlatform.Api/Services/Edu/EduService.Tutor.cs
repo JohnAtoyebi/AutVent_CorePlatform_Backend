@@ -528,13 +528,15 @@ public sealed partial class EduService
         do code = "AVE-" + RandomCode(8);
         while (await unitOfWork.Query<EduCertificate>().AnyAsync(x => x.Code == code, ct));
         var now = DateTime.UtcNow;
-        await unitOfWork.CreateAsync(new EduCertificate
+        var cert = new EduCertificate
         {
             Code = code, CourseId = course.Id, UserId = student.Id, StudentName = student.FullName, CourseTitle = course.Title,
             TutorName = ctx.Tutor!.DisplayName, ScorePercent = average, Note = Clip(r.Note, 500), IssuedAtUtc = now,
             IsActive = true, CreatedBy = userId.ToString(), DateCreated = now
-        }, ct);
+        };
+        await unitOfWork.CreateAsync(cert, ct);
         await unitOfWork.SaveChangesAsync(ct);
+        await QueueCertificateEmailAsync(cert, student, ct);
         return Ok(new { code }, $"Certificate issued to {student.FullName}");
     }
 

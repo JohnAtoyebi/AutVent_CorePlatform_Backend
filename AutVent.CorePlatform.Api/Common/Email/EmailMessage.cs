@@ -6,7 +6,7 @@ public sealed class EmailMessage
     public string Subject { get; init; } = string.Empty;
     public string? TemplateAlias { get; init; }
     public Dictionary<string, object>? TemplateVariables { get; init; }
-    public DateTime? ExpiresAtUtc { get; init; }
+    public DateTime? ExpiresAtUtc { get; set; }
     public List<EmailAttachment>? Attachments { get; init; }
 
     /// <summary>Overrides the sender's display name, e.g. "Grace Church via AutVent".</summary>

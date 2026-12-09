@@ -538,9 +538,13 @@ public sealed partial class EduService(
             .Select(x => x.StudentUserId).ToListAsync(ct);
         var names = await unitOfWork.Query<EduProfile>().Where(x => ids.Contains(x.UserId))
             .Select(x => new { x.UserId, x.FullName }).ToDictionaryAsync(x => x.UserId, x => x.FullName, ct);
+        var certificates = (await unitOfWork.Query<EduCertificate>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted)
+            .OrderByDescending(x => x.IssuedAtUtc)
+            .Select(x => new { x.UserId, x.Code, x.CourseTitle, x.TutorName, x.ScorePercent, x.IssuedAtUtc, x.RevokedAtUtc }).ToListAsync(ct))
+            .ToLookup(x => x.UserId, x => new { x.Code, x.CourseTitle, x.TutorName, x.ScorePercent, x.IssuedAtUtc, x.RevokedAtUtc });
         var children = new List<object>();
         foreach (var id in ids)
-            children.Add(new { userId = id, name = names.GetValueOrDefault(id) ?? "Student", progress = await ProgressDataAsync(id, ct) });
+            children.Add(new { userId = id, name = names.GetValueOrDefault(id) ?? "Student", progress = await ProgressDataAsync(id, ct), certificates = certificates[id] });
         return Ok(new { children });
     }
 
@@ -626,13 +630,7 @@ public sealed partial class EduService(
         }
     }
 
-    internal string EduBase()
-    {
-        var edu = configuration["Edu:BaseUrl"];
-        if (!string.IsNullOrWhiteSpace(edu)) return edu.TrimEnd('/');
-        var f = appOptions.Value.FrontendBaseUrl;
-        return (string.IsNullOrWhiteSpace(f) ? "http://localhost:3000" : f.TrimEnd('/')) + "/edu";
-    }
+    internal string EduBase() => EduLinks.Base(configuration, appOptions.Value.FrontendBaseUrl);
 
     internal static string Tags(IEnumerable<long>? examIds)
     {

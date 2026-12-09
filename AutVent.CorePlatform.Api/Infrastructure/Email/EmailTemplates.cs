@@ -370,6 +370,37 @@ public static class EmailTemplates
         };
     }
 
+    /// <summary>The reset link for someone who asked from AutVent Edu. It opens Edu's own page.</summary>
+    public static EmailMessage EduForgotPassword(
+        string toEmail, string fullName, string resetLink, DateTime expiresAtUtc, IOptions<EmailOptions> options)
+    {
+        var message = EduNotice(
+            toEmail, fullName,
+            subject: "Reset your AutVent Edu password",
+            eyebrow: "Password reset",
+            heading: "Choose a new password",
+            intro: "You asked to reset your AutVent Edu password. Use the button below.",
+            bodyHtml: $"<p style=\"margin:0;font-size:15px;line-height:1.6;color:#5B5873;\">The link works once and expires in {DescribeExpiry(expiresAtUtc)}.</p>",
+            ctaLabel: "Choose a new password", ctaLink: resetLink,
+            footerHtml: "Didn't ask for this? Ignore this email and your password stays the same.",
+            kind: "edu-forgot-password", options);
+        message.ExpiresAtUtc = expiresAtUtc;
+        return message;
+    }
+
+    /// <summary>Tells an Edu user their password was changed.</summary>
+    public static EmailMessage EduPasswordReset(string toEmail, string fullName, string signInLink, IOptions<EmailOptions> options) =>
+        EduNotice(
+            toEmail, fullName,
+            subject: "Your AutVent Edu password was changed",
+            eyebrow: "Password changed",
+            heading: "Your password was changed",
+            intro: "You can now sign in with your new password.",
+            bodyHtml: "<p style=\"margin:0;font-size:15px;line-height:1.6;color:#5B5873;\">We also signed you out on every other device.</p>",
+            ctaLabel: "Sign in", ctaLink: signInLink,
+            footerHtml: "Wasn't you? Use Forgot password on the sign-in page straight away to take your account back.",
+            kind: "edu-password-reset", options);
+
     private static string EduStepsHtml(IEnumerable<string> steps)
     {
         string[] tints = ["#FFD23F", "#B7E8D2", "#E9E3FF"];
