@@ -97,6 +97,8 @@ public class EduProfile : BaseEntity
     /// <summary>Set by AutVent's admin: the user can't use Edu.</summary>
     public bool IsSuspended { get; set; }
     public string? SuspendedReason { get; set; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Chosen at sign-up.</summary>
+    public string Country { get; set; } = "NG";
 }
 
 public static class EduTutorStatus
@@ -118,6 +120,8 @@ public class EduTutor : BaseEntity
     public string Status { get; set; } = EduTutorStatus.Applied;
     public string? ReviewNote { get; set; }
     public DateTime? ApprovedAtUtc { get; set; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Chosen at sign-up.</summary>
+    public string Country { get; set; } = "NG";
 }
 
 /// <summary>One sitting: open practice, a timed mock, or a tutor's practice set.</summary>

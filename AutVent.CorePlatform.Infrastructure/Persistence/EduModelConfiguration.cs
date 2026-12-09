@@ -48,6 +48,8 @@ internal static class EduModelConfiguration
             e.Property(x => x.ParentLinkCode).HasMaxLength(20);
             e.HasIndex(x => x.ParentLinkCode);
             e.Property(x => x.SuspendedReason).HasMaxLength(500);
+            e.Property(x => x.Country).HasMaxLength(2);
+            e.HasIndex(x => x.Country);
         });
         b.Entity<EduTutor>(e =>
         {
@@ -57,6 +59,8 @@ internal static class EduModelConfiguration
             e.Property(x => x.Qualifications).HasMaxLength(2000);
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.ReviewNote).HasMaxLength(1000);
+            e.Property(x => x.Country).HasMaxLength(2);
+            e.HasIndex(x => x.Country);
         });
         b.Entity<EduSession>(e =>
         {

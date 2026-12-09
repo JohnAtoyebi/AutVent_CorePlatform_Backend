@@ -17,6 +17,8 @@ public sealed partial class EduService
         var name = Clip(r.DisplayName, 200) ?? ctx.User.FullName;
         var subjects = await ValidIdsAsync<EduSubject>(r.SubjectIds, ct);
         if (subjects.Count == 0) return Bad("Pick the subjects you teach");
+        var country = CountryCode(r.Country) ?? ctx.Tutor?.Country ?? ctx.Profile?.Country;
+        if (country is null) return Bad("Choose your country");
         var t = ctx.Tutor;
         if (t is null)
         {
@@ -41,6 +43,7 @@ public sealed partial class EduService
         t.Bio = Clip(r.Bio, 2000);
         t.Qualifications = Clip(r.Qualifications, 2000);
         t.SubjectIdsJson = Write(subjects);
+        t.Country = country;
         await unitOfWork.SaveChangesAsync(ct);
         return Ok(new { t.Status }, t.Status == EduTutorStatus.Approved ? "You're set up as a tutor" : "Thanks. AutVent will review your application.");
     }

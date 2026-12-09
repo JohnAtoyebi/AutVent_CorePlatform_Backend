@@ -93,7 +93,7 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPut("subjects/{id:long}")] public async Task<IActionResult> EditSubject(long id, [FromBody] SaveEduSubjectRequest r, CancellationToken ct) => R(await admin.SaveSubjectAsync(CurrentUserId, id, r, ct));
     [HttpDelete("topics/{id:long}")] public async Task<IActionResult> DeleteTopic(long id, CancellationToken ct) => R(await admin.DeleteTopicAsync(id, ct));
 
-    [HttpGet("tutors")] public async Task<IActionResult> Tutors([FromQuery] string? status, [FromQuery] string? search, CancellationToken ct) => R(await admin.TutorsAsync(status, search, ct));
+    [HttpGet("tutors")] public async Task<IActionResult> Tutors([FromQuery] string? status, [FromQuery] string? search, [FromQuery] string? country, CancellationToken ct) => R(await admin.TutorsAsync(status, search, country, ct));
     [HttpPost("tutors/{id:long}/decide")] public async Task<IActionResult> DecideTutor(long id, [FromBody] EduDecisionRequest r, CancellationToken ct) => R(await admin.DecideTutorAsync(id, r, ct));
 
     [HttpGet("questions")] public async Task<IActionResult> Questions([FromQuery] string? status, [FromQuery] long? subjectId, [FromQuery] string? search, [FromQuery] bool includeCourse, CancellationToken ct) => R(await admin.QuestionsAsync(status, subjectId, search, includeCourse, ct));
@@ -107,7 +107,7 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPost("courses/{id:long}/suspend")] public async Task<IActionResult> SuspendCourse(long id, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendCourseAsync(id, r, ct));
     [HttpPost("certificates/{code}/revoke")] public async Task<IActionResult> Revoke(string code, CancellationToken ct) => R(await edu.RevokeCertificateAsync(CurrentUserId, code, true, ct));
 
-    [HttpGet("users")] public async Task<IActionResult> Users([FromQuery] string? search, CancellationToken ct) => R(await admin.UsersAsync(search, ct));
+    [HttpGet("users")] public async Task<IActionResult> Users([FromQuery] string? search, [FromQuery] string? country, CancellationToken ct) => R(await admin.UsersAsync(search, country, ct));
     [HttpPut("users/{userId:long}/plan")] public async Task<IActionResult> Plan(long userId, [FromBody] GrantEduPlanRequest r, CancellationToken ct) => R(await admin.GrantPlanAsync(CurrentUserId, userId, r, ct));
     [HttpPost("users/{userId:long}/suspend")] public async Task<IActionResult> Suspend(long userId, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendUserAsync(userId, r, ct));
     [HttpGet("payments")] public async Task<IActionResult> Payments(CancellationToken ct) => R(await admin.PaymentsAsync(ct));

@@ -179,9 +179,11 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
 
     // ---------------------------------------------------------------- tutors
 
-    public async Task<ApiResponse<object>> TutorsAsync(string? status, string? search, CancellationToken ct)
+    public async Task<ApiResponse<object>> TutorsAsync(string? status, string? search, string? country, CancellationToken ct)
     {
         var q = unitOfWork.Query<EduTutor>().Where(x => !x.IsDeleted);
+        var countries = await q.GroupBy(x => x.Country).Select(g => new { code = g.Key, count = g.Count() }).OrderByDescending(x => x.count).ToListAsync(ct);
+        if (EduService.CountryCode(country) is { } cc) q = q.Where(x => x.Country == cc);
         if (!string.IsNullOrWhiteSpace(status)) q = q.Where(x => x.Status == status);
         var rows = await q.Join(unitOfWork.Query<User>(), t => t.UserId, u => u.Id, (t, u) => new { t, u.EmailAddress, u.FullName })
             .Where(x => string.IsNullOrWhiteSpace(search) || x.t.DisplayName.ToLower().Contains(search.ToLower()) || x.EmailAddress.ToLower().Contains(search.ToLower()))
@@ -195,9 +197,10 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var subjectNames = await unitOfWork.Query<EduSubject>().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         return Ok(new
         {
+            countries,
             tutors = rows.Select(x => new
             {
-                x.t.Id, x.t.UserId, x.t.DisplayName, accountName = x.FullName, email = x.EmailAddress, x.t.Bio, x.t.Qualifications, x.t.Status,
+                x.t.Id, x.t.UserId, x.t.DisplayName, accountName = x.FullName, email = x.EmailAddress, x.t.Bio, x.t.Qualifications, x.t.Status, x.t.Country,
                 x.t.ReviewNote, x.t.ApprovedAtUtc, applied = x.t.DateCreated,
                 subjects = (Read<List<long>>(x.t.SubjectIdsJson) ?? []).Select(id => subjectNames.GetValueOrDefault(id)).Where(n => n != null).ToList(),
                 questions = questions.TryGetValue(x.t.UserId, out var qn) ? qn.n : 0,
@@ -342,9 +345,12 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
 
     // ---------------------------------------------------------------- users and payments
 
-    public async Task<ApiResponse<object>> UsersAsync(string? search, CancellationToken ct)
+    public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, CancellationToken ct)
     {
-        var q = unitOfWork.Query<EduProfile>().Where(x => !x.IsDeleted)
+        var profiles = unitOfWork.Query<EduProfile>().Where(x => !x.IsDeleted);
+        var countries = await profiles.GroupBy(x => x.Country).Select(g => new { code = g.Key, count = g.Count() }).OrderByDescending(x => x.count).ToListAsync(ct);
+        if (EduService.CountryCode(country) is { } cc) profiles = profiles.Where(x => x.Country == cc);
+        var q = profiles
             .Join(unitOfWork.Query<User>(), p => p.UserId, u => u.Id, (p, u) => new { p, u.EmailAddress, u.FullName });
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -360,12 +366,13 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var now = DateTime.UtcNow;
         return Ok(new
         {
+            countries,
             users = rows.Select(x =>
             {
                 sittings.TryGetValue(x.p.UserId, out var st);
                 return new
                 {
-                    x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.IsStudent, x.p.IsParent, tutor = tutors.GetValueOrDefault(x.p.UserId),
+                    x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.Country, x.p.IsStudent, x.p.IsParent, tutor = tutors.GetValueOrDefault(x.p.UserId),
                     plan = x.p.PlanCode != null && x.p.PlanExpiresAtUtc > now ? x.p.PlanCode : null, x.p.PlanExpiresAtUtc,
                     x.p.IsSuspended, x.p.SuspendedReason, joined = x.p.DateCreated,
                     sittings = st?.n ?? 0, percent = st is null || st.total == 0 ? 0 : (int)Math.Round(100.0 * st.score / st.total), lastActive = st?.last,

@@ -193,6 +193,13 @@ public sealed partial class EduService(
         return created;
     }
 
+    /// <summary>A two-letter country code (ISO 3166-1 alpha-2), upper-cased; null when missing or malformed.</summary>
+    internal static string? CountryCode(string? raw)
+    {
+        var c = (raw ?? "").Trim().ToUpperInvariant();
+        return c.Length == 2 && c.All(ch => ch is >= 'A' and <= 'Z') ? c : null;
+    }
+
     private static EduProfile NewProfile(User user) => new()
     {
         UserId = user.Id, FullName = user.FullName, IsActive = true, CreatedBy = user.Id.ToString(), DateCreated = DateTime.UtcNow
@@ -400,10 +407,11 @@ public sealed partial class EduService(
                 targetExamIds = Read<List<long>>(p.TargetExamIdsJson) ?? [],
                 subjectIds = Read<List<long>>(p.SubjectIdsJson) ?? [],
                 parentLinkCode = p.ParentLinkCode,
+                p.Country,
             } : null,
             tutor = ctx.Tutor is { } t ? new
             {
-                t.Status, t.DisplayName, t.Bio, t.Qualifications, t.ReviewNote,
+                t.Status, t.DisplayName, t.Bio, t.Qualifications, t.ReviewNote, t.Country,
                 subjectIds = Read<List<long>>(t.SubjectIdsJson) ?? [],
             } : null,
             signup = new { student = cfg.StudentSignupOpen, tutor = cfg.TutorSignupOpen },
@@ -432,9 +440,12 @@ public sealed partial class EduService(
 
         var examIds = await ValidIdsAsync<EduExam>(r.TargetExamIds, ct);
         var subjectIds = await ValidIdsAsync<EduSubject>(r.SubjectIds, ct);
+        var country = CountryCode(r.Country) ?? ctx.Profile?.Country;
+        if (country is null) return Bad("Choose your country");
         var p = ctx.Profile;
         var isNew = p is null;
         p ??= NewProfile(ctx.User);
+        p.Country = country;
         p.IsStudent = r.IsStudent;
         p.IsParent = r.IsParent;
         p.TargetExamIdsJson = Write(examIds);

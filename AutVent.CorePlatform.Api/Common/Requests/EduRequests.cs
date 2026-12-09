@@ -8,6 +8,8 @@ public sealed class SaveEduProfileRequest
     public bool IsParent { get; init; }
     public List<long>? TargetExamIds { get; init; }
     public List<long>? SubjectIds { get; init; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Required for a new profile.</summary>
+    public string? Country { get; init; }
 }
 
 public sealed class ApplyEduTutorRequest
@@ -16,6 +18,8 @@ public sealed class ApplyEduTutorRequest
     public string? Bio { get; init; }
     public string? Qualifications { get; init; }
     public List<long>? SubjectIds { get; init; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Required for a new application.</summary>
+    public string? Country { get; init; }
 }
 
 public sealed class StartEduPracticeRequest
