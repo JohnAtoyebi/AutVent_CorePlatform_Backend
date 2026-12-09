@@ -13,6 +13,9 @@ public sealed class WebhooksController(
     IReconciliationService reconciliationService,
     IJoinLinkService joinLinkService,
     IDonationLinkService donationLinkService,
+    IShopService shopService,
+    AutVent.CorePlatform.Api.Services.School.SchoolService schoolService,
+    AutVent.CorePlatform.Api.Services.Edu.EduService eduService,
     IConfiguration configuration) : ControllerBase
 {
     /// <summary>
@@ -116,6 +119,58 @@ public sealed class WebhooksController(
             return Unauthorized(new { message = "Invalid webhook secret" });
 
         var (response, retry) = await donationLinkService.ConfirmPaymentAsync(request.Reference, cancellationToken);
+        return retry
+            ? StatusCode(StatusCodes.Status503ServiceUnavailable, response)
+            : StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>
+    /// A Paystack charge.success for an AutShop order (reference avshop_…), forwarded by the merchant app.
+    /// Verified with Paystack, then recorded as a sale once. 404: not ours. 503: try again later.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("shop-payment")]
+    public async Task<IActionResult> ShopPayment(
+        [FromHeader(Name = "X-AutVent-Webhook-Secret")] string? secret,
+        [FromBody] JoinPaymentWebhookRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!SecretMatches(secret))
+            return Unauthorized(new { message = "Invalid webhook secret" });
+
+        var (response, retry) = await shopService.ConfirmPaymentAsync(request.Reference, cancellationToken);
+        return retry
+            ? StatusCode(StatusCodes.Status503ServiceUnavailable, response)
+            : StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>Paystack charge.success for an online school-fee payment (avsch_…), forwarded by the frontend.</summary>
+    [HttpPost("school-payment")]
+    public async Task<IActionResult> SchoolPayment(
+        [FromHeader(Name = "X-AutVent-Webhook-Secret")] string? secret,
+        [FromBody] JoinPaymentWebhookRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!SecretMatches(secret))
+            return Unauthorized(new { message = "Invalid webhook secret" });
+
+        var (response, retry) = await schoolService.ConfirmFeePaymentAsync(request.Reference, cancellationToken);
+        return retry
+            ? StatusCode(StatusCodes.Status503ServiceUnavailable, response)
+            : StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>Paystack charge.success for an AutVent Edu plan (avedu_…), forwarded by the frontend.</summary>
+    [HttpPost("edu-payment")]
+    public async Task<IActionResult> EduPayment(
+        [FromHeader(Name = "X-AutVent-Webhook-Secret")] string? secret,
+        [FromBody] JoinPaymentWebhookRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!SecretMatches(secret))
+            return Unauthorized(new { message = "Invalid webhook secret" });
+
+        var (response, retry) = await eduService.ConfirmPaymentAsync(request.Reference, cancellationToken);
         return retry
             ? StatusCode(StatusCodes.Status503ServiceUnavailable, response)
             : StatusCode(response.StatusCode, response);
