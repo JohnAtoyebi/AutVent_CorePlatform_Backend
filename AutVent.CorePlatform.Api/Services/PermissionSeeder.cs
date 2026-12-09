@@ -45,6 +45,14 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
         ("org.delete",                  "Delete organization records",                      "Organization"),
         ("org.virtual_accounts",        "Create virtual accounts and manage bank details",  "Organization"),
 
+        // School
+        ("school.view", "View the school workspace", "School"),
+        ("school.manage", "Run the school: settings, classes, students, staff", "School"),
+        ("school.teach", "Set tests, curriculum and tutorials; enter scores", "School"),
+        ("school.approve", "Approve teachers' work", "School"),
+        ("school.fees", "Manage school fees and payments", "School"),
+        ("school.payroll", "Manage salaries and payroll", "School"),
+
         // Control plane (BackOffice*)
         ("admin.overview",              "View control-plane overview and analytics",        "ControlPlane"),
         ("admin.workspaces",            "View merchant workspaces",                         "ControlPlane"),
@@ -57,6 +65,7 @@ public sealed class PermissionSeeder(IUnitOfWork unitOfWork)
         ("admin.operators",             "Invite and manage operators",                      "ControlPlane"),
         ("admin.merchants",             "Provision merchants",                              "ControlPlane"),
         ("admin.payouts",               "Reconcile inflows and send payouts",               "ControlPlane"),
+        ("admin.edu",                   "Run AutVent Edu: settings, tutors, questions, courses", "ControlPlane"),
     ];
 
     /// <summary>Write permissions split out of a view one: (new write permission, the view permission it came from).</summary>

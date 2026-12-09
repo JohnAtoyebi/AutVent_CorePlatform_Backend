@@ -1,4 +1,4 @@
-﻿using AutVent.CorePlatform.Domain.Enums;
+using AutVent.CorePlatform.Domain.Enums;
 
 namespace AutVent.CorePlatform.Domain.Entities;
 
@@ -35,4 +35,22 @@ public class Business : BaseEntity
     /// <summary>JSON of which automatic emails go to members (welcome, receipts...); null means defaults.</summary>
     public string? MemberEmailSettingsJson { get; set; }
     public virtual ICollection<Store> Stores { get; set; } = [];
+
+    // ── AutShop (public online shop at shop.autvent.com/{ShopSlug}) ──
+    /// <summary>Lowercase letters, numbers and hyphens; unique across businesses. Null until the owner picks one.</summary>
+    public string? ShopSlug { get; set; }
+    /// <summary>True when customers can open the shop and pay.</summary>
+    public bool ShopEnabled { get; set; }
+    public string? ShopDescription { get; set; }
+    /// <summary>The branch whose products the shop lists and whose stock online sales reduce. Customers never see it.</summary>
+    public long? ShopStoreId { get; set; }
+    public virtual Store? ShopStore { get; set; }
+    /// <summary>Paystack bank code of the account shop money settles into.</summary>
+    public string? ShopSettlementBankCode { get; set; }
+    public string? ShopSettlementBankName { get; set; }
+    public string? ShopSettlementAccountNumber { get; set; }
+    /// <summary>The account name Paystack's resolve call returned.</summary>
+    public string? ShopSettlementAccountName { get; set; }
+    /// <summary>Paystack subaccount (ACCT_…) that customer payments split into.</summary>
+    public string? PaystackSubaccountCode { get; set; }
 }
