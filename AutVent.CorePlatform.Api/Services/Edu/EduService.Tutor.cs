@@ -124,7 +124,8 @@ public sealed partial class EduService
             x.Id, x.SubjectId, subject = subjectNames.GetValueOrDefault(x.SubjectId), x.TopicId,
             topic = x.TopicId is { } t ? topics.GetValueOrDefault(t) : null,
             examIds = ParseTags(x.ExamTags), exams = ParseTags(x.ExamTags).Select(id => examCodes.GetValueOrDefault(id)).Where(c => c != null).ToList(),
-            x.Text, options = Read<List<string>>(x.OptionsJson) ?? [], x.AnswerIndex, x.Explanation, x.Difficulty, x.Year,
+            x.Text, x.Kind, accepted = Read<List<string>>(x.AcceptedJson) ?? [], x.MatchCase,
+            options = Read<List<string>>(x.OptionsJson) ?? [], x.AnswerIndex, x.Explanation, x.Difficulty, x.Year,
             x.AuthorName, x.AuthorKind, x.CourseId, x.Status, x.ReviewNote, x.TimesServed, x.TimesCorrect, x.DateCreated,
         }).ToList();
     }
@@ -206,11 +207,19 @@ public sealed partial class EduService
                 .Select(o => o?.Trim() ?? "").ToList();
             while (options.Count > 0 && options[^1].Length == 0) options.RemoveAt(options.Count - 1);
             var letter = (row.Answer ?? "").Trim().ToUpperInvariant();
+            var loneLetter = letter.Length == 1 && letter[0] is >= 'A' and <= 'E';
+            var saysTyped = (row.Type ?? "").Trim().ToLowerInvariant() is "typed" or "type" or "text" or "gap";
+            if (saysTyped && options.Count > 0) { errors.Add(new { row = i + 1, message = "Leave the options blank when students type the answer" }); continue; }
+            // A lone letter with no options is far more likely a forgotten set of options than a typed answer.
+            var typed = saysTyped || (options.Count == 0 && letter.Length > 0 && !loneLetter);
             var answerIndex = letter.Length == 1 ? letter[0] - 'A' : -1;
             var (question, error) = await BuildQuestionAsync(null, new SaveEduQuestionRequest
             {
                 SubjectId = subject.Id, TopicName = row.Topic, ExamIds = examIds, Text = row.Question ?? "", Options = options,
-                AnswerIndex = answerIndex, Explanation = row.Explanation, Difficulty = row.Difficulty, Year = row.Year, CourseId = r.CourseId,
+                Kind = typed ? EduQuestionKind.Typed : EduQuestionKind.Choice,
+                Accepted = typed ? (row.Answer ?? "").Split('|').ToList() : null,
+                MatchCase = typed && (row.MatchCase ?? "").Trim().ToLowerInvariant() is "yes" or "y" or "true" or "1",
+                AnswerIndex = typed ? 0 : answerIndex, Explanation = row.Explanation, Difficulty = row.Difficulty, Year = row.Year, CourseId = r.CourseId,
             }, author, kind, ct);
             if (error is not null) { errors.Add(new { row = i + 1, message = error }); continue; }
             question!.Status = status;
@@ -228,12 +237,27 @@ public sealed partial class EduService
     {
         var text = Clip(r.Text, 4000);
         if (text is null) return (null, "Type the question");
-        var options = (r.Options ?? []).Select(o => o?.Trim() ?? "").ToList();
-        if (options.Count < 2 || options.Count > 5) return (null, "Give 2 to 5 options");
-        if (options.Any(o => o.Length == 0)) return (null, "An option is empty");
-        if (options.Any(o => o.Length > 1000)) return (null, "An option is too long");
-        if (options.Distinct(StringComparer.OrdinalIgnoreCase).Count() != options.Count) return (null, "Two options are the same");
-        if (r.AnswerIndex < 0 || r.AnswerIndex >= options.Count) return (null, "Mark the right answer (A–" + (char)('A' + options.Count - 1) + ")");
+        var typed = r.Kind == EduQuestionKind.Typed;
+        // Sittings already taken were laid out for one kind, so a question can't switch.
+        if (q is not null && r.Kind is not null && r.Kind != q.Kind) return (null, "A question can't change between options and typing. Add a new question instead.");
+        if (q is not null) typed = q.Kind == EduQuestionKind.Typed;
+        var options = typed ? [] : (r.Options ?? []).Select(o => o?.Trim() ?? "").ToList();
+        var accepted = typed ? (r.Accepted ?? []).Select(a => a?.Trim() ?? "").Where(a => a.Length > 0).Distinct().ToList() : [];
+        if (typed)
+        {
+            if (accepted.Count == 0) return (null, "Type the right answer");
+            if (accepted.Count > TypedAnswer.MaxAccepted) return (null, $"Give at most {TypedAnswer.MaxAccepted} accepted answers");
+            if (accepted.Any(a => a.Length > TypedAnswer.MaxLength)) return (null, $"An accepted answer is too long (at most {TypedAnswer.MaxLength} characters)");
+        }
+        else
+        {
+            if (options.Count < 2 || options.Count > 5) return (null, "Give 2 to 5 options, or have students type the answer");
+            if (options.Any(o => o.Length == 0)) return (null, "An option is empty");
+            if (options.Any(o => o.Length > 1000)) return (null, "An option is too long");
+            // Capitals count: German "sie" and "Sie" are different answers.
+            if (options.Distinct().Count() != options.Count) return (null, "Two options are the same");
+            if (r.AnswerIndex < 0 || r.AnswerIndex >= options.Count) return (null, "Mark the right answer (A–" + (char)('A' + options.Count - 1) + ")");
+        }
         if (!await unitOfWork.Query<EduSubject>().AnyAsync(x => x.Id == r.SubjectId && !x.IsDeleted, ct)) return (null, "Pick a subject");
         if (r.Year is { } y && (y < 1950 || y > DateTime.UtcNow.Year + 1)) return (null, "That year doesn't look right");
         var difficulty = (r.Difficulty ?? "").Trim().ToLowerInvariant() switch
@@ -270,7 +294,10 @@ public sealed partial class EduService
         q.ExamTags = Tags(examIds);
         q.Text = text;
         q.OptionsJson = Write(options);
-        q.AnswerIndex = r.AnswerIndex;
+        q.AnswerIndex = typed ? 0 : r.AnswerIndex;
+        q.Kind = typed ? EduQuestionKind.Typed : EduQuestionKind.Choice;
+        q.AcceptedJson = Write(accepted);
+        q.MatchCase = typed && r.MatchCase;
         q.Explanation = Clip(r.Explanation, 4000);
         q.Difficulty = difficulty;
         q.Year = r.Year;

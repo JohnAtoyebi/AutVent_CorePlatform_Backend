@@ -102,7 +102,7 @@ public sealed class AuthenticationService(
 
         if (user.TwoFactorEnabled)
         {
-            return await StartTwoFactorAsync(user, cancellationToken);
+            return await StartTwoFactorAsync(user, request.App, cancellationToken);
         }
 
         var session = await IssueSessionAsync(user, business, cancellationToken);
@@ -116,7 +116,7 @@ public sealed class AuthenticationService(
     private static readonly TimeSpan TwoFactorChallengeLifetime = TimeSpan.FromMinutes(30);
 
     /// <summary>Password was right: email a code and hand back a challenge token instead of a session.</summary>
-    private async Task<ApiResponse<SignInResponse>> StartTwoFactorAsync(User user, CancellationToken cancellationToken)
+    private async Task<ApiResponse<SignInResponse>> StartTwoFactorAsync(User user, string? app, CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
 
@@ -154,7 +154,7 @@ public sealed class AuthenticationService(
         await unitOfWork.CreateAsync(challenge, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, cancellationToken))
+        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, app, cancellationToken))
         {
             return ApiResponse<SignInResponse>.Failed(
                 StatusCodes.Status503ServiceUnavailable,
@@ -301,7 +301,7 @@ public sealed class AuthenticationService(
         unitOfWork.Update(challenge);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, cancellationToken))
+        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, request.App, cancellationToken))
         {
             return ApiResponse<ResendTwoFactorResponse>.Failed(
                 StatusCodes.Status503ServiceUnavailable,
@@ -321,12 +321,14 @@ public sealed class AuthenticationService(
             .FirstOrDefaultAsync(x => x.TokenHash == tokenHash && !x.IsUsed, cancellationToken);
     }
 
-    private async Task<bool> TrySendTwoFactorCodeAsync(User user, string code, DateTime expiresAtUtc, CancellationToken cancellationToken)
+    private async Task<bool> TrySendTwoFactorCodeAsync(User user, string code, DateTime expiresAtUtc, string? app, CancellationToken cancellationToken)
     {
         try
         {
             await emailProvider.SendAsync(
-                EmailTemplates.SignInCode(user.EmailAddress, user.FullName, code, expiresAtUtc, emailOptions),
+                EduLinks.IsEdu(app)
+                    ? EmailTemplates.EduCode(user.EmailAddress, user.FullName, code, expiresAtUtc, signingIn: true, emailOptions)
+                    : EmailTemplates.SignInCode(user.EmailAddress, user.FullName, code, expiresAtUtc, emailOptions),
                 cancellationToken);
             return true;
         }

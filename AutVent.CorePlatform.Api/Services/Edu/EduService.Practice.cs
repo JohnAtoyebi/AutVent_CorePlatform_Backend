@@ -210,11 +210,13 @@ public sealed partial class EduService
         if (session.DeadlineUtc is { } d && DateTime.UtcNow > d.AddSeconds(GraceSeconds))
             return Fail(StatusCodes.Status409Conflict, "Time is up", "TimeUp");
         var answers = Merge(session, r.Answers);
+        var typed = MergeTyped(session, r.Typed);
         session.AnswersJson = Write(answers);
+        session.TypedJson = Write(typed);
         session.DateUpdated = DateTime.UtcNow;
         unitOfWork.Update(session);
         await unitOfWork.SaveChangesAsync(ct);
-        return Ok(new { saved = answers.Count });
+        return Ok(new { saved = answers.Count + typed.Count });
     }
 
     /// <summary>New answers over the saved ones; answers already checked in practice can't change.</summary>
@@ -233,6 +235,25 @@ public sealed partial class EduService
         return answers;
     }
 
+    /// <summary>The same for typed answers: only items without options take one, and a blank clears it.</summary>
+    private static Dictionary<int, string> MergeTyped(EduSession session, Dictionary<int, string?>? incoming)
+    {
+        var items = Read<List<Item>>(session.ItemsJson) ?? [];
+        var typed = Read<Dictionary<int, string>>(session.TypedJson) ?? [];
+        var locked = (Read<List<int>>(session.CheckedJson) ?? []).ToHashSet();
+        foreach (var (index, text) in incoming ?? [])
+        {
+            if (index < 0 || index >= items.Count || locked.Contains(index) || items[index].O.Count > 0) continue;
+            if (Clip(text, TypedAnswer.MaxLength) is { } kept) typed[index] = kept;
+            else typed.Remove(index);
+        }
+        return typed;
+    }
+
+    private static bool IsRight(EduQuestion q, Item item, int? choice, string? typed) => q.Kind == EduQuestionKind.Typed
+        ? TypedAnswer.IsRight(typed, Read<List<string>>(q.AcceptedJson) ?? [], q.MatchCase)
+        : choice is { } c && c >= 0 && c < item.O.Count && item.O[c] == q.AnswerIndex;
+
     /// <summary>Practice only: mark one answer now and show the right one. The answer is then locked.</summary>
     public async Task<ApiResponse<object>> CheckAnswerAsync(long userId, long id, CheckEduAnswerRequest r, CancellationToken ct)
     {
@@ -246,25 +267,35 @@ public sealed partial class EduService
         var items = Read<List<Item>>(session.ItemsJson) ?? [];
         if (r.Index < 0 || r.Index >= items.Count) return Bad("No such question");
         var item = items[r.Index];
-        if (r.Choice < 0 || r.Choice >= item.O.Count) return Bad("Pick an option");
+        var q = await unitOfWork.Query<EduQuestion>().AsNoTracking().FirstAsync(x => x.Id == item.Q, ct);
+        var isTyped = q.Kind == EduQuestionKind.Typed;
+        var text = Clip(r.Typed, TypedAnswer.MaxLength);
+        if (isTyped && text is null) return Bad("Type your answer");
+        if (!isTyped && (r.Choice < 0 || r.Choice >= item.O.Count)) return Bad("Pick an option");
         var locked = Read<List<int>>(session.CheckedJson) ?? [];
         var answers = Read<Dictionary<int, int>>(session.AnswersJson) ?? [];
+        var typed = Read<Dictionary<int, string>>(session.TypedJson) ?? [];
         if (!locked.Contains(r.Index))
         {
-            answers[r.Index] = r.Choice;
+            if (isTyped) typed[r.Index] = text!;
+            else answers[r.Index] = r.Choice;
             locked.Add(r.Index);
             session.AnswersJson = Write(answers);
+            session.TypedJson = Write(typed);
             session.CheckedJson = Write(locked);
             session.DateUpdated = DateTime.UtcNow;
             unitOfWork.Update(session);
             await unitOfWork.SaveChangesAsync(ct);
         }
-        var q = await unitOfWork.Query<EduQuestion>().AsNoTracking().FirstAsync(x => x.Id == item.Q, ct);
-        var correctChoice = item.O.IndexOf(q.AnswerIndex);
+        int? choice = answers.TryGetValue(r.Index, out var c) ? c : null;
+        var typedAnswer = typed.GetValueOrDefault(r.Index);
         var (_, limits) = PlanFor(ctx!.Config, ctx.Profile);
         return Ok(new
         {
-            index = r.Index, choice = answers[r.Index], correctChoice, isCorrect = answers[r.Index] == correctChoice,
+            index = r.Index, choice, typed = typedAnswer,
+            correctChoice = isTyped ? (int?)null : item.O.IndexOf(q.AnswerIndex),
+            accepted = isTyped ? Read<List<string>>(q.AcceptedJson) : null,
+            isCorrect = IsRight(q, item, choice, typedAnswer),
             explanation = limits.Explanations ? q.Explanation : null,
         });
     }
@@ -279,14 +310,15 @@ public sealed partial class EduService
         {
             var late = session.DeadlineUtc is { } d && DateTime.UtcNow > d.AddSeconds(GraceSeconds);
             // After the deadline only what was saved in time counts.
-            await FinishAsync(ctx!, session, late ? null : r.Answers, late, ct);
+            await FinishAsync(ctx!, session, late ? null : r, late, ct);
         }
         return await SessionViewAsync(ctx!, session, ct);
     }
 
-    private async Task FinishAsync(EduCtx ctx, EduSession session, Dictionary<int, int>? answers, bool timeRanOut, CancellationToken ct)
+    private async Task FinishAsync(EduCtx ctx, EduSession session, SaveEduAnswersRequest? last, bool timeRanOut, CancellationToken ct)
     {
-        var merged = Merge(session, answers);
+        var merged = Merge(session, last?.Answers);
+        var typed = MergeTyped(session, last?.Typed);
         var items = Read<List<Item>>(session.ItemsJson) ?? [];
         var ids = items.Select(i => i.Q).ToList();
         var questions = await unitOfWork.Query<EduQuestion>().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
@@ -297,7 +329,7 @@ public sealed partial class EduService
         for (var i = 0; i < items.Count; i++)
         {
             if (!questions.TryGetValue(items[i].Q, out var q)) continue;
-            var right = merged.TryGetValue(i, out var choice) && items[i].O.ElementAtOrDefault(choice) == q.AnswerIndex && choice < items[i].O.Count;
+            var right = IsRight(q, items[i], merged.TryGetValue(i, out var choice) ? choice : null, typed.GetValueOrDefault(i));
             if (!bySubject.TryGetValue(q.SubjectId, out var s))
                 bySubject[q.SubjectId] = s = new SubjectScore { SubjectId = q.SubjectId, Name = subjectNames.GetValueOrDefault(q.SubjectId) ?? "Subject" };
             s.Total++;
@@ -308,6 +340,7 @@ public sealed partial class EduService
 
         var now = DateTime.UtcNow;
         session.AnswersJson = Write(merged);
+        session.TypedJson = Write(typed);
         session.Score = score;
         session.BreakdownJson = Write(bySubject.Values.ToList());
         session.Status = "Submitted";
@@ -329,6 +362,7 @@ public sealed partial class EduService
         var topics = await unitOfWork.Query<EduTopic>().Where(x => topicIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var subjectNames = await unitOfWork.Query<EduSubject>().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var answers = Read<Dictionary<int, int>>(s.AnswersJson) ?? [];
+        var typed = Read<Dictionary<int, string>>(s.TypedJson) ?? [];
         var locked = (Read<List<int>>(s.CheckedJson) ?? []).ToHashSet();
         var done = s.Status == "Submitted";
         var (_, limits) = PlanFor(ctx.Config, ctx.Profile);
@@ -340,7 +374,8 @@ public sealed partial class EduService
             var options = Read<List<string>>(q?.OptionsJson) ?? [];
             var reveal = done || locked.Contains(index);
             int? chosen = answers.TryGetValue(index, out var c) ? c : null;
-            int? correct = reveal && q is not null ? item.O.IndexOf(q.AnswerIndex) : null;
+            var isTyped = q?.Kind == EduQuestionKind.Typed;
+            int? correct = reveal && q is not null && !isTyped ? item.O.IndexOf(q.AnswerIndex) : null;
             return new
             {
                 index,
@@ -348,9 +383,13 @@ public sealed partial class EduService
                 topic = q?.TopicId is { } t ? topics.GetValueOrDefault(t) : null,
                 text = q?.Text ?? "(This question was removed.)",
                 options = item.O.Select(o => options.ElementAtOrDefault(o) ?? "").ToList(),
+                kind = isTyped ? EduQuestionKind.Typed : EduQuestionKind.Choice,
                 chosen,
+                typed = typed.GetValueOrDefault(index),
                 correctChoice = correct,
-                isCorrect = reveal ? chosen != null && chosen == correct : (bool?)null,
+                accepted = reveal && isTyped ? Read<List<string>>(q!.AcceptedJson) : null,
+                matchCase = isTyped && q!.MatchCase,
+                isCorrect = reveal ? q is not null && IsRight(q, item, chosen, typed.GetValueOrDefault(index)) : (bool?)null,
                 explanation = reveal && explain ? q?.Explanation : null,
                 year = q?.Year,
             };
@@ -361,7 +400,7 @@ public sealed partial class EduService
         {
             s.Id, s.Mode, s.Title, s.Status, s.ExamId, s.CourseId, s.PracticeSetId,
             startedAtUtc = s.StartedAtUtc, deadlineUtc = s.DeadlineUtc, submittedAtUtc = s.SubmittedAtUtc, serverNowUtc = DateTime.UtcNow,
-            questionCount = total, answered = answers.Count, canCheck = s.Mode == "Practice" && !done,
+            questionCount = total, answered = answers.Count + typed.Count, canCheck = s.Mode == "Practice" && !done,
             items = rows,
             result = done ? new
             {

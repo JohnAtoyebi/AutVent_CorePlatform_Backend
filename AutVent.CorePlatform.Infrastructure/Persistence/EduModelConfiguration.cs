@@ -28,6 +28,8 @@ internal static class EduModelConfiguration
         b.Entity<EduQuestion>(e =>
         {
             e.Property(x => x.ExamTags).HasMaxLength(200);
+            e.Property(x => x.Kind).HasMaxLength(10).HasDefaultValue(EduQuestionKind.Choice);
+            e.Property(x => x.AcceptedJson).HasDefaultValue("[]");
             e.Property(x => x.Text).HasMaxLength(4000).IsRequired();
             e.Property(x => x.Explanation).HasMaxLength(4000);
             e.Property(x => x.Difficulty).HasMaxLength(10);
@@ -66,6 +68,7 @@ internal static class EduModelConfiguration
         });
         b.Entity<EduSession>(e =>
         {
+            e.Property(x => x.TypedJson).HasDefaultValue("{}");
             e.Property(x => x.Mode).HasMaxLength(20);
             e.Property(x => x.Title).HasMaxLength(300);
             e.Property(x => x.Status).HasMaxLength(20);

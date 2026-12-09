@@ -42,12 +42,16 @@ public sealed class SaveEduAnswersRequest
 {
     /// <summary>Item index → chosen option, as shown.</summary>
     public Dictionary<int, int> Answers { get; init; } = [];
+    /// <summary>Item index → what the student typed, for questions without options. Blank clears it.</summary>
+    public Dictionary<int, string?>? Typed { get; init; }
 }
 
 public sealed class CheckEduAnswerRequest
 {
     public int Index { get; init; }
     public int Choice { get; init; }
+    /// <summary>The typed answer, for a question without options.</summary>
+    public string? Typed { get; init; }
 }
 
 public sealed class LinkEduChildRequest
@@ -70,6 +74,12 @@ public sealed class SaveEduQuestionRequest
     public string Text { get; init; } = string.Empty;
     public List<string> Options { get; init; } = [];
     public int AnswerIndex { get; init; }
+    /// <summary>Choice (default) or Typed. Fixed once the question is saved.</summary>
+    public string? Kind { get; init; }
+    /// <summary>Typed only: every answer that counts as right, the main one first.</summary>
+    public List<string>? Accepted { get; init; }
+    /// <summary>Typed only: capitals must match.</summary>
+    public bool MatchCase { get; init; }
     public string? Explanation { get; init; }
     public string? Difficulty { get; init; }
     public int? Year { get; init; }
@@ -77,7 +87,10 @@ public sealed class SaveEduQuestionRequest
     public long? CourseId { get; init; }
 }
 
-/// <summary>Rows from a CSV upload. Subject and exams by name or code; answer as a letter (A–E).</summary>
+/// <summary>
+/// Rows from a CSV upload. Subject and exams by name or code; answer as a letter (A–E), or with no options the
+/// answer itself, several split by |.
+/// </summary>
 public sealed class BulkEduQuestionsRequest
 {
     public long? CourseId { get; init; }
@@ -97,6 +110,10 @@ public sealed class EduQuestionRow
     public string? OptionD { get; init; }
     public string? OptionE { get; init; }
     public string? Answer { get; init; }
+    /// <summary>"typed" when students type the answer. Not needed if the options are blank, unless the answer is a lone A–E.</summary>
+    public string? Type { get; init; }
+    /// <summary>"yes" when capitals must match in a typed answer.</summary>
+    public string? MatchCase { get; init; }
     public string? Explanation { get; init; }
     public string? Difficulty { get; init; }
     public int? Year { get; init; }

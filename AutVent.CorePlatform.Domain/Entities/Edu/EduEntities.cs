@@ -49,7 +49,15 @@ public static class EduQuestionStatus
     public const string Rejected = "Rejected";
 }
 
-/// <summary>One multiple-choice question in the bank (text only).</summary>
+public static class EduQuestionKind
+{
+    /// <summary>The student picks one of the options.</summary>
+    public const string Choice = "Choice";
+    /// <summary>No options: the student types the answer.</summary>
+    public const string Typed = "Typed";
+}
+
+/// <summary>One question in the bank (text only): pick an option, or type the answer. The kind never changes once saved.</summary>
 public class EduQuestion : BaseEntity
 {
     public long SubjectId { get; set; }
@@ -57,7 +65,13 @@ public class EduQuestion : BaseEntity
     /// <summary>Exams the question suits, as "|1|3|". Empty means any exam.</summary>
     public string ExamTags { get; set; } = string.Empty;
     public string Text { get; set; } = string.Empty;
-    /// <summary>["option A","option B",…], 2 to 5 options.</summary>
+    /// <summary>Choice or Typed.</summary>
+    public string Kind { get; set; } = EduQuestionKind.Choice;
+    /// <summary>Typed only: every answer that counts as right, the main one first.</summary>
+    public string AcceptedJson { get; set; } = "[]";
+    /// <summary>Typed only: capitals must match (German nouns, sie and Sie).</summary>
+    public bool MatchCase { get; set; }
+    /// <summary>["option A","option B",…], 2 to 5 options; empty for a typed question.</summary>
     public string OptionsJson { get; set; } = "[]";
     /// <summary>Index into the options of the right one.</summary>
     public int AnswerIndex { get; set; }
@@ -150,6 +164,8 @@ public class EduSession : BaseEntity
     public string ItemsJson { get; set; } = "[]";
     /// <summary>{"0":2,"5":1}: item index → chosen option as shown.</summary>
     public string AnswersJson { get; set; } = "{}";
+    /// <summary>Item index → what the student typed, for questions without options.</summary>
+    public string TypedJson { get; set; } = "{}";
     /// <summary>Item indexes the student has already checked in practice (their answer is locked).</summary>
     public string CheckedJson { get; set; } = "[]";
     public int QuestionCount { get; set; }
