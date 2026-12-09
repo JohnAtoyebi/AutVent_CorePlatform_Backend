@@ -1223,6 +1223,11 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("Country")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -1236,6 +1241,19 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
 
                     b.Property<DateTime?>("DateUpdated")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("EmailChildResults")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("EmailResults")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("EmailToken")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<bool>("EmailWeeklySummary")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("FullName")
                         .IsRequired()
@@ -1287,7 +1305,15 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                     b.Property<long>("UserId")
                         .HasColumnType("bigint");
 
+                    b.Property<DateTime?>("WeeklySummarySentAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("Country");
+
+                    b.HasIndex("EmailToken")
+                        .IsUnique();
 
                     b.HasIndex("ParentLinkCode");
 
@@ -1682,6 +1708,11 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.Property<string>("Country")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -1732,6 +1763,8 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasColumnType("bigint");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Country");
 
                     b.HasIndex("UserId")
                         .IsUnique();

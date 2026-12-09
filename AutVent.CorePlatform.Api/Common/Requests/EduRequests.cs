@@ -8,6 +8,8 @@ public sealed class SaveEduProfileRequest
     public bool IsParent { get; init; }
     public List<long>? TargetExamIds { get; init; }
     public List<long>? SubjectIds { get; init; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Required for a new profile.</summary>
+    public string? Country { get; init; }
 }
 
 public sealed class ApplyEduTutorRequest
@@ -16,6 +18,8 @@ public sealed class ApplyEduTutorRequest
     public string? Bio { get; init; }
     public string? Qualifications { get; init; }
     public List<long>? SubjectIds { get; init; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Required for a new application.</summary>
+    public string? Country { get; init; }
 }
 
 public sealed class StartEduPracticeRequest
@@ -191,4 +195,20 @@ public sealed class SuspendEduRequest
 {
     public bool Suspended { get; init; }
     public string? Reason { get; init; }
+}
+
+public sealed class SaveEduEmailSettingsRequest
+{
+    public bool? Results { get; init; }
+    public bool? ChildResults { get; init; }
+    public bool? WeeklySummary { get; init; }
+}
+
+/// <summary>From the link in an email: no sign-in, the token says whose emails.</summary>
+public sealed class SetEduEmailByTokenRequest
+{
+    public string? Token { get; init; }
+    /// <summary>results, child or weekly.</summary>
+    public string? Kind { get; init; }
+    public bool? On { get; init; }
 }

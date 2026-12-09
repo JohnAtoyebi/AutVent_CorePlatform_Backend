@@ -72,6 +72,7 @@ public class AuthenticationController(IAuthenticationService authenticationServi
     }
 
     [HttpPost("refresh-token")]
+    [EnableRateLimiting("refresh")]
     [ProducesResponseType(typeof(ApiResponse<RefreshTokenResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<RefreshTokenResponse>), StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> RefreshToken([FromBody] RefreshTokenRequest request, CancellationToken cancellationToken)

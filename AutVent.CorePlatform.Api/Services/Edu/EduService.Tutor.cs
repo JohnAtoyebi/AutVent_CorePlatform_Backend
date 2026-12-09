@@ -1,5 +1,6 @@
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,6 +18,8 @@ public sealed partial class EduService
         var name = Clip(r.DisplayName, 200) ?? ctx.User.FullName;
         var subjects = await ValidIdsAsync<EduSubject>(r.SubjectIds, ct);
         if (subjects.Count == 0) return Bad("Pick the subjects you teach");
+        var country = CountryCode(r.Country) ?? ctx.Tutor?.Country ?? ctx.Profile?.Country;
+        if (country is null) return Bad("Choose your country");
         var t = ctx.Tutor;
         if (t is null)
         {
@@ -41,7 +44,12 @@ public sealed partial class EduService
         t.Bio = Clip(r.Bio, 2000);
         t.Qualifications = Clip(r.Qualifications, 2000);
         t.SubjectIdsJson = Write(subjects);
+        t.Country = country;
+        var firstTime = ctx.Tutor is null;
         await unitOfWork.SaveChangesAsync(ct);
+        // Students and parents got theirs when they set up; a tutor-only account gets one now.
+        if (firstTime && ctx.Profile is null)
+            QueueWelcome(ctx.User, EmailTemplates.EduWelcomeRole.Tutor, t.Status != EduTutorStatus.Approved);
         return Ok(new { t.Status }, t.Status == EduTutorStatus.Approved ? "You're set up as a tutor" : "Thanks. AutVent will review your application.");
     }
 
@@ -520,13 +528,15 @@ public sealed partial class EduService
         do code = "AVE-" + RandomCode(8);
         while (await unitOfWork.Query<EduCertificate>().AnyAsync(x => x.Code == code, ct));
         var now = DateTime.UtcNow;
-        await unitOfWork.CreateAsync(new EduCertificate
+        var cert = new EduCertificate
         {
             Code = code, CourseId = course.Id, UserId = student.Id, StudentName = student.FullName, CourseTitle = course.Title,
             TutorName = ctx.Tutor!.DisplayName, ScorePercent = average, Note = Clip(r.Note, 500), IssuedAtUtc = now,
             IsActive = true, CreatedBy = userId.ToString(), DateCreated = now
-        }, ct);
+        };
+        await unitOfWork.CreateAsync(cert, ct);
         await unitOfWork.SaveChangesAsync(ct);
+        await QueueCertificateEmailAsync(cert, student, ct);
         return Ok(new { code }, $"Certificate issued to {student.FullName}");
     }
 

@@ -316,6 +316,7 @@ public sealed partial class EduService
         session.DateUpdated = now;
         unitOfWork.Update(session);
         await unitOfWork.SaveChangesAsync(ct);
+        await QueueResultEmailsAsync(ctx, session, ct);
     }
 
     /// <summary>The session as the student sees it: no answers while it runs, everything once it's submitted.</summary>

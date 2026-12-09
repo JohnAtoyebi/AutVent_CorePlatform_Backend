@@ -48,3 +48,5 @@ services:
         sync: false
       - key: Webhook__SharedSecret
         sync: false
+      - key: ClientAddress__SharedSecret
+        sync: false

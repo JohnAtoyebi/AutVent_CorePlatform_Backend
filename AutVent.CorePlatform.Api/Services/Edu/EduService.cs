@@ -3,6 +3,8 @@ using System.Text.Json;
 using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Common.Email;
+using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Api.Infrastructure.Payments;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Infrastructure.Persistence;
@@ -92,6 +94,8 @@ public sealed partial class EduService(
     IPaystackClient paystack,
     IOptions<AppOptions> appOptions,
     IConfiguration configuration,
+    IOrgEmailQueue emailQueue,
+    IOptions<EmailOptions> emailOptions,
     ILogger<EduService> logger)
 {
     public const string ConfigKey = "edu-config";
@@ -191,6 +195,13 @@ public sealed partial class EduService(
         await unitOfWork.CreateAsync(created, ct);
         await unitOfWork.SaveChangesAsync(ct);
         return created;
+    }
+
+    /// <summary>A two-letter country code (ISO 3166-1 alpha-2), upper-cased; null when missing or malformed.</summary>
+    internal static string? CountryCode(string? raw)
+    {
+        var c = (raw ?? "").Trim().ToUpperInvariant();
+        return c.Length == 2 && c.All(ch => ch is >= 'A' and <= 'Z') ? c : null;
     }
 
     private static EduProfile NewProfile(User user) => new()
@@ -400,10 +411,12 @@ public sealed partial class EduService(
                 targetExamIds = Read<List<long>>(p.TargetExamIdsJson) ?? [],
                 subjectIds = Read<List<long>>(p.SubjectIdsJson) ?? [],
                 parentLinkCode = p.ParentLinkCode,
+                p.Country,
+                emails = EmailSettings(p),
             } : null,
             tutor = ctx.Tutor is { } t ? new
             {
-                t.Status, t.DisplayName, t.Bio, t.Qualifications, t.ReviewNote,
+                t.Status, t.DisplayName, t.Bio, t.Qualifications, t.ReviewNote, t.Country,
                 subjectIds = Read<List<long>>(t.SubjectIdsJson) ?? [],
             } : null,
             signup = new { student = cfg.StudentSignupOpen, tutor = cfg.TutorSignupOpen },
@@ -432,9 +445,12 @@ public sealed partial class EduService(
 
         var examIds = await ValidIdsAsync<EduExam>(r.TargetExamIds, ct);
         var subjectIds = await ValidIdsAsync<EduSubject>(r.SubjectIds, ct);
+        var country = CountryCode(r.Country) ?? ctx.Profile?.Country;
+        if (country is null) return Bad("Choose your country");
         var p = ctx.Profile;
         var isNew = p is null;
         p ??= NewProfile(ctx.User);
+        p.Country = country;
         p.IsStudent = r.IsStudent;
         p.IsParent = r.IsParent;
         p.TargetExamIdsJson = Write(examIds);
@@ -443,6 +459,10 @@ public sealed partial class EduService(
         p.DateUpdated = DateTime.UtcNow;
         if (isNew) await unitOfWork.CreateAsync(p, ct); else unitOfWork.Update(p);
         await unitOfWork.SaveChangesAsync(ct);
+        // A tutor who applied first already had their welcome.
+        if (isNew && ctx.Tutor is null && (p.IsStudent || p.IsParent))
+            QueueWelcome(ctx.User, p.IsStudent && p.IsParent ? EmailTemplates.EduWelcomeRole.StudentAndParent
+                : p.IsParent ? EmailTemplates.EduWelcomeRole.Parent : EmailTemplates.EduWelcomeRole.Student, false);
         return Ok(new { saved = true }, "Saved");
     }
 
@@ -518,9 +538,13 @@ public sealed partial class EduService(
             .Select(x => x.StudentUserId).ToListAsync(ct);
         var names = await unitOfWork.Query<EduProfile>().Where(x => ids.Contains(x.UserId))
             .Select(x => new { x.UserId, x.FullName }).ToDictionaryAsync(x => x.UserId, x => x.FullName, ct);
+        var certificates = (await unitOfWork.Query<EduCertificate>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted)
+            .OrderByDescending(x => x.IssuedAtUtc)
+            .Select(x => new { x.UserId, x.Code, x.CourseTitle, x.TutorName, x.ScorePercent, x.IssuedAtUtc, x.RevokedAtUtc }).ToListAsync(ct))
+            .ToLookup(x => x.UserId, x => new { x.Code, x.CourseTitle, x.TutorName, x.ScorePercent, x.IssuedAtUtc, x.RevokedAtUtc });
         var children = new List<object>();
         foreach (var id in ids)
-            children.Add(new { userId = id, name = names.GetValueOrDefault(id) ?? "Student", progress = await ProgressDataAsync(id, ct) });
+            children.Add(new { userId = id, name = names.GetValueOrDefault(id) ?? "Student", progress = await ProgressDataAsync(id, ct), certificates = certificates[id] });
         return Ok(new { children });
     }
 
@@ -589,13 +613,24 @@ public sealed partial class EduService(
         return new string(bytes.Select(b => alphabet[b % alphabet.Length]).ToArray());
     }
 
-    internal string EduBase()
+    /// <summary>
+    /// The welcome email, sent once when someone first sets up Edu. Queued, so a slow or failing
+    /// email provider never holds up or undoes the sign-up.
+    /// </summary>
+    internal void QueueWelcome(User user, EmailTemplates.EduWelcomeRole role, bool tutorNeedsReview)
     {
-        var edu = configuration["Edu:BaseUrl"];
-        if (!string.IsNullOrWhiteSpace(edu)) return edu.TrimEnd('/');
-        var f = appOptions.Value.FrontendBaseUrl;
-        return (string.IsNullOrWhiteSpace(f) ? "http://localhost:3000" : f.TrimEnd('/')) + "/edu";
+        if (string.IsNullOrWhiteSpace(user.EmailAddress)) return;
+        try
+        {
+            emailQueue.Enqueue(EmailTemplates.EduWelcome(user.EmailAddress, user.FullName, role, tutorNeedsReview, EduBase(), emailOptions));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Edu welcome email for user {UserId} could not be queued.", user.Id);
+        }
     }
+
+    internal string EduBase() => EduLinks.Base(configuration, appOptions.Value.FrontendBaseUrl);
 
     internal static string Tags(IEnumerable<long>? examIds)
     {
