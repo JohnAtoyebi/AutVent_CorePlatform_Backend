@@ -121,6 +121,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Password).HasMaxLength(500).IsRequired();
             entity.Property(x => x.ReferralCode).HasMaxLength(50);
             entity.Property(x => x.ProfilePhotoUrl).HasMaxLength(1000);
+            entity.Property(x => x.SignUpApp).HasMaxLength(20);
             entity.HasIndex(x => x.EmailAddress).IsUnique();
             entity.HasIndex(x => x.PhoneNumber).IsUnique();
             entity.HasIndex(x => x.ReferralCode).IsUnique();

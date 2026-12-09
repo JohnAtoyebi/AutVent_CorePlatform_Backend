@@ -1,4 +1,5 @@
 using AutVent.CorePlatform.Api.Common.Email;
+using AutVent.CorePlatform.Domain.Enums;
 using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Infrastructure.Email;
@@ -19,6 +20,11 @@ public sealed class EmailProviderFactory(
         var provider = ResolveProvider();
         var outcome = await provider.DeliverAsync(message, cancellationToken);
         await recorder.RecordAsync(message, outcome);
+        if (outcome.Status == EmailDeliveryStatus.Failed && message.Fallback is { } fallback)
+        {
+            outcome = await provider.DeliverAsync(fallback, cancellationToken);
+            await recorder.RecordAsync(fallback, outcome);
+        }
         ResendEmailProvider.ThrowIfRequired(outcome, _options);
     }
 

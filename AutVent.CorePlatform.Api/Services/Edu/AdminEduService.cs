@@ -264,6 +264,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var (question, error) = await edu.BuildQuestionAsync(existing, new SaveEduQuestionRequest
         {
             SubjectId = r.SubjectId, TopicId = r.TopicId, TopicName = r.TopicName, ExamIds = r.ExamIds, Text = r.Text, Options = r.Options,
+            Kind = r.Kind, Accepted = r.Accepted, MatchCase = r.MatchCase,
             AnswerIndex = r.AnswerIndex, Explanation = r.Explanation, Difficulty = r.Difficulty, Year = r.Year, CourseId = existing?.CourseId,
         }, admin, "Admin", ct);
         if (error is not null) return Bad(error);

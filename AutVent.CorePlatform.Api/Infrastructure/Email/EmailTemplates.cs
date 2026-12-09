@@ -47,6 +47,46 @@ public static class EmailTemplates
         };
     }
 
+    /// <summary>
+    /// The code email in AutVent Edu's look, for a new account (verify) or a sign-in. Nobody can get in without their
+    /// code, so AutVent's own code email goes out when the Edu one isn't set up or can't be sent.
+    /// </summary>
+    public static EmailMessage EduCode(
+        string toEmail, string fullName, string code, DateTime expiresAtUtc, bool signingIn, IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.EduCode;
+        var plain = signingIn
+            ? SignInCode(toEmail, fullName, code, expiresAtUtc, options)
+            : OtpVerification(toEmail, fullName, code, expiresAtUtc, options);
+        if (string.IsNullOrWhiteSpace(templateAlias)) return plain;
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = signingIn ? $"{code} is your AutVent Edu sign-in code" : $"{code} is your AutVent Edu code",
+            TemplateAlias = templateAlias,
+            Kind = signingIn ? "edu-sign-in-code" : "edu-email-verification",
+            Fallback = plain,
+            FromName = "AutVent Edu",
+            ExpiresAtUtc = expiresAtUtc,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["eyebrow"] = signingIn ? "Sign in" : "One last step",
+                ["heading"] = signingIn ? "Your sign-in code" : "Verify your email",
+                ["introLine"] = signingIn
+                    ? "Type this code on AutVent Edu to finish signing in."
+                    : "Type this code on AutVent Edu to finish creating your account.",
+                ["code"] = code,
+                ["expiryMinutes"] = (int)Math.Ceiling((expiresAtUtc - DateTime.UtcNow).TotalMinutes),
+                ["footerLine"] = signingIn
+                    ? "Not you? Someone has your password. Change it on AutVent Edu and don't share this code."
+                    : "Didn't sign up? Ignore this email. Never share this code with anyone.",
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
     public static EmailMessage OtpVerification(
         string toEmail,
         string fullName,

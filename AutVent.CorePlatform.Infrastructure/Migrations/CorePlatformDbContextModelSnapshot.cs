@@ -1331,6 +1331,12 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("AcceptedJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("[]");
+
                     b.Property<int>("AnswerIndex")
                         .HasColumnType("integer");
 
@@ -1382,6 +1388,16 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("Choice");
+
+                    b.Property<bool>("MatchCase")
                         .HasColumnType("boolean");
 
                     b.Property<string>("OptionsJson")
@@ -1577,6 +1593,12 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
+
+                    b.Property<string>("TypedJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("{}");
 
                     b.Property<string>("UpdatedBy")
                         .HasMaxLength(200)
@@ -7353,6 +7375,10 @@ namespace AutVent.CorePlatform.Infrastructure.Migrations
 
                     b.Property<long?>("RoleId")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("SignUpApp")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<bool>("TwoFactorEnabled")
                         .HasColumnType("boolean");

@@ -33,4 +33,8 @@ public sealed class RegisterUserRequest
 
     [MaxLength(100)]
     public string? ReferralCode { get; init; }
+
+    /// <summary>"edu" when the person is using AutVent Edu, so the code email looks like Edu. Empty otherwise.</summary>
+    [MaxLength(20)]
+    public string? App { get; init; }
 }

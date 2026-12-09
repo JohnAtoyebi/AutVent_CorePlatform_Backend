@@ -18,4 +18,7 @@ public class User : BaseEntity
 
     /// <summary>Signed in with a password someone else set (an admin): they must choose their own first.</summary>
     public bool MustChangePassword { get; set; }
+
+    /// <summary>Where they signed up when it wasn't AutVent itself: "edu" for AutVent Edu. Null otherwise.</summary>
+    public string? SignUpApp { get; set; }
 }

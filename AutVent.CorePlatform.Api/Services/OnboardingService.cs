@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Common.Security;
@@ -78,6 +79,7 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
             ReferralCode = referralCode,
             RoleId = ownerRole?.Id,
             IsActive = false,
+            SignUpApp = EduLinks.IsEdu(request.App) ? EduLinks.App : null,
             CreatedBy = SystemActor,
             DateCreated = utcNow
         };
@@ -122,7 +124,9 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
             cancellationToken);
 
         await emailProvider.SendAsync(
-            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, plainCode, otp.DateExpired, emailOptions),
+            EduLinks.IsEdu(request.App)
+                ? EmailTemplates.EduCode(normalizedEmail, user.FullName, plainCode, otp.DateExpired, signingIn: false, emailOptions)
+                : EmailTemplates.OtpVerification(normalizedEmail, user.FullName, plainCode, otp.DateExpired, emailOptions),
             cancellationToken);
 
         var response = new RegisterUserResponse
@@ -300,7 +304,9 @@ public sealed class OnboardingService(IUnitOfWork unitOfWork, IEmailProvider ema
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await emailProvider.SendAsync(
-            EmailTemplates.OtpVerification(normalizedEmail, user.FullName, plainCode, otp.DateExpired, emailOptions),
+            EduLinks.IsEdu(request.App)
+                ? EmailTemplates.EduCode(normalizedEmail, user.FullName, plainCode, otp.DateExpired, signingIn: false, emailOptions)
+                : EmailTemplates.OtpVerification(normalizedEmail, user.FullName, plainCode, otp.DateExpired, emailOptions),
             cancellationToken);
 
         var response = new ResendOtpResponse
