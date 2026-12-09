@@ -44,6 +44,21 @@ templates = [
             {"key": "year", "type": "number", "fallback_value": 2026},
         ],
     },
+    {
+        "alias": "edu-welcome",
+        "name": "Edu Welcome",
+        "subject": "Welcome to AutVent Edu",
+        "file": "edu-welcome.html",
+        "variables": [
+            {"key": "fullName", "type": "string", "fallback_value": "there"},
+            {"key": "heading", "type": "string", "fallback_value": "Welcome to AutVent Edu"},
+            {"key": "introLine", "type": "string", "fallback_value": "Your free plan is ready."},
+            {"key": "stepsHtml", "type": "string", "fallback_value": ""},
+            {"key": "ctaLabel", "type": "string", "fallback_value": "Start practising"},
+            {"key": "ctaLink", "type": "string", "fallback_value": "https://edu.autvent.com/home"},
+            {"key": "year", "type": "number", "fallback_value": 2026},
+        ],
+    },
 ]
 
 for t in templates:

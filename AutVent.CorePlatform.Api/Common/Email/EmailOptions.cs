@@ -45,4 +45,5 @@ public sealed class ResendTemplates
     public string OrgWeeklySummary { get; init; } = "org-weekly-summary";
     public string SubscriptionExtended { get; init; } = "subscription-extended";
     public string SignInCode { get; init; } = "sign-in-code";
+    public string EduWelcome { get; init; } = "edu-welcome";
 }

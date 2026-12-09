@@ -252,6 +252,104 @@ public static class EmailTemplates
                + string.Concat(rows) + "</tbody></table>";
     }
 
+    /// <summary>What someone signed up to AutVent Edu as, for the welcome email.</summary>
+    public enum EduWelcomeRole { Student, Parent, StudentAndParent, Tutor }
+
+    /// <summary>
+    /// Sent once when someone first sets up AutVent Edu: what to do first as a student, a parent or a tutor.
+    /// Drawn in Edu's own look (the edu-welcome template), not the main AutVent emails'.
+    /// </summary>
+    public static EmailMessage EduWelcome(
+        string toEmail,
+        string fullName,
+        EduWelcomeRole role,
+        bool tutorNeedsReview,
+        string eduLink,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.EduWelcome;
+        if (string.IsNullOrWhiteSpace(templateAlias))
+            throw new InvalidOperationException("EduWelcome template alias is not configured.");
+
+        var (heading, intro, steps, ctaLabel, ctaPath) = role switch
+        {
+            EduWelcomeRole.Tutor => (
+                "Welcome to AutVent Edu",
+                tutorNeedsReview
+                    ? "Thanks for applying to teach. AutVent checks every tutor first, which usually takes a day or two. We'll let you know when you're approved."
+                    : "You're set up to teach. Your questions and courses can reach students straight away.",
+                new[]
+                {
+                    "Add questions for open practice. AutVent checks each one before students see it.",
+                    "Create a course for your own students and share its 6-character join code.",
+                    "Turn on certificates so students who reach your pass mark get one they can share.",
+                },
+                "Go to your tutor page", "/tutor"),
+            EduWelcomeRole.Parent => (
+                "Welcome to AutVent Edu",
+                "You can now follow your child's practice: scores by subject, mock results and how often they practise.",
+                new[]
+                {
+                    "Ask your child to open Account, then Parent code, in their AutVent Edu account.",
+                    "Enter that code on your My children page. Each code works once.",
+                    "Check in each week to see which subjects need more practice.",
+                },
+                "Follow your child", "/parent"),
+            EduWelcomeRole.StudentAndParent => (
+                "Welcome to AutVent Edu",
+                "You can practise for your own exams and follow your child's scores from the same account.",
+                new[]
+                {
+                    "Start a practice in a subject you're writing. Every answer comes with an explanation.",
+                    "Sit a timed mock exam to see where you stand.",
+                    "Add your child with the parent code from their account to follow their scores.",
+                },
+                "Start practising", "/home"),
+            _ => (
+                "Let's get you exam-ready",
+                "Your free plan is ready. Practise exam-style questions with every answer explained, and sit timed mock exams.",
+                new[]
+                {
+                    "Start a practice in a subject you're writing. Check each answer as you go.",
+                    "Sit a timed mock exam, the way the real exam runs.",
+                    "Got a tutor? Join their course with the 6-character code they give you.",
+                },
+                "Start practising", "/home"),
+        };
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = role == EduWelcomeRole.Tutor ? "Welcome to AutVent Edu, tutor" : "Welcome to AutVent Edu",
+            TemplateAlias = templateAlias,
+            Kind = "edu-welcome",
+            FromName = "AutVent Edu",
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["heading"] = Encode(heading),
+                ["introLine"] = Encode(intro),
+                ["stepsHtml"] = EduStepsHtml(steps),
+                ["ctaLabel"] = Encode(ctaLabel),
+                ["ctaLink"] = Encode(eduLink.TrimEnd('/') + ctaPath),
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
+    private static string EduStepsHtml(IEnumerable<string> steps)
+    {
+        string[] tints = ["#FFD23F", "#B7E8D2", "#E9E3FF"];
+        var rows = steps.Select((step, i) =>
+            "<tr><td valign=\"top\" style=\"padding:9px 12px 9px 0;width:30px\">"
+            + $"<span style=\"display:inline-block;width:26px;height:26px;border-radius:13px;background:{tints[i % tints.Length]};color:#17142B;font-family:'Manrope', Arial, Helvetica, sans-serif;font-size:13px;font-weight:800;line-height:26px;text-align:center\">"
+            + (i + 1) + "</span></td>"
+            + "<td style=\"padding:9px 0;font-family:'Manrope', Arial, Helvetica, sans-serif;font-size:15px;line-height:24px;color:#17142B\">"
+            + Encode(step) + "</td></tr>");
+        return "<table width=\"100%\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\"><tbody>"
+               + string.Concat(rows) + "</tbody></table>";
+    }
+
     public static EmailMessage ForgotPassword(
         string toEmail,
         string fullName,

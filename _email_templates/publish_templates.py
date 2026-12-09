@@ -14,6 +14,7 @@ templates = [
     ("staff-invite", "team-invitation"),  # rename existing published draft if present
     ("merchant-credentials", None),
     ("operator-invite", None),
+    ("edu-welcome", None),
 ]
 
 

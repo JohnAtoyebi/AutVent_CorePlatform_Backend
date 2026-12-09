@@ -3,6 +3,8 @@ using System.Text.Json;
 using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Common.Email;
+using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Api.Infrastructure.Payments;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Infrastructure.Persistence;
@@ -92,6 +94,8 @@ public sealed partial class EduService(
     IPaystackClient paystack,
     IOptions<AppOptions> appOptions,
     IConfiguration configuration,
+    IOrgEmailQueue emailQueue,
+    IOptions<EmailOptions> emailOptions,
     ILogger<EduService> logger)
 {
     public const string ConfigKey = "edu-config";
@@ -454,6 +458,10 @@ public sealed partial class EduService(
         p.DateUpdated = DateTime.UtcNow;
         if (isNew) await unitOfWork.CreateAsync(p, ct); else unitOfWork.Update(p);
         await unitOfWork.SaveChangesAsync(ct);
+        // A tutor who applied first already had their welcome.
+        if (isNew && ctx.Tutor is null && (p.IsStudent || p.IsParent))
+            QueueWelcome(ctx.User, p.IsStudent && p.IsParent ? EmailTemplates.EduWelcomeRole.StudentAndParent
+                : p.IsParent ? EmailTemplates.EduWelcomeRole.Parent : EmailTemplates.EduWelcomeRole.Student, false);
         return Ok(new { saved = true }, "Saved");
     }
 
@@ -598,6 +606,23 @@ public sealed partial class EduService(
         const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
         var bytes = RandomNumberGenerator.GetBytes(length);
         return new string(bytes.Select(b => alphabet[b % alphabet.Length]).ToArray());
+    }
+
+    /// <summary>
+    /// The welcome email, sent once when someone first sets up Edu. Queued, so a slow or failing
+    /// email provider never holds up or undoes the sign-up.
+    /// </summary>
+    internal void QueueWelcome(User user, EmailTemplates.EduWelcomeRole role, bool tutorNeedsReview)
+    {
+        if (string.IsNullOrWhiteSpace(user.EmailAddress)) return;
+        try
+        {
+            emailQueue.Enqueue(EmailTemplates.EduWelcome(user.EmailAddress, user.FullName, role, tutorNeedsReview, EduBase(), emailOptions));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Edu welcome email for user {UserId} could not be queued.", user.Id);
+        }
     }
 
     internal string EduBase()

@@ -1,5 +1,6 @@
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -44,7 +45,11 @@ public sealed partial class EduService
         t.Qualifications = Clip(r.Qualifications, 2000);
         t.SubjectIdsJson = Write(subjects);
         t.Country = country;
+        var firstTime = ctx.Tutor is null;
         await unitOfWork.SaveChangesAsync(ct);
+        // Students and parents got theirs when they set up; a tutor-only account gets one now.
+        if (firstTime && ctx.Profile is null)
+            QueueWelcome(ctx.User, EmailTemplates.EduWelcomeRole.Tutor, t.Status != EduTutorStatus.Approved);
         return Ok(new { t.Status }, t.Status == EduTutorStatus.Approved ? "You're set up as a tutor" : "Thanks. AutVent will review your application.");
     }
 
