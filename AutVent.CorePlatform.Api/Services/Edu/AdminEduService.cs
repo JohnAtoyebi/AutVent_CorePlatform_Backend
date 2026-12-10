@@ -246,7 +246,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
 
     // ---------------------------------------------------------------- questions
 
-    public async Task<ApiResponse<object>> QuestionsAsync(string? status, long? subjectId, string? search, bool includeCourse, int page, int pageSize, CancellationToken ct)
+    public async Task<ApiResponse<object>> QuestionsAsync(string? status, long? subjectId, long? courseId, string? search, bool includeCourse, int page, int pageSize, CancellationToken ct)
     {
         page = Math.Clamp(page, 1, 1_000_000);
         pageSize = pageSize <= 0 ? 300 : Math.Min(pageSize, 300); // 300 is what callers that send no page always got
@@ -258,8 +258,8 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             q = q.Where(x => open.Any(o => o.QuestionId == x.Id));
             status = null;
         }
-        else if (!includeCourse) q = q.Where(x => x.CourseId == null);
-        var (rows, ids, total) = await edu.ListQuestionsAsync(q, status, subjectId, null, search, (page - 1) * pageSize, pageSize, ct);
+        else if (!includeCourse && courseId is null) q = q.Where(x => x.CourseId == null);
+        var (rows, ids, total) = await edu.ListQuestionsAsync(q, status, subjectId, courseId, search, (page - 1) * pageSize, pageSize, ct);
         var reports = await open.Where(x => ids.Contains(x.QuestionId)).OrderByDescending(x => x.Id)
             .Select(x => new { x.Id, x.QuestionId, x.UserName, x.Reason, x.Note, x.DateCreated }).Take(500).ToListAsync(ct);
         return Ok(new { questions = rows, total, page, pageSize, reports });
