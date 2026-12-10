@@ -72,11 +72,12 @@ public sealed partial class EduService
     {
         var (ctx, err) = await OpenTutorAsync(userId, ct);
         if (err is not null) return err;
-        var questions = await unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && !x.IsDeleted)
+        // An AutVent admin can also be a tutor on the same account: what they added from the admin is the bank's, not theirs as a tutor.
+        var questions = await unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted)
             .GroupBy(x => x.Status).Select(g => new { status = g.Key, n = g.Count() }).ToDictionaryAsync(x => x.status, x => x.n, ct);
         var courseIds = await unitOfWork.Query<EduCourse>().Where(x => x.TutorUserId == userId && !x.IsDeleted).Select(x => x.Id).ToListAsync(ct);
         var students = await unitOfWork.Query<EduEnrollment>().Where(x => courseIds.Contains(x.CourseId) && !x.IsDeleted).Select(x => x.UserId).Distinct().CountAsync(ct);
-        var served = await unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && !x.IsDeleted).SumAsync(x => x.TimesServed, ct);
+        var served = await unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted).SumAsync(x => x.TimesServed, ct);
         return Ok(new
         {
             tutor = new { ctx!.Tutor!.DisplayName, ctx.Tutor.Status, subjectIds = Read<List<long>>(ctx.Tutor.SubjectIdsJson) ?? [] },
@@ -100,7 +101,7 @@ public sealed partial class EduService
     {
         var (_, err) = await OpenTutorAsync(userId, ct);
         if (err is not null) return err;
-        var q = unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && !x.IsDeleted);
+        var q = unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted);
         return Ok(new { questions = (await ListQuestionsAsync(q, status, subjectId, courseId, null, 0, 500, ct)).Rows });
     }
 
@@ -139,7 +140,7 @@ public sealed partial class EduService
         EduQuestion? existing = null;
         if (id is { } qid)
         {
-            existing = await unitOfWork.Query<EduQuestion>().FirstOrDefaultAsync(x => x.Id == qid && x.AuthorUserId == userId && !x.IsDeleted, ct);
+            existing = await unitOfWork.Query<EduQuestion>().FirstOrDefaultAsync(x => x.Id == qid && x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted, ct);
             if (existing is null) return NotFound("Question");
         }
         if (r.CourseId is { } cid && !await unitOfWork.Query<EduCourse>().AnyAsync(x => x.Id == cid && x.TutorUserId == userId && !x.IsDeleted, ct))
@@ -158,7 +159,7 @@ public sealed partial class EduService
     {
         var (_, err) = await OpenTutorAsync(userId, ct);
         if (err is not null) return err;
-        var q = await unitOfWork.Query<EduQuestion>().FirstOrDefaultAsync(x => x.Id == id && x.AuthorUserId == userId && !x.IsDeleted, ct);
+        var q = await unitOfWork.Query<EduQuestion>().FirstOrDefaultAsync(x => x.Id == id && x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted, ct);
         if (q is null) return NotFound("Question");
         q.IsDeleted = true;
         q.IsActive = false;
