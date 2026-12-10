@@ -25,7 +25,10 @@ public sealed class ApplyEduTutorRequest
 public sealed class StartEduPracticeRequest
 {
     public long SubjectId { get; init; }
+    /// <summary>Several subjects mixed together. When empty, SubjectId is used.</summary>
+    public List<long>? SubjectIds { get; init; }
     public long? ExamId { get; init; }
+    /// <summary>Only with one subject.</summary>
     public long? TopicId { get; init; }
     public int Count { get; init; } = 20;
     /// <summary>0 = untimed.</summary>
@@ -44,6 +47,16 @@ public sealed class SaveEduAnswersRequest
     public Dictionary<int, int> Answers { get; init; } = [];
     /// <summary>Item index → what the student typed, for questions without options. Blank clears it.</summary>
     public Dictionary<int, string?>? Typed { get; init; }
+    /// <summary>Every item flagged to come back to. Null leaves the saved flags alone.</summary>
+    public List<int>? Flagged { get; init; }
+}
+
+public sealed class ReportEduQuestionRequest
+{
+    public int Index { get; init; }
+    /// <summary>WrongAnswer, Unclear, Mistake or Other.</summary>
+    public string? Reason { get; init; }
+    public string? Note { get; init; }
 }
 
 public sealed class CheckEduAnswerRequest

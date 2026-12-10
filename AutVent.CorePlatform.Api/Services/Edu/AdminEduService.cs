@@ -49,6 +49,9 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                 {
                     approved = questions.GetValueOrDefault(EduQuestionStatus.Approved), pending = questions.GetValueOrDefault(EduQuestionStatus.Pending),
                     rejected = questions.GetValueOrDefault(EduQuestionStatus.Rejected),
+                    reported = await unitOfWork.Query<EduQuestionReport>().Where(x => !x.IsDeleted && x.ResolvedAtUtc == null)
+                        .Where(x => unitOfWork.Query<EduQuestion>().Any(q => q.Id == x.QuestionId && !q.IsDeleted))
+                        .Select(x => x.QuestionId).Distinct().CountAsync(ct),
                 },
                 courseQuestions = await unitOfWork.Query<EduQuestion>().CountAsync(x => !x.IsDeleted && x.CourseId != null, ct),
                 sittings = await sessions.CountAsync(ct),
@@ -243,12 +246,23 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
 
     // ---------------------------------------------------------------- questions
 
-    public async Task<ApiResponse<object>> QuestionsAsync(string? status, long? subjectId, string? search, bool includeCourse, CancellationToken ct)
+    public async Task<ApiResponse<object>> QuestionsAsync(string? status, long? subjectId, string? search, bool includeCourse, int page, int pageSize, CancellationToken ct)
     {
+        page = Math.Clamp(page, 1, 1_000_000);
+        pageSize = pageSize <= 0 ? 300 : Math.Min(pageSize, 300); // 300 is what callers that send no page always got
         var q = unitOfWork.Query<EduQuestion>().Where(x => !x.IsDeleted);
-        if (!includeCourse) q = q.Where(x => x.CourseId == null);
-        var rows = await edu.ListQuestionsAsync(q, status, subjectId, null, search, 300, ct);
-        return Ok(new { questions = rows });
+        var open = unitOfWork.Query<EduQuestionReport>().Where(x => !x.IsDeleted && x.ResolvedAtUtc == null);
+        if (status == "Reported")
+        {
+            // Students can report a course question too, so these show whether or not course questions are included.
+            q = q.Where(x => open.Any(o => o.QuestionId == x.Id));
+            status = null;
+        }
+        else if (!includeCourse) q = q.Where(x => x.CourseId == null);
+        var (rows, ids, total) = await edu.ListQuestionsAsync(q, status, subjectId, null, search, (page - 1) * pageSize, pageSize, ct);
+        var reports = await open.Where(x => ids.Contains(x.QuestionId)).OrderByDescending(x => x.Id)
+            .Select(x => new { x.Id, x.QuestionId, x.UserName, x.Reason, x.Note, x.DateCreated }).Take(500).ToListAsync(ct);
+        return Ok(new { questions = rows, total, page, pageSize, reports });
     }
 
     public async Task<ApiResponse<object>> SaveQuestionAsync(long adminId, long? id, SaveEduQuestionRequest r, CancellationToken ct)
@@ -289,14 +303,26 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
     public async Task<ApiResponse<object>> DecideQuestionsAsync(long adminId, EduBulkDecisionRequest r, CancellationToken ct)
     {
         var decision = (r.Decision ?? "").Trim().ToLowerInvariant();
-        if (decision is not ("approve" or "reject" or "delete")) return Bad("Choose approve, reject or delete");
+        if (decision is not ("approve" or "reject" or "delete" or "resolve")) return Bad("Choose approve, reject, delete or resolve");
         if (decision == "reject" && string.IsNullOrWhiteSpace(r.Note)) return Bad("Say why, so the tutor can fix it");
         var ids = r.Ids.Distinct().Take(500).ToList();
         var questions = await unitOfWork.Query<EduQuestion>().Where(x => ids.Contains(x.Id) && !x.IsDeleted).ToListAsync(ct);
         if (questions.Count == 0) return NotFound("Questions");
         var admin = await AdminAsync(adminId, ct);
         var now = DateTime.UtcNow;
-        foreach (var q in questions)
+        // Deleting or sending back a question deals with what students reported about it.
+        if (decision is "resolve" or "delete" or "reject")
+        {
+            var reports = await unitOfWork.Query<EduQuestionReport>().Where(x => ids.Contains(x.QuestionId) && x.ResolvedAtUtc == null && !x.IsDeleted).ToListAsync(ct);
+            foreach (var report in reports)
+            {
+                report.ResolvedAtUtc = now;
+                report.ResolvedByName = Clip(admin.FullName, 200);
+                report.DateUpdated = now;
+                unitOfWork.Update(report);
+            }
+        }
+        foreach (var q in decision == "resolve" ? [] : questions)
         {
             if (decision == "delete")
             {
@@ -315,7 +341,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             unitOfWork.Update(q);
         }
         await unitOfWork.SaveChangesAsync(ct);
-        var verb = decision switch { "approve" => "approved", "reject" => "rejected", _ => "deleted" };
+        var verb = decision switch { "approve" => "approved", "reject" => "rejected", "resolve" => "marked as checked", _ => "deleted" };
         return Ok(new { count = questions.Count }, $"{questions.Count} question{(questions.Count == 1 ? "" : "s")} {verb}");
     }
 
@@ -367,6 +393,10 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             .GroupBy(x => x.UserId).Select(g => new { g.Key, n = g.Count(), score = g.Sum(x => x.Score), total = g.Sum(x => x.QuestionCount), last = g.Max(x => x.SubmittedAtUtc) })
             .ToDictionaryAsync(x => x.Key, ct);
         var tutors = await unitOfWork.Query<EduTutor>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted).ToDictionaryAsync(x => x.UserId, x => x.Status, ct);
+        var children = (await unitOfWork.Query<EduParentLink>().Where(x => ids.Contains(x.ParentUserId) && !x.IsDeleted)
+                .Join(unitOfWork.Query<User>(), l => l.StudentUserId, u => u.Id, (l, u) => new { l.ParentUserId, userId = u.Id, name = u.FullName })
+                .OrderBy(x => x.name).ToListAsync(ct))
+            .ToLookup(x => x.ParentUserId, x => new { x.userId, x.name });
         var now = DateTime.UtcNow;
         return Ok(new
         {
@@ -380,6 +410,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                     plan = x.p.PlanCode != null && x.p.PlanExpiresAtUtc > now ? x.p.PlanCode : null, x.p.PlanExpiresAtUtc,
                     x.p.IsSuspended, x.p.SuspendedReason, joined = x.p.DateCreated,
                     sittings = st?.n ?? 0, percent = st is null || st.total == 0 ? 0 : (int)Math.Round(100.0 * st.score / st.total), lastActive = st?.last,
+                    children = children[x.p.UserId].ToList(),
                 };
             }).ToList(),
         });

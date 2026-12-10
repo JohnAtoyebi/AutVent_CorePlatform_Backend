@@ -105,6 +105,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<EduParentLink> EduParentLinks => Set<EduParentLink>();
     public DbSet<EduPayment> EduPayments => Set<EduPayment>();
     public DbSet<EduSeen> EduSeenRecords => Set<EduSeen>();
+    public DbSet<EduQuestionReport> EduQuestionReports => Set<EduQuestionReport>();
     public DbSet<StaffPermissionRestriction> StaffPermissionRestrictions => Set<StaffPermissionRestriction>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
     public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();

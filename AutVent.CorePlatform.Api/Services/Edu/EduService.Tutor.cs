@@ -101,10 +101,10 @@ public sealed partial class EduService
         var (_, err) = await OpenTutorAsync(userId, ct);
         if (err is not null) return err;
         var q = unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && !x.IsDeleted);
-        return Ok(new { questions = await ListQuestionsAsync(q, status, subjectId, courseId, null, 500, ct) });
+        return Ok(new { questions = (await ListQuestionsAsync(q, status, subjectId, courseId, null, 0, 500, ct)).Rows });
     }
 
-    internal async Task<List<object>> ListQuestionsAsync(IQueryable<EduQuestion> q, string? status, long? subjectId, long? courseId, string? search, int take, CancellationToken ct)
+    internal async Task<(List<object> Rows, List<long> Ids, int Total)> ListQuestionsAsync(IQueryable<EduQuestion> q, string? status, long? subjectId, long? courseId, string? search, int skip, int take, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(status)) q = q.Where(x => x.Status == status);
         if (subjectId is { } s) q = q.Where(x => x.SubjectId == s);
@@ -114,12 +114,13 @@ public sealed partial class EduService
             var term = search.Trim().ToLower();
             q = q.Where(x => x.Text.ToLower().Contains(term) || x.AuthorName.ToLower().Contains(term));
         }
-        var rows = await q.OrderByDescending(x => x.Id).Take(take).ToListAsync(ct);
+        var total = await q.CountAsync(ct);
+        var rows = await q.OrderByDescending(x => x.Id).Skip(skip).Take(take).ToListAsync(ct);
         var subjectNames = await unitOfWork.Query<EduSubject>().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var topicIds = rows.Where(x => x.TopicId != null).Select(x => x.TopicId!.Value).Distinct().ToList();
         var topics = await unitOfWork.Query<EduTopic>().Where(x => topicIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var examCodes = await unitOfWork.Query<EduExam>().ToDictionaryAsync(x => x.Id, x => x.Code, ct);
-        return rows.Select(x => (object)new
+        return (rows.Select(x => (object)new
         {
             x.Id, x.SubjectId, subject = subjectNames.GetValueOrDefault(x.SubjectId), x.TopicId,
             topic = x.TopicId is { } t ? topics.GetValueOrDefault(t) : null,
@@ -127,7 +128,7 @@ public sealed partial class EduService
             x.Text, x.Kind, accepted = Read<List<string>>(x.AcceptedJson) ?? [], x.MatchCase,
             options = Read<List<string>>(x.OptionsJson) ?? [], x.AnswerIndex, x.Explanation, x.Difficulty, x.Year,
             x.AuthorName, x.AuthorKind, x.CourseId, x.Status, x.ReviewNote, x.TimesServed, x.TimesCorrect, x.DateCreated,
-        }).ToList();
+        }).ToList(), rows.Select(x => x.Id).ToList(), total);
     }
 
     public async Task<ApiResponse<object>> TutorSaveQuestionAsync(long userId, long? id, SaveEduQuestionRequest r, CancellationToken ct)
@@ -187,6 +188,13 @@ public sealed partial class EduService
         var exams = await unitOfWork.Query<EduExam>().Where(x => !x.IsDeleted).ToListAsync(ct);
         var errors = new List<object>();
         var created = 0;
+        // Uploading a file twice would fill the bank with copies, so a question that's already there is skipped.
+        // One that was sent back doesn't count: the tutor may be putting it up again.
+        var texts = r.Rows.Select(x => Clip(x.Question, 4000)).OfType<string>().Distinct().ToList();
+        var have = (await unitOfWork.Query<EduQuestion>()
+                .Where(x => !x.IsDeleted && x.Status != EduQuestionStatus.Rejected && x.CourseId == r.CourseId && texts.Contains(x.Text))
+                .Select(x => new { x.SubjectId, x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson }).ToListAsync(ct))
+            .Select(x => (x.SubjectId, SameAs(x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson))).ToHashSet();
         for (var i = 0; i < r.Rows.Count; i++)
         {
             var row = r.Rows[i];
@@ -222,7 +230,12 @@ public sealed partial class EduService
                 AnswerIndex = typed ? 0 : answerIndex, Explanation = row.Explanation, Difficulty = row.Difficulty, Year = row.Year, CourseId = r.CourseId,
             }, author, kind, ct);
             if (error is not null) { errors.Add(new { row = i + 1, message = error }); continue; }
-            question!.Status = status;
+            if (!have.Add((question!.SubjectId, SameAs(question.Text, question.Kind, question.OptionsJson, question.AnswerIndex, question.AcceptedJson))))
+            {
+                errors.Add(new { row = i + 1, message = "Already in the bank, so it was skipped" });
+                continue;
+            }
+            question.Status = status;
             if (status == EduQuestionStatus.Approved && kind == "Admin") { question.ReviewedByName = author.FullName; question.ReviewedAtUtc = DateTime.UtcNow; }
             await unitOfWork.CreateAsync(question, ct);
             created++;
