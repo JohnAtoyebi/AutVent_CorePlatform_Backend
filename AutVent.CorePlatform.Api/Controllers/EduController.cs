@@ -64,6 +64,7 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpPost("tutor/questions")] public async Task<IActionResult> AddQuestion([FromBody] SaveEduQuestionRequest r, CancellationToken ct) => R(await edu.TutorSaveQuestionAsync(CurrentUserId, null, r, ct));
     [HttpPut("tutor/questions/{id:long}")] public async Task<IActionResult> EditQuestion(long id, [FromBody] SaveEduQuestionRequest r, CancellationToken ct) => R(await edu.TutorSaveQuestionAsync(CurrentUserId, id, r, ct));
     [HttpDelete("tutor/questions/{id:long}")] public async Task<IActionResult> DeleteQuestion(long id, CancellationToken ct) => R(await edu.TutorDeleteQuestionAsync(CurrentUserId, id, ct));
+    [HttpPost("tutor/questions/image"), RequestSizeLimit(1024 * 1024)] public async Task<IActionResult> UploadImage([FromBody] UploadEduImageRequest r, CancellationToken ct) => R(await edu.TutorUploadImageAsync(CurrentUserId, r, ct));
     [HttpPost("tutor/questions/bulk")] public async Task<IActionResult> Bulk([FromBody] BulkEduQuestionsRequest r, CancellationToken ct) => R(await edu.TutorBulkAsync(CurrentUserId, r, ct));
     [HttpGet("tutor/courses")] public async Task<IActionResult> TutorCourses(CancellationToken ct) => R(await edu.TutorCoursesAsync(CurrentUserId, ct));
     [HttpPost("tutor/courses")] public async Task<IActionResult> AddCourse([FromBody] SaveEduCourseRequest r, CancellationToken ct) => R(await edu.TutorSaveCourseAsync(CurrentUserId, null, r, ct));
@@ -102,6 +103,7 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpGet("questions")] public async Task<IActionResult> Questions([FromQuery] string? status, [FromQuery] long? subjectId, [FromQuery] long? courseId, [FromQuery] string? search, [FromQuery] bool includeCourse, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.QuestionsAsync(status, subjectId, courseId, search, includeCourse, page, pageSize, ct));
     [HttpPost("questions")] public async Task<IActionResult> AddQuestion([FromBody] SaveEduQuestionRequest r, CancellationToken ct) => R(await admin.SaveQuestionAsync(CurrentUserId, null, r, ct));
     [HttpPut("questions/{id:long}")] public async Task<IActionResult> EditQuestion(long id, [FromBody] SaveEduQuestionRequest r, CancellationToken ct) => R(await admin.SaveQuestionAsync(CurrentUserId, id, r, ct));
+    [HttpPost("questions/image"), RequestSizeLimit(1024 * 1024)] public async Task<IActionResult> UploadImage([FromBody] UploadEduImageRequest r, CancellationToken ct) => R(await admin.UploadImageAsync(r, ct));
     [HttpPost("questions/bulk")] public async Task<IActionResult> Bulk([FromBody] BulkEduQuestionsRequest r, CancellationToken ct) => R(await admin.BulkAsync(CurrentUserId, r, ct));
     [HttpPost("questions/decide")] public async Task<IActionResult> Decide([FromBody] EduBulkDecisionRequest r, CancellationToken ct) => R(await admin.DecideQuestionsAsync(CurrentUserId, r, ct));
 

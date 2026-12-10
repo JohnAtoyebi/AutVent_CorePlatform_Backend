@@ -188,8 +188,13 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var countries = await q.GroupBy(x => x.Country).Select(g => new { code = g.Key, count = g.Count() }).OrderByDescending(x => x.count).ToListAsync(ct);
         if (EduService.CountryCode(country) is { } cc) q = q.Where(x => x.Country == cc);
         if (!string.IsNullOrWhiteSpace(status)) q = q.Where(x => x.Status == status);
-        var rows = await q.Join(unitOfWork.Query<User>(), t => t.UserId, u => u.Id, (t, u) => new { t, u.EmailAddress, u.FullName })
-            .Where(x => string.IsNullOrWhiteSpace(search) || x.t.DisplayName.ToLower().Contains(search.ToLower()) || x.EmailAddress.ToLower().Contains(search.ToLower()))
+        // A search made only of phone characters also looks at phone numbers, however it's typed (0803…, +234 803…).
+        var phone = search is not null && search.All(c => char.IsDigit(c) || " +-()".Contains(c)) ? string.Concat(search.Where(char.IsDigit)).TrimStart('0') : "";
+        if (phone.StartsWith("234")) phone = phone[3..].TrimStart('0');
+        var byPhone = phone.Length >= 4;
+        var rows = await q.Join(unitOfWork.Query<User>(), t => t.UserId, u => u.Id, (t, u) => new { t, u.EmailAddress, u.FullName, u.PhoneNumber })
+            .Where(x => string.IsNullOrWhiteSpace(search) || x.t.DisplayName.ToLower().Contains(search.ToLower()) || x.EmailAddress.ToLower().Contains(search.ToLower())
+                || (byPhone && x.PhoneNumber.Contains(phone)))
             .OrderBy(x => x.t.Status == EduTutorStatus.Applied ? 0 : 1).ThenByDescending(x => x.t.Id).Take(300).ToListAsync(ct);
         var ids = rows.Select(x => x.t.UserId).ToList();
         var questions = await unitOfWork.Query<EduQuestion>().Where(x => ids.Contains(x.AuthorUserId) && x.AuthorKind == "Tutor" && !x.IsDeleted)
@@ -203,7 +208,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             countries,
             tutors = rows.Select(x => new
             {
-                x.t.Id, x.t.UserId, x.t.DisplayName, accountName = x.FullName, email = x.EmailAddress, x.t.Bio, x.t.Qualifications, x.t.Status, x.t.Country,
+                x.t.Id, x.t.UserId, x.t.DisplayName, accountName = x.FullName, email = x.EmailAddress, phone = string.IsNullOrWhiteSpace(x.PhoneNumber) ? null : x.PhoneNumber, x.t.Bio, x.t.Qualifications, x.t.Status, x.t.Country,
                 x.t.ReviewNote, x.t.ApprovedAtUtc, applied = x.t.DateCreated,
                 subjects = (Read<List<long>>(x.t.SubjectIdsJson) ?? []).Select(id => subjectNames.GetValueOrDefault(id)).Where(n => n != null).ToList(),
                 questions = questions.TryGetValue(x.t.UserId, out var qn) ? qn.n : 0,
@@ -279,7 +284,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         {
             SubjectId = r.SubjectId, TopicId = r.TopicId, TopicName = r.TopicName, ExamIds = r.ExamIds, Text = r.Text, Options = r.Options,
             Kind = r.Kind, Accepted = r.Accepted, MatchCase = r.MatchCase,
-            AnswerIndex = r.AnswerIndex, Explanation = r.Explanation, Difficulty = r.Difficulty, Year = r.Year, CourseId = existing?.CourseId,
+            AnswerIndex = r.AnswerIndex, Explanation = r.Explanation, ImageUrl = r.ImageUrl, Difficulty = r.Difficulty, Year = r.Year, CourseId = existing?.CourseId,
         }, admin, "Admin", ct);
         if (error is not null) return Bad(error);
         if (existing is null)
@@ -293,6 +298,8 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         await unitOfWork.SaveChangesAsync(ct);
         return Ok(new { question!.Id }, "Question saved");
     }
+
+    public Task<ApiResponse<object>> UploadImageAsync(UploadEduImageRequest r, CancellationToken ct) => edu.UploadImageAsync(r, ct);
 
     public async Task<ApiResponse<object>> BulkAsync(long adminId, BulkEduQuestionsRequest r, CancellationToken ct)
     {
