@@ -31,6 +31,7 @@ internal static class EduModelConfiguration
             e.Property(x => x.Kind).HasMaxLength(10).HasDefaultValue(EduQuestionKind.Choice);
             e.Property(x => x.AcceptedJson).HasDefaultValue("[]");
             e.Property(x => x.Text).HasMaxLength(4000).IsRequired();
+            e.Property(x => x.ImageUrl).HasMaxLength(500);
             e.Property(x => x.Explanation).HasMaxLength(4000);
             e.Property(x => x.Difficulty).HasMaxLength(10);
             e.Property(x => x.AuthorName).HasMaxLength(200);

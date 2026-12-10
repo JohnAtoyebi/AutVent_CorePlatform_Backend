@@ -178,10 +178,11 @@ public sealed partial class EduService
     }
 
     /// <summary>What makes two questions the same question: the words, the options in any order, and the right answer.</summary>
-    internal static string SameAs(string text, string kind, string optionsJson, int answerIndex, string acceptedJson)
+    internal static string SameAs(string text, string kind, string optionsJson, int answerIndex, string acceptedJson, string? imageUrl)
     {
         var options = Read<List<string>>(optionsJson) ?? [];
-        return string.Join('\u001f', [Squash(text), kind, options.ElementAtOrDefault(answerIndex) ?? "", .. options.Order(StringComparer.Ordinal), .. (Read<List<string>>(acceptedJson) ?? []).Order(StringComparer.Ordinal)]);
+        // Two diagrams can share one wording ("What is part X?"), so the picture counts too.
+        return string.Join('\u001f', [Squash(text), imageUrl ?? "", kind, options.ElementAtOrDefault(answerIndex) ?? "", .. options.Order(StringComparer.Ordinal), .. (Read<List<string>>(acceptedJson) ?? []).Order(StringComparer.Ordinal)]);
     }
 
     private static string Squash(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -204,20 +205,20 @@ public sealed partial class EduService
         var seen = unitOfWork.Query<EduSeen>().Where(s => s.UserId == userId);
         // More than needed, so copies can be dropped and still leave enough.
         var rows = await q
-            .Select(x => new { x.Id, x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, last = seen.Where(s => s.QuestionId == x.Id).Select(s => (DateTime?)s.SeenAtUtc).FirstOrDefault() })
+            .Select(x => new { x.Id, x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, x.ImageUrl, last = seen.Where(s => s.QuestionId == x.Id).Select(s => (DateTime?)s.SeenAtUtc).FirstOrDefault() })
             .OrderBy(x => x.last == null ? 0 : 1).ThenBy(x => x.last).ThenBy(x => EF.Functions.Random())
             .Take(count * 3 + 20).ToListAsync(ct);
 
         // A copy of something they've seen isn't new to them, whichever copy they saw.
         var texts = rows.Where(x => x.last == null).Select(x => x.Text).Distinct().ToList();
         var seenCopies = await unitOfWork.Query<EduQuestion>().Where(x => x.SubjectId == subjectId && texts.Contains(x.Text))
-            .Join(seen, x => x.Id, s => s.QuestionId, (x, s) => new { x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, s.SeenAtUtc })
+            .Join(seen, x => x.Id, s => s.QuestionId, (x, s) => new { x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, x.ImageUrl, s.SeenAtUtc })
             .ToListAsync(ct);
-        var lastSeen = seenCopies.GroupBy(x => SameAs(x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson))
+        var lastSeen = seenCopies.GroupBy(x => SameAs(x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, x.ImageUrl))
             .ToDictionary(g => g.Key, g => g.Max(x => x.SeenAtUtc));
 
         return rows
-            .Select(x => new { x.Id, x.last, same = SameAs(x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson) })
+            .Select(x => new { x.Id, x.last, same = SameAs(x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, x.ImageUrl) })
             .GroupBy(x => x.same)
             .Select(g => new
             {
@@ -490,6 +491,7 @@ public sealed partial class EduService
                 subject = q is null ? null : subjectNames.GetValueOrDefault(q.SubjectId),
                 topic = q?.TopicId is { } t ? topics.GetValueOrDefault(t) : null,
                 text = q?.Text ?? "(This question was removed.)",
+                imageUrl = q?.ImageUrl,
                 options = item.O.Select(o => options.ElementAtOrDefault(o) ?? "").ToList(),
                 kind = isTyped ? EduQuestionKind.Typed : EduQuestionKind.Choice,
                 chosen,

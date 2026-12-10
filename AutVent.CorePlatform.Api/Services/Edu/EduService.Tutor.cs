@@ -128,7 +128,7 @@ public sealed partial class EduService
             x.Id, x.SubjectId, subject = subjectNames.GetValueOrDefault(x.SubjectId), x.TopicId,
             topic = x.TopicId is { } t ? topics.GetValueOrDefault(t) : null,
             examIds = ParseTags(x.ExamTags), exams = ParseTags(x.ExamTags).Select(id => examCodes.GetValueOrDefault(id)).Where(c => c != null).ToList(),
-            x.Text, x.Kind, accepted = Read<List<string>>(x.AcceptedJson) ?? [], x.MatchCase,
+            x.Text, x.ImageUrl, x.Kind, accepted = Read<List<string>>(x.AcceptedJson) ?? [], x.MatchCase,
             options = Read<List<string>>(x.OptionsJson) ?? [], x.AnswerIndex, x.Explanation, x.Difficulty, x.Year,
             x.AuthorName, x.AuthorKind, x.CourseId, course = x.CourseId is { } cid ? courseTitles.GetValueOrDefault(cid) : null, x.Status, x.ReviewNote, x.TimesServed, x.TimesCorrect, x.DateCreated,
         }).ToList(), rows.Select(x => x.Id).ToList(), total);
@@ -196,8 +196,8 @@ public sealed partial class EduService
         var texts = r.Rows.Select(x => Clip(x.Question, 4000)).OfType<string>().Distinct().ToList();
         var have = (await unitOfWork.Query<EduQuestion>()
                 .Where(x => !x.IsDeleted && x.Status != EduQuestionStatus.Rejected && x.CourseId == r.CourseId && texts.Contains(x.Text))
-                .Select(x => new { x.SubjectId, x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson }).ToListAsync(ct))
-            .Select(x => (x.SubjectId, SameAs(x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson))).ToHashSet();
+                .Select(x => new { x.SubjectId, x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, x.ImageUrl }).ToListAsync(ct))
+            .Select(x => (x.SubjectId, SameAs(x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, x.ImageUrl))).ToHashSet();
         for (var i = 0; i < r.Rows.Count; i++)
         {
             var row = r.Rows[i];
@@ -233,7 +233,7 @@ public sealed partial class EduService
                 AnswerIndex = typed ? 0 : answerIndex, Explanation = row.Explanation, Difficulty = row.Difficulty, Year = row.Year, CourseId = r.CourseId,
             }, author, kind, ct);
             if (error is not null) { errors.Add(new { row = i + 1, message = error }); continue; }
-            if (!have.Add((question!.SubjectId, SameAs(question.Text, question.Kind, question.OptionsJson, question.AnswerIndex, question.AcceptedJson))))
+            if (!have.Add((question!.SubjectId, SameAs(question.Text, question.Kind, question.OptionsJson, question.AnswerIndex, question.AcceptedJson, question.ImageUrl))))
             {
                 errors.Add(new { row = i + 1, message = "Already in the bank, so it was skipped" });
                 continue;
@@ -247,6 +247,44 @@ public sealed partial class EduService
         return Ok(new { created, failed = errors.Count, errors },
             created == 0 ? "No questions were added" : $"Added {created} question{(created == 1 ? "" : "s")}{(errors.Count > 0 ? $"; {errors.Count} row{(errors.Count == 1 ? "" : "s")} had problems" : "")}");
     }
+
+    public async Task<ApiResponse<object>> TutorUploadImageAsync(long userId, UploadEduImageRequest r, CancellationToken ct)
+    {
+        var (ctx, err) = await OpenTutorAsync(userId, ct);
+        if (err is not null) return err;
+        if (Feature(ctx!.Config.Features.TutorUploads, "Question uploads") is { } off) return off;
+        return await UploadImageAsync(r, ct);
+    }
+
+    /// <summary>Stores a diagram and returns its address, to save on a question.</summary>
+    internal async Task<ApiResponse<object>> UploadImageAsync(UploadEduImageRequest r, CancellationToken ct)
+    {
+        var data = r.Data ?? "";
+        if (data.Length > MaxImageBytes * 4 / 3 + 4) return Bad("That picture is too big. Use one under 600 KB.");
+        var bytes = new byte[data.Length];
+        if (data.Length == 0 || !Convert.TryFromBase64String(data, bytes, out var length)) return Bad("Choose a picture");
+        bytes = bytes[..length];
+        if (ImageExtension(bytes) is not { } extension) return Bad("Use a PNG, JPEG or WebP picture");
+        try
+        {
+            var saved = await images.UploadToFolderAsync(bytes, $"question.{extension}", "edu/questions", ct);
+            return Ok(new { url = saved.Url }, "Diagram uploaded");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Edu diagram upload failed");
+            return Fail(StatusCodes.Status502BadGateway, "We couldn't save the picture. Try again in a moment.", "UploadFailed");
+        }
+    }
+
+    private const int MaxImageBytes = 600 * 1024;
+
+    /// <summary>The type a picture really is, from its first bytes; null when it isn't one we show.</summary>
+    private static string? ImageExtension(ReadOnlySpan<byte> b) =>
+        b.StartsWith<byte>([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ? "png"
+        : b.StartsWith<byte>([0xFF, 0xD8, 0xFF]) ? "jpg"
+        : b.Length > 12 && b.StartsWith("RIFF"u8) && b[8..].StartsWith("WEBP"u8) ? "webp"
+        : null;
 
     /// <summary>Checks and fills a question from a request. Returns the reason when it's not valid.</summary>
     internal async Task<(EduQuestion? Question, string? Error)> BuildQuestionAsync(EduQuestion? q, SaveEduQuestionRequest r, User author, string kind, CancellationToken ct)
@@ -274,6 +312,9 @@ public sealed partial class EduService
             if (options.Distinct().Count() != options.Count) return (null, "Two options are the same");
             if (r.AnswerIndex < 0 || r.AnswerIndex >= options.Count) return (null, "Mark the right answer (A–" + (char)('A' + options.Count - 1) + ")");
         }
+        // Only pictures uploaded here: an outside address could change later, or track the students who open it.
+        var image = string.IsNullOrWhiteSpace(r.ImageUrl) ? null : r.ImageUrl.Trim();
+        if (image is not null && image != q?.ImageUrl && (image.Length > 500 || !images.IsOwnImage(image))) return (null, "Upload the diagram here instead of linking to it");
         if (!await unitOfWork.Query<EduSubject>().AnyAsync(x => x.Id == r.SubjectId && !x.IsDeleted, ct)) return (null, "Pick a subject");
         if (r.Year is { } y && (y < 1950 || y > DateTime.UtcNow.Year + 1)) return (null, "That year doesn't look right");
         var difficulty = (r.Difficulty ?? "").Trim().ToLowerInvariant() switch
@@ -309,6 +350,7 @@ public sealed partial class EduService
         q.TopicId = topicId;
         q.ExamTags = Tags(examIds);
         q.Text = text;
+        q.ImageUrl = image;
         q.OptionsJson = Write(options);
         q.AnswerIndex = typed ? 0 : r.AnswerIndex;
         q.Kind = typed ? EduQuestionKind.Typed : EduQuestionKind.Choice;

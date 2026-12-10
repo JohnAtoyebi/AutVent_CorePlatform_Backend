@@ -94,10 +94,18 @@ public sealed class SaveEduQuestionRequest
     /// <summary>Typed only: capitals must match.</summary>
     public bool MatchCase { get; init; }
     public string? Explanation { get; init; }
+    /// <summary>The address the diagram upload returned. Blank removes it.</summary>
+    public string? ImageUrl { get; init; }
     public string? Difficulty { get; init; }
     public int? Year { get; init; }
     /// <summary>Tutors only: keep the question inside one of their courses.</summary>
     public long? CourseId { get; init; }
+}
+
+/// <summary>A diagram for a question: a PNG, JPEG or WebP, base64.</summary>
+public sealed class UploadEduImageRequest
+{
+    public string? Data { get; init; }
 }
 
 /// <summary>

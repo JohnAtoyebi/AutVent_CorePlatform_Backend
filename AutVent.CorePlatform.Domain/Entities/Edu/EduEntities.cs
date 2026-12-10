@@ -57,7 +57,7 @@ public static class EduQuestionKind
     public const string Typed = "Typed";
 }
 
-/// <summary>One question in the bank (text only): pick an option, or type the answer. The kind never changes once saved.</summary>
+/// <summary>One question in the bank, with a diagram if it needs one: pick an option, or type the answer. The kind never changes once saved.</summary>
 public class EduQuestion : BaseEntity
 {
     public long SubjectId { get; set; }
@@ -65,6 +65,8 @@ public class EduQuestion : BaseEntity
     /// <summary>Exams the question suits, as "|1|3|". Empty means any exam.</summary>
     public string ExamTags { get; set; } = string.Empty;
     public string Text { get; set; } = string.Empty;
+    /// <summary>A diagram or graph shown under the question, uploaded through AutVent.</summary>
+    public string? ImageUrl { get; set; }
     /// <summary>Choice or Typed.</summary>
     public string Kind { get; set; } = EduQuestionKind.Choice;
     /// <summary>Typed only: every answer that counts as right, the main one first.</summary>
