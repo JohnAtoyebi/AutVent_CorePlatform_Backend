@@ -35,6 +35,7 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpGet("sessions/{id:long}")] public async Task<IActionResult> Session(long id, CancellationToken ct) => R(await edu.GetSessionAsync(CurrentUserId, id, ct));
     [HttpPut("sessions/{id:long}/answers")] public async Task<IActionResult> Answers(long id, [FromBody] SaveEduAnswersRequest r, CancellationToken ct) => R(await edu.SaveAnswersAsync(CurrentUserId, id, r, ct));
     [HttpPost("sessions/{id:long}/check")] public async Task<IActionResult> Check(long id, [FromBody] CheckEduAnswerRequest r, CancellationToken ct) => R(await edu.CheckAnswerAsync(CurrentUserId, id, r, ct));
+    [HttpPost("sessions/{id:long}/report")] public async Task<IActionResult> Report(long id, [FromBody] ReportEduQuestionRequest r, CancellationToken ct) => R(await edu.ReportQuestionAsync(CurrentUserId, id, r, ct));
     [HttpPost("sessions/{id:long}/submit")] public async Task<IActionResult> Submit(long id, [FromBody] SaveEduAnswersRequest r, CancellationToken ct) => R(await edu.SubmitAsync(CurrentUserId, id, r, ct));
 
     // parents
@@ -98,7 +99,7 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpGet("tutors")] public async Task<IActionResult> Tutors([FromQuery] string? status, [FromQuery] string? search, [FromQuery] string? country, CancellationToken ct) => R(await admin.TutorsAsync(status, search, country, ct));
     [HttpPost("tutors/{id:long}/decide")] public async Task<IActionResult> DecideTutor(long id, [FromBody] EduDecisionRequest r, CancellationToken ct) => R(await admin.DecideTutorAsync(id, r, ct));
 
-    [HttpGet("questions")] public async Task<IActionResult> Questions([FromQuery] string? status, [FromQuery] long? subjectId, [FromQuery] string? search, [FromQuery] bool includeCourse, CancellationToken ct) => R(await admin.QuestionsAsync(status, subjectId, search, includeCourse, ct));
+    [HttpGet("questions")] public async Task<IActionResult> Questions([FromQuery] string? status, [FromQuery] long? subjectId, [FromQuery] string? search, [FromQuery] bool includeCourse, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.QuestionsAsync(status, subjectId, search, includeCourse, page, pageSize, ct));
     [HttpPost("questions")] public async Task<IActionResult> AddQuestion([FromBody] SaveEduQuestionRequest r, CancellationToken ct) => R(await admin.SaveQuestionAsync(CurrentUserId, null, r, ct));
     [HttpPut("questions/{id:long}")] public async Task<IActionResult> EditQuestion(long id, [FromBody] SaveEduQuestionRequest r, CancellationToken ct) => R(await admin.SaveQuestionAsync(CurrentUserId, id, r, ct));
     [HttpPost("questions/bulk")] public async Task<IActionResult> Bulk([FromBody] BulkEduQuestionsRequest r, CancellationToken ct) => R(await admin.BulkAsync(CurrentUserId, r, ct));

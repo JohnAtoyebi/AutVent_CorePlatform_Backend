@@ -168,6 +168,8 @@ public class EduSession : BaseEntity
     public string TypedJson { get; set; } = "{}";
     /// <summary>Item indexes the student has already checked in practice (their answer is locked).</summary>
     public string CheckedJson { get; set; } = "[]";
+    /// <summary>Item indexes the student flagged to come back to.</summary>
+    public string FlaggedJson { get; set; } = "[]";
     public int QuestionCount { get; set; }
     public DateTime StartedAtUtc { get; set; }
     public DateTime? DeadlineUtc { get; set; }
@@ -186,6 +188,19 @@ public class EduSeen : BaseEntity
     public long UserId { get; set; }
     public long QuestionId { get; set; }
     public DateTime SeenAtUtc { get; set; }
+}
+
+/// <summary>A student saying something is wrong with a question. AutVent's admins see it until they close it.</summary>
+public class EduQuestionReport : BaseEntity
+{
+    public long QuestionId { get; set; }
+    public long UserId { get; set; }
+    public string UserName { get; set; } = string.Empty;
+    /// <summary>WrongAnswer, Unclear, Mistake or Other.</summary>
+    public string Reason { get; set; } = "Other";
+    public string? Note { get; set; }
+    public DateTime? ResolvedAtUtc { get; set; }
+    public string? ResolvedByName { get; set; }
 }
 
 /// <summary>A tutor's course: students join with a code and take the practice sets in it.</summary>

@@ -25,6 +25,8 @@ public sealed partial class EduService
     /// <summary>Seconds after the deadline we still accept answers (slow networks).</summary>
     private const int GraceSeconds = 30;
 
+    private const int MaxPracticeSubjects = 15;
+
     // ---------------------------------------------------------------- start
 
     public async Task<ApiResponse<object>> StartPracticeAsync(long userId, StartEduPracticeRequest r, CancellationToken ct)
@@ -35,8 +37,12 @@ public sealed partial class EduService
         if (Feature(cfg.Features.Practice, "Practice") is { } off) return off;
         var profile = await EnsureStudentAsync(ctx, ct);
 
-        var subject = await unitOfWork.Query<EduSubject>().FirstOrDefaultAsync(x => x.Id == r.SubjectId && !x.IsDeleted && x.IsActive, ct);
-        if (subject is null) return NotFound("Subject");
+        var wanted = (r.SubjectIds is { Count: > 0 } many ? many : [r.SubjectId]).Distinct().ToList();
+        if (wanted.Count > MaxPracticeSubjects) return Bad($"Pick at most {MaxPracticeSubjects} subjects at a time");
+        var found = await unitOfWork.Query<EduSubject>().Where(x => wanted.Contains(x.Id) && !x.IsDeleted && x.IsActive).ToListAsync(ct);
+        if (found.Count != wanted.Count) return NotFound("Subject");
+        var subjects = wanted.Select(id => found.First(s => s.Id == id)).ToList();
+        if (subjects.Count > 1 && r.TopicId is not null) return Bad("Pick one subject to practise a single topic");
         EduExam? exam = null;
         if (r.ExamId is { } examId)
         {
@@ -46,7 +52,7 @@ public sealed partial class EduService
         EduTopic? topic = null;
         if (r.TopicId is { } topicId)
         {
-            topic = await unitOfWork.Query<EduTopic>().FirstOrDefaultAsync(x => x.Id == topicId && x.SubjectId == subject.Id && !x.IsDeleted, ct);
+            topic = await unitOfWork.Query<EduTopic>().FirstOrDefaultAsync(x => x.Id == topicId && x.SubjectId == wanted[0] && !x.IsDeleted, ct);
             if (topic is null) return NotFound("Topic");
         }
 
@@ -62,12 +68,12 @@ public sealed partial class EduService
             count = Math.Min(count, left);
         }
 
-        var ids = await DrawAsync(userId, subject.Id, exam?.Id, topic?.Id, null, count, ct);
+        var ids = await DrawMixedAsync(userId, wanted, exam?.Id, topic?.Id, count, ct);
         if (ids.Count == 0) return Fail(StatusCodes.Status409Conflict, "There are no questions for this yet. Try another subject or topic.", "NoQuestions");
 
         var minutes = Math.Clamp(r.Minutes, 0, 300);
-        var title = $"{subject.Name}{(topic is null ? "" : $": {topic.Name}")}{(exam is null ? "" : $" ({exam.Code})")}";
-        var session = await CreateSessionAsync(userId, "Practice", title, exam?.Id, [subject.Id], null, null, ids, minutes, ct);
+        var title = $"{string.Join(", ", subjects.Select(s => s.Name))}{(topic is null ? "" : $": {topic.Name}")}{(exam is null ? "" : $" ({exam.Code})")}";
+        var session = await CreateSessionAsync(userId, "Practice", title, exam?.Id, wanted, null, null, ids, minutes, ct);
         return await SessionViewAsync(ctx, session, ct);
     }
 
@@ -144,7 +150,7 @@ public sealed partial class EduService
         return session;
     }
 
-    private static List<int> Shuffle(List<int> list)
+    private static List<T> Shuffle<T>(List<T> list)
     {
         for (var i = list.Count - 1; i > 0; i--)
         {
@@ -155,8 +161,34 @@ public sealed partial class EduService
     }
 
     /// <summary>
-    /// Questions the user hasn't seen come first, then the ones they saw longest ago, random within each,
-    /// so a big bank doesn't repeat from one day to the next.
+    /// Questions from several subjects, as even a split as their banks allow, then shuffled together.
+    /// </summary>
+    private async Task<List<long>> DrawMixedAsync(long userId, List<long> subjectIds, long? examId, long? topicId, int count, CancellationToken ct)
+    {
+        if (subjectIds.Count == 1) return await DrawAsync(userId, subjectIds[0], examId, topicId, null, count, ct);
+        var piles = new List<Queue<long>>();
+        foreach (var id in subjectIds) piles.Add(new Queue<long>(await DrawAsync(userId, id, examId, null, null, count, ct)));
+        // Dealt one from each in turn, in a random order, so a short bank's share goes to the others.
+        Shuffle(piles);
+        var ids = new List<long>();
+        while (ids.Count < count && piles.Any(p => p.Count > 0))
+            foreach (var pile in piles)
+                if (ids.Count < count && pile.TryDequeue(out var next)) ids.Add(next);
+        return Shuffle(ids);
+    }
+
+    /// <summary>What makes two questions the same question: the words, the options in any order, and the right answer.</summary>
+    internal static string SameAs(string text, string kind, string optionsJson, int answerIndex, string acceptedJson)
+    {
+        var options = Read<List<string>>(optionsJson) ?? [];
+        return string.Join('\u001f', [Squash(text), kind, options.ElementAtOrDefault(answerIndex) ?? "", .. options.Order(StringComparer.Ordinal), .. (Read<List<string>>(acceptedJson) ?? []).Order(StringComparer.Ordinal)]);
+    }
+
+    private static string Squash(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>
+    /// Questions the user hasn't seen come first, then the ones they saw longest ago, random within each, so a
+    /// question only comes back once the rest have been used. Copies of one question count as that question.
     /// </summary>
     internal async Task<List<long>> DrawAsync(long userId, long subjectId, long? examId, long? topicId, long? courseId, int count, CancellationToken ct)
     {
@@ -168,11 +200,32 @@ public sealed partial class EduService
             var tag = $"|{e}|";
             q = q.Where(x => x.ExamTags == "" || x.ExamTags.Contains(tag));
         }
+        count = Math.Max(1, count);
         var seen = unitOfWork.Query<EduSeen>().Where(s => s.UserId == userId);
-        return await q
-            .Select(x => new { x.Id, last = seen.Where(s => s.QuestionId == x.Id).Select(s => (DateTime?)s.SeenAtUtc).FirstOrDefault() })
+        // More than needed, so copies can be dropped and still leave enough.
+        var rows = await q
+            .Select(x => new { x.Id, x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, last = seen.Where(s => s.QuestionId == x.Id).Select(s => (DateTime?)s.SeenAtUtc).FirstOrDefault() })
             .OrderBy(x => x.last == null ? 0 : 1).ThenBy(x => x.last).ThenBy(x => EF.Functions.Random())
-            .Take(Math.Max(1, count)).Select(x => x.Id).ToListAsync(ct);
+            .Take(count * 3 + 20).ToListAsync(ct);
+
+        // A copy of something they've seen isn't new to them, whichever copy they saw.
+        var texts = rows.Where(x => x.last == null).Select(x => x.Text).Distinct().ToList();
+        var seenCopies = await unitOfWork.Query<EduQuestion>().Where(x => x.SubjectId == subjectId && texts.Contains(x.Text))
+            .Join(seen, x => x.Id, s => s.QuestionId, (x, s) => new { x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson, s.SeenAtUtc })
+            .ToListAsync(ct);
+        var lastSeen = seenCopies.GroupBy(x => SameAs(x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson))
+            .ToDictionary(g => g.Key, g => g.Max(x => x.SeenAtUtc));
+
+        return rows
+            .Select(x => new { x.Id, x.last, same = SameAs(x.Text, x.Kind, x.OptionsJson, x.AnswerIndex, x.AcceptedJson) })
+            .GroupBy(x => x.same)
+            .Select(g => new
+            {
+                g.First().Id,
+                last = g.Select(x => x.last).Append(lastSeen.TryGetValue(g.Key, out var at) ? at : (DateTime?)null).Max(),
+            })
+            .OrderBy(x => x.last ?? DateTime.MinValue) // keeps the random order within each time
+            .Take(count).Select(x => x.Id).ToList();
     }
 
     private async Task MarkSeenAsync(long userId, List<long> ids, CancellationToken ct)
@@ -213,6 +266,7 @@ public sealed partial class EduService
         var typed = MergeTyped(session, r.Typed);
         session.AnswersJson = Write(answers);
         session.TypedJson = Write(typed);
+        SaveFlags(session, r.Flagged);
         session.DateUpdated = DateTime.UtcNow;
         unitOfWork.Update(session);
         await unitOfWork.SaveChangesAsync(ct);
@@ -248,6 +302,52 @@ public sealed partial class EduService
             else typed.Remove(index);
         }
         return typed;
+    }
+
+    private static void SaveFlags(EduSession session, List<int>? flagged)
+    {
+        if (flagged is null) return;
+        session.FlaggedJson = Write(flagged.Where(i => i >= 0 && i < session.QuestionCount).Distinct().Order().ToList());
+    }
+
+    private static readonly string[] ReportReasons = ["WrongAnswer", "Unclear", "Mistake", "Other"];
+
+    /// <summary>The student says something is wrong with a question in one of their tests. One open report each per question.</summary>
+    public async Task<ApiResponse<object>> ReportQuestionAsync(long userId, long id, ReportEduQuestionRequest r, CancellationToken ct)
+    {
+        var (ctx, err) = await OpenAsync(userId, ct);
+        if (err is not null) return err;
+        var session = await unitOfWork.Query<EduSession>().FirstOrDefaultAsync(x => x.Id == id && x.UserId == userId && !x.IsDeleted, ct);
+        if (session is null) return NotFound("Session");
+        var items = Read<List<Item>>(session.ItemsJson) ?? [];
+        if (r.Index < 0 || r.Index >= items.Count) return Bad("No such question");
+        if (!ReportReasons.Contains(r.Reason)) return Bad("Say what's wrong with it");
+        var note = Clip(r.Note, 1000);
+        if (r.Reason == "Other" && note is null) return Bad("Tell us what's wrong");
+
+        var questionId = items[r.Index].Q;
+        var now = DateTime.UtcNow;
+        var open = await unitOfWork.Query<EduQuestionReport>()
+            .FirstOrDefaultAsync(x => x.QuestionId == questionId && x.UserId == userId && x.ResolvedAtUtc == null && !x.IsDeleted, ct);
+        if (open is null)
+        {
+            var today = await unitOfWork.Query<EduQuestionReport>().CountAsync(x => x.UserId == userId && x.DateCreated > now.AddDays(-1), ct);
+            if (today >= 50) return Fail(StatusCodes.Status429TooManyRequests, "You've reported a lot of questions today. Try again tomorrow.", "DailyLimit");
+            await unitOfWork.CreateAsync(new EduQuestionReport
+            {
+                QuestionId = questionId, UserId = userId, UserName = Clip(ctx!.User.FullName, 200) ?? "Student", Reason = r.Reason!, Note = note,
+                IsActive = true, CreatedBy = userId.ToString(), DateCreated = now,
+            }, ct);
+        }
+        else
+        {
+            open.Reason = r.Reason!;
+            open.Note = note;
+            open.DateUpdated = now;
+            unitOfWork.Update(open);
+        }
+        await unitOfWork.SaveChangesAsync(ct);
+        return Ok(new { reported = true }, "Thanks, we'll check this question");
     }
 
     private static bool IsRight(EduQuestion q, Item item, int? choice, string? typed) => q.Kind == EduQuestionKind.Typed
@@ -308,9 +408,13 @@ public sealed partial class EduService
         if (session is null) return NotFound("Session");
         if (session.Status == "InProgress")
         {
-            var late = session.DeadlineUtc is { } d && DateTime.UtcNow > d.AddSeconds(GraceSeconds);
-            // After the deadline only what was saved in time counts.
-            await FinishAsync(ctx!, session, late ? null : r, late, ct);
+            var now = DateTime.UtcNow;
+            var late = session.DeadlineUtc is { } d && now > d.AddSeconds(GraceSeconds);
+            // The clock sends it at zero, rounded to the second, so a hand-in right at the end is the clock's.
+            var ranOut = session.DeadlineUtc is { } end && now >= end.AddSeconds(-1);
+            SaveFlags(session, r.Flagged);
+            // After the grace period only what was saved in time counts.
+            await FinishAsync(ctx!, session, late ? null : r, ranOut, ct);
         }
         return await SessionViewAsync(ctx!, session, ct);
     }
@@ -364,6 +468,10 @@ public sealed partial class EduService
         var answers = Read<Dictionary<int, int>>(s.AnswersJson) ?? [];
         var typed = Read<Dictionary<int, string>>(s.TypedJson) ?? [];
         var locked = (Read<List<int>>(s.CheckedJson) ?? []).ToHashSet();
+        var flagged = (Read<List<int>>(s.FlaggedJson) ?? []).ToHashSet();
+        var reported = (await unitOfWork.Query<EduQuestionReport>()
+            .Where(x => x.UserId == s.UserId && ids.Contains(x.QuestionId) && x.ResolvedAtUtc == null && !x.IsDeleted)
+            .Select(x => x.QuestionId).ToListAsync(ct)).ToHashSet();
         var done = s.Status == "Submitted";
         var (_, limits) = PlanFor(ctx.Config, ctx.Profile);
         var explain = limits.Explanations || s.Mode == "Course";
@@ -392,6 +500,8 @@ public sealed partial class EduService
                 isCorrect = reveal ? q is not null && IsRight(q, item, chosen, typed.GetValueOrDefault(index)) : (bool?)null,
                 explanation = reveal && explain ? q?.Explanation : null,
                 year = q?.Year,
+                flagged = flagged.Contains(index),
+                reported = reported.Contains(item.Q),
             };
         }).ToList();
 

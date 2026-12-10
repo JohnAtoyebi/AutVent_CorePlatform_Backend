@@ -69,6 +69,7 @@ internal static class EduModelConfiguration
         b.Entity<EduSession>(e =>
         {
             e.Property(x => x.TypedJson).HasDefaultValue("{}");
+            e.Property(x => x.FlaggedJson).HasDefaultValue("[]");
             e.Property(x => x.Mode).HasMaxLength(20);
             e.Property(x => x.Title).HasMaxLength(300);
             e.Property(x => x.Status).HasMaxLength(20);
@@ -76,6 +77,15 @@ internal static class EduModelConfiguration
             e.HasIndex(x => x.PracticeSetId);
         });
         b.Entity<EduSeen>(e => e.HasIndex(x => new { x.UserId, x.QuestionId }).IsUnique());
+        b.Entity<EduQuestionReport>(e =>
+        {
+            e.Property(x => x.UserName).HasMaxLength(200);
+            e.Property(x => x.Reason).HasMaxLength(20);
+            e.Property(x => x.Note).HasMaxLength(1000);
+            e.Property(x => x.ResolvedByName).HasMaxLength(200);
+            e.HasIndex(x => new { x.QuestionId, x.ResolvedAtUtc });
+            e.HasIndex(x => x.UserId);
+        });
         b.Entity<EduCourse>(e =>
         {
             e.Property(x => x.Title).HasMaxLength(200).IsRequired();
