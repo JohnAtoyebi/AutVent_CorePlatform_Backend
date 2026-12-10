@@ -1,0 +1,285 @@
+namespace AutVent.CorePlatform.Domain.Entities;
+
+// AutVent Edu (edu.autvent.com): exam practice for students (WAEC, NECO, JAMB…), courses run by tutors,
+// certificates, and parents following their children's scores. Not tied to a workspace: every record
+// belongs to a user.
+
+/// <summary>An exam students prepare for (WAEC, NECO, JAMB UTME…).</summary>
+public class EduExam : BaseEntity
+{
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    /// <summary>Time for a mock that covers several subjects at once (JAMB's 2 hours). 0 adds up the subjects' own times.</summary>
+    public int CombinedDurationMinutes { get; set; }
+    /// <summary>Most subjects in one mock (JAMB: 4).</summary>
+    public int MaxSubjectsPerMock { get; set; } = 1;
+    public int SortOrder { get; set; }
+}
+
+public class EduSubject : BaseEntity
+{
+    public string Name { get; set; } = string.Empty;
+    public string? Code { get; set; }
+    public int SortOrder { get; set; }
+}
+
+/// <summary>A subject as it is sat in one exam: how many questions a mock draws and how long it gets.</summary>
+public class EduExamSubject : BaseEntity
+{
+    public long ExamId { get; set; }
+    public long SubjectId { get; set; }
+    public int QuestionCount { get; set; } = 50;
+    public int DurationMinutes { get; set; } = 60;
+    /// <summary>Always part of a mock for this exam (Use of English in JAMB).</summary>
+    public bool IsCompulsory { get; set; }
+}
+
+public class EduTopic : BaseEntity
+{
+    public long SubjectId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int SortOrder { get; set; }
+}
+
+public static class EduQuestionStatus
+{
+    public const string Pending = "Pending";
+    public const string Approved = "Approved";
+    public const string Rejected = "Rejected";
+}
+
+public static class EduQuestionKind
+{
+    /// <summary>The student picks one of the options.</summary>
+    public const string Choice = "Choice";
+    /// <summary>No options: the student types the answer.</summary>
+    public const string Typed = "Typed";
+}
+
+/// <summary>One question in the bank (text only): pick an option, or type the answer. The kind never changes once saved.</summary>
+public class EduQuestion : BaseEntity
+{
+    public long SubjectId { get; set; }
+    public long? TopicId { get; set; }
+    /// <summary>Exams the question suits, as "|1|3|". Empty means any exam.</summary>
+    public string ExamTags { get; set; } = string.Empty;
+    public string Text { get; set; } = string.Empty;
+    /// <summary>Choice or Typed.</summary>
+    public string Kind { get; set; } = EduQuestionKind.Choice;
+    /// <summary>Typed only: every answer that counts as right, the main one first.</summary>
+    public string AcceptedJson { get; set; } = "[]";
+    /// <summary>Typed only: capitals must match (German nouns, sie and Sie).</summary>
+    public bool MatchCase { get; set; }
+    /// <summary>["option A","option B",…], 2 to 5 options; empty for a typed question.</summary>
+    public string OptionsJson { get; set; } = "[]";
+    /// <summary>Index into the options of the right one.</summary>
+    public int AnswerIndex { get; set; }
+    public string? Explanation { get; set; }
+    /// <summary>Easy, Medium or Hard.</summary>
+    public string Difficulty { get; set; } = "Medium";
+    /// <summary>Past-question year, if it is one.</summary>
+    public int? Year { get; set; }
+    public long AuthorUserId { get; set; }
+    public string AuthorName { get; set; } = string.Empty;
+    /// <summary>Admin or Tutor.</summary>
+    public string AuthorKind { get; set; } = "Tutor";
+    /// <summary>Set when the question belongs to one tutor's course only; never served in open practice.</summary>
+    public long? CourseId { get; set; }
+    public string Status { get; set; } = EduQuestionStatus.Pending;
+    public string? ReviewNote { get; set; }
+    public string? ReviewedByName { get; set; }
+    public DateTime? ReviewedAtUtc { get; set; }
+    public int TimesServed { get; set; }
+    public int TimesCorrect { get; set; }
+}
+
+/// <summary>A user's Edu profile: student and/or parent, what they prepare for, and their plan.</summary>
+public class EduProfile : BaseEntity
+{
+    public long UserId { get; set; }
+    public string FullName { get; set; } = string.Empty;
+    public bool IsStudent { get; set; }
+    public bool IsParent { get; set; }
+    public string TargetExamIdsJson { get; set; } = "[]";
+    public string SubjectIdsJson { get; set; } = "[]";
+    /// <summary>Paid plan code; null is the free plan.</summary>
+    public string? PlanCode { get; set; }
+    public DateTime? PlanExpiresAtUtc { get; set; }
+    /// <summary>Short code the student gives a parent so the parent can follow their scores.</summary>
+    public string? ParentLinkCode { get; set; }
+    /// <summary>Set by AutVent's admin: the user can't use Edu.</summary>
+    public bool IsSuspended { get; set; }
+    public string? SuspendedReason { get; set; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Chosen at sign-up.</summary>
+    public string Country { get; set; } = "NG";
+
+    // Emails. Each person turns their own on or off (Account page, or the link in each email).
+    /// <summary>Email me my own mock exam and course test results.</summary>
+    public bool EmailResults { get; set; } = true;
+    /// <summary>Parents: email me when a child I follow finishes a mock exam or course test.</summary>
+    public bool EmailChildResults { get; set; } = true;
+    /// <summary>Parents: a summary of each child's week, on Mondays.</summary>
+    public bool EmailWeeklySummary { get; set; } = true;
+    /// <summary>Secret in each email's "stop these emails" link, so it works without signing in.</summary>
+    public string? EmailToken { get; set; }
+    public DateTime? WeeklySummarySentAtUtc { get; set; }
+}
+
+public static class EduTutorStatus
+{
+    public const string Applied = "Applied";
+    public const string Approved = "Approved";
+    public const string Rejected = "Rejected";
+    public const string Suspended = "Suspended";
+}
+
+/// <summary>A tutor: applies, AutVent approves, then they upload questions and run courses.</summary>
+public class EduTutor : BaseEntity
+{
+    public long UserId { get; set; }
+    public string DisplayName { get; set; } = string.Empty;
+    public string? Bio { get; set; }
+    public string? Qualifications { get; set; }
+    public string SubjectIdsJson { get; set; } = "[]";
+    public string Status { get; set; } = EduTutorStatus.Applied;
+    public string? ReviewNote { get; set; }
+    public DateTime? ApprovedAtUtc { get; set; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Chosen at sign-up.</summary>
+    public string Country { get; set; } = "NG";
+}
+
+/// <summary>One sitting: open practice, a timed mock, or a tutor's practice set.</summary>
+public class EduSession : BaseEntity
+{
+    public long UserId { get; set; }
+    /// <summary>Practice, Mock or Course.</summary>
+    public string Mode { get; set; } = "Practice";
+    public string Title { get; set; } = string.Empty;
+    public long? ExamId { get; set; }
+    public string SubjectIdsJson { get; set; } = "[]";
+    public long? CourseId { get; set; }
+    public long? PracticeSetId { get; set; }
+    /// <summary>[{"q":12,"o":[2,0,1,3]}]: question ids, each with the order its options are shown in.</summary>
+    public string ItemsJson { get; set; } = "[]";
+    /// <summary>{"0":2,"5":1}: item index → chosen option as shown.</summary>
+    public string AnswersJson { get; set; } = "{}";
+    /// <summary>Item index → what the student typed, for questions without options.</summary>
+    public string TypedJson { get; set; } = "{}";
+    /// <summary>Item indexes the student has already checked in practice (their answer is locked).</summary>
+    public string CheckedJson { get; set; } = "[]";
+    /// <summary>Item indexes the student flagged to come back to.</summary>
+    public string FlaggedJson { get; set; } = "[]";
+    public int QuestionCount { get; set; }
+    public DateTime StartedAtUtc { get; set; }
+    public DateTime? DeadlineUtc { get; set; }
+    public DateTime? SubmittedAtUtc { get; set; }
+    /// <summary>InProgress or Submitted.</summary>
+    public string Status { get; set; } = "InProgress";
+    public int Score { get; set; }
+    /// <summary>[{"subjectId":1,"name":"Maths","score":8,"total":10}]</summary>
+    public string BreakdownJson { get; set; } = "[]";
+    public bool TimeRanOut { get; set; }
+}
+
+/// <summary>When a user last saw a question, so draws prefer ones they haven't seen (or saw longest ago).</summary>
+public class EduSeen : BaseEntity
+{
+    public long UserId { get; set; }
+    public long QuestionId { get; set; }
+    public DateTime SeenAtUtc { get; set; }
+}
+
+/// <summary>A student saying something is wrong with a question. AutVent's admins see it until they close it.</summary>
+public class EduQuestionReport : BaseEntity
+{
+    public long QuestionId { get; set; }
+    public long UserId { get; set; }
+    public string UserName { get; set; } = string.Empty;
+    /// <summary>WrongAnswer, Unclear, Mistake or Other.</summary>
+    public string Reason { get; set; } = "Other";
+    public string? Note { get; set; }
+    public DateTime? ResolvedAtUtc { get; set; }
+    public string? ResolvedByName { get; set; }
+}
+
+/// <summary>A tutor's course: students join with a code and take the practice sets in it.</summary>
+public class EduCourse : BaseEntity
+{
+    public long TutorUserId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public long SubjectId { get; set; }
+    public long? ExamId { get; set; }
+    public string JoinCode { get; set; } = string.Empty;
+    /// <summary>Listed for students to find, or join-by-code only.</summary>
+    public bool IsListed { get; set; }
+    public bool CertificatesEnabled { get; set; }
+    /// <summary>Average percent a student needs before the tutor can issue a certificate.</summary>
+    public int PassMark { get; set; } = 50;
+    /// <summary>Set by AutVent's admin: hidden and closed to students.</summary>
+    public bool IsSuspended { get; set; }
+}
+
+public class EduEnrollment : BaseEntity
+{
+    public long CourseId { get; set; }
+    public long UserId { get; set; }
+    public DateTime JoinedAtUtc { get; set; }
+}
+
+/// <summary>A practice set in a course: chosen questions or a random draw, with a time limit and a window.</summary>
+public class EduPracticeSet : BaseEntity
+{
+    public long CourseId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string? Instructions { get; set; }
+    /// <summary>Picked questions; empty means draw <see cref="RandomCount"/> from the course's subject.</summary>
+    public string QuestionIdsJson { get; set; } = "[]";
+    public int RandomCount { get; set; }
+    /// <summary>0 = untimed.</summary>
+    public int DurationMinutes { get; set; }
+    /// <summary>0 = unlimited.</summary>
+    public int MaxAttempts { get; set; }
+    public DateTime? OpensAtUtc { get; set; }
+    public DateTime? ClosesAtUtc { get; set; }
+    public bool IsPublished { get; set; }
+}
+
+/// <summary>A certificate a tutor issues to a student who finished their course. Public by code.</summary>
+public class EduCertificate : BaseEntity
+{
+    public string Code { get; set; } = string.Empty;
+    public long CourseId { get; set; }
+    public long UserId { get; set; }
+    public string StudentName { get; set; } = string.Empty;
+    public string CourseTitle { get; set; } = string.Empty;
+    public string TutorName { get; set; } = string.Empty;
+    public int ScorePercent { get; set; }
+    public string? Note { get; set; }
+    public DateTime IssuedAtUtc { get; set; }
+    public DateTime? RevokedAtUtc { get; set; }
+}
+
+/// <summary>A parent following a student.</summary>
+public class EduParentLink : BaseEntity
+{
+    public long ParentUserId { get; set; }
+    public long StudentUserId { get; set; }
+}
+
+/// <summary>A paid-plan purchase (Paystack, reference avedu_…).</summary>
+public class EduPayment : BaseEntity
+{
+    public long UserId { get; set; }
+    public string Reference { get; set; } = string.Empty;
+    public string PlanCode { get; set; } = string.Empty;
+    public string PlanName { get; set; } = string.Empty;
+    public int Days { get; set; }
+    public decimal Amount { get; set; }
+    /// <summary>Pending, Paid or Failed.</summary>
+    public string Status { get; set; } = "Pending";
+    public DateTime? PaidAtUtc { get; set; }
+    /// <summary>Granted by AutVent's admin rather than paid.</summary>
+    public bool IsGrant { get; set; }
+}

@@ -7,7 +7,9 @@ public enum SalePaymentMethod
     Transfer = 2,
     Pos = 3,
     Ussd = 4,
-    PartPayment = 5
+    PartPayment = 5,
+    /// <summary>Paid online through AutShop (Paystack).</summary>
+    Online = 6
 }
 
 public enum SaleDiscountType

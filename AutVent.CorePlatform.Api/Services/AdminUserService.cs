@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Domain.Entities;
@@ -81,6 +82,10 @@ public sealed class AdminUserService(
             {
                 query = query.Where(x => x.IsActive == isActive);
             }
+            if (request.Filters.TryGetValue("uses", out var uses) && !string.IsNullOrWhiteSpace(uses))
+            {
+                query = FilterByUse(query, uses.Trim());
+            }
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
@@ -103,6 +108,7 @@ public sealed class AdminUserService(
                 DateSuspended = x.DateSuspended
             })
             .ToListAsync(cancellationToken);
+        await AddUsesAsync(items, cancellationToken);
 
         return ApiResponse<PagedResponse<UserProfileResponse>>.Ok(new PagedResponse<UserProfileResponse>
         {
@@ -112,6 +118,67 @@ public sealed class AdminUserService(
             TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize),
             Items = items
         });
+    }
+
+    /// <summary>"edu", "none", or an organization type: people who own or work in one.</summary>
+    private IQueryable<User> FilterByUse(IQueryable<User> query, string uses)
+    {
+        var businesses = unitOfWork.Query<Business>().Where(b => !b.IsDeleted);
+        var staff = unitOfWork.Query<Staff>().Where(s => !s.IsDeleted && s.IsActive && s.UserId != null && !s.Business.IsDeleted);
+        var eduProfiles = unitOfWork.Query<EduProfile>().Where(p => !p.IsDeleted);
+        var tutors = unitOfWork.Query<EduTutor>().Where(t => !t.IsDeleted);
+        if (uses.Equals("edu", StringComparison.OrdinalIgnoreCase))
+            return query.Where(x => x.SignUpApp == EduLinks.App || eduProfiles.Any(p => p.UserId == x.Id) || tutors.Any(t => t.UserId == x.Id));
+        if (uses.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            var students = unitOfWork.Query<SchoolStudent>().Where(s => !s.IsDeleted && s.UserId != null);
+            var guardians = unitOfWork.Query<SchoolGuardian>().Where(g => !g.IsDeleted && g.UserId != null);
+            return query.Where(x => x.SignUpApp == null && !eduProfiles.Any(p => p.UserId == x.Id) && !tutors.Any(t => t.UserId == x.Id)
+                && !businesses.Any(b => b.UserId == x.Id) && !staff.Any(s => s.UserId == x.Id)
+                && !students.Any(s => s.UserId == x.Id) && !guardians.Any(g => g.UserId == x.Id));
+        }
+        if (!Enum.TryParse<OrganizationType>(uses, true, out var type) || !Enum.IsDefined(type)) return query;
+        return query.Where(x => businesses.Any(b => b.UserId == x.Id && b.OrganizationType == type)
+            || staff.Any(s => s.UserId == x.Id && s.Business.OrganizationType == type));
+    }
+
+    /// <summary>What each person on the page uses AutVent for, one query per kind.</summary>
+    private async Task AddUsesAsync(List<UserProfileResponse> users, CancellationToken ct)
+    {
+        var ids = users.Select(x => x.Id).ToList();
+        var owned = await unitOfWork.Query<Business>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted)
+            .Select(x => new { x.UserId, x.Id, x.BusinessName, x.OrganizationType }).ToListAsync(ct);
+        var jobs = await unitOfWork.Query<Staff>().Where(x => x.UserId != null && ids.Contains(x.UserId.Value) && !x.IsDeleted && x.IsActive && !x.Business.IsDeleted)
+            .Select(x => new { UserId = x.UserId!.Value, x.BusinessId, x.Business.BusinessName, x.Business.OrganizationType }).ToListAsync(ct);
+        var students = await unitOfWork.Query<SchoolStudent>().Where(x => x.UserId != null && ids.Contains(x.UserId.Value) && !x.IsDeleted)
+            .Join(unitOfWork.Query<Business>().Where(b => !b.IsDeleted), x => x.BusinessId, b => b.Id, (x, b) => new { UserId = x.UserId!.Value, b.Id, b.BusinessName }).ToListAsync(ct);
+        var guardians = await unitOfWork.Query<SchoolGuardian>().Where(x => x.UserId != null && ids.Contains(x.UserId.Value) && !x.IsDeleted)
+            .Join(unitOfWork.Query<Business>().Where(b => !b.IsDeleted), x => x.BusinessId, b => b.Id, (x, b) => new { UserId = x.UserId!.Value, b.Id, b.BusinessName }).Distinct().ToListAsync(ct);
+        var edu = await unitOfWork.Query<EduProfile>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted)
+            .Select(x => new { x.UserId, x.IsStudent, x.IsParent }).ToListAsync(ct);
+        var tutors = await unitOfWork.Query<EduTutor>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted).Select(x => x.UserId).ToListAsync(ct);
+        var fromEdu = await unitOfWork.Query<User>().Where(x => ids.Contains(x.Id) && x.SignUpApp == EduLinks.App).Select(x => x.Id).ToListAsync(ct);
+
+        foreach (var user in users)
+        {
+            var uses = new List<UserUseResponse>();
+            var ownedIds = owned.Where(x => x.UserId == user.Id).Select(x => x.Id).ToHashSet();
+            uses.AddRange(owned.Where(x => x.UserId == user.Id).Select(x => new UserUseResponse { Type = x.OrganizationType.ToString(), Name = x.BusinessName, Role = "Owner", BusinessId = x.Id }));
+            // Owners often have a staff record in their own organization; say it once.
+            uses.AddRange(jobs.Where(x => x.UserId == user.Id && !ownedIds.Contains(x.BusinessId)).DistinctBy(x => x.BusinessId)
+                .Select(x => new UserUseResponse { Type = x.OrganizationType.ToString(), Name = x.BusinessName, Role = "Staff", BusinessId = x.BusinessId }));
+            uses.AddRange(students.Where(x => x.UserId == user.Id).DistinctBy(x => x.Id).Select(x => new UserUseResponse { Type = nameof(OrganizationType.School), Name = x.BusinessName, Role = "Student", BusinessId = x.Id }));
+            uses.AddRange(guardians.Where(x => x.UserId == user.Id).DistinctBy(x => x.Id).Select(x => new UserUseResponse { Type = nameof(OrganizationType.School), Name = x.BusinessName, Role = "Parent", BusinessId = x.Id }));
+
+            var profile = edu.FirstOrDefault(x => x.UserId == user.Id);
+            var roles = new List<string>();
+            if (profile?.IsStudent == true) roles.Add("Student");
+            if (profile?.IsParent == true) roles.Add("Parent");
+            if (tutors.Contains(user.Id)) roles.Add("Tutor");
+            if (roles.Count > 0 || profile is not null || fromEdu.Contains(user.Id))
+                uses.Add(new UserUseResponse { Type = "Edu", Role = roles.Count > 0 ? string.Join(", ", roles) : null });
+            user.Uses = uses;
+        }
     }
 
     public async Task<ApiResponse<bool>> ActivateAsync(long id, long userId, CancellationToken cancellationToken = default)

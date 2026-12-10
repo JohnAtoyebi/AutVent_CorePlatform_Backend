@@ -13,6 +13,8 @@ public static class DependencyInjection
     {
         services.Configure<EmailOptions>(configuration.GetSection("Email"));
         services.Configure<AppOptions>(configuration.GetSection("App"));
+        services.Configure<AutShopOptions>(configuration.GetSection(AutShopOptions.SectionName));
+        services.Configure<AutVent.CorePlatform.Api.Services.School.SchoolOptions>(configuration.GetSection(AutVent.CorePlatform.Api.Services.School.SchoolOptions.SectionName));
         services.Configure<CloudinaryOptions>(configuration.GetSection("Cloudinary"));
         services.AddHttpContextAccessor();
         services.AddScoped<IAccessContext, AccessContext>();
@@ -40,6 +42,7 @@ public static class DependencyInjection
         services.AddSingleton<IOrgEmailQueue>(sp => sp.GetRequiredService<OrgEmailQueue>());
         services.AddHostedService<OrgEmailDispatcher>();
         services.AddHostedService<OrgEmailScheduler>();
+        services.AddHostedService<AutVent.CorePlatform.Api.Services.Edu.EduEmailScheduler>();
         services.AddHostedService<PlanLifecycleScheduler>();
         services.AddHostedService<RestrictionExpiryScheduler>();
         services.AddScoped<IRestrictionService, RestrictionService>();
@@ -72,6 +75,13 @@ public static class DependencyInjection
         services.AddScoped<IStaffService, StaffService>();
         services.AddScoped<IJoinLinkService, JoinLinkService>();
         services.AddScoped<IDonationLinkService, DonationLinkService>();
+        services.AddScoped<IShopService, ShopService>();
+        services.AddScoped<AutVent.CorePlatform.Api.Services.School.SchoolService>();
+        services.AddScoped<AutVent.CorePlatform.Api.Services.School.SchoolPortalService>();
+        services.AddScoped<AutVent.CorePlatform.Api.Services.School.AdminSchoolService>();
+        services.AddScoped<AutVent.CorePlatform.Api.Services.Edu.EduService>();
+        services.AddScoped<AutVent.CorePlatform.Api.Services.Edu.AdminEduService>();
+        services.AddScoped<IAdminBusinessInsightService, AdminBusinessInsightService>();
         services.AddScoped<IMetricsService, MetricsService>();
         services.AddScoped<ISupportService, SupportService>();
         services.AddScoped<IBillingService, BillingService>();

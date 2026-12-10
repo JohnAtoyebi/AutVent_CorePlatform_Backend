@@ -6,7 +6,7 @@ public sealed class EmailMessage
     public string Subject { get; init; } = string.Empty;
     public string? TemplateAlias { get; init; }
     public Dictionary<string, object>? TemplateVariables { get; init; }
-    public DateTime? ExpiresAtUtc { get; init; }
+    public DateTime? ExpiresAtUtc { get; set; }
     public List<EmailAttachment>? Attachments { get; init; }
 
     /// <summary>Overrides the sender's display name, e.g. "Grace Church via AutVent".</summary>
@@ -20,6 +20,9 @@ public sealed class EmailMessage
 
     /// <summary>The workspace it is sent for, when there is one. Never sent to the provider.</summary>
     public long? BusinessId { get; init; }
+
+    /// <summary>Sent instead when this one can't be, e.g. its template isn't published. For emails someone is stuck without, like codes.</summary>
+    public EmailMessage? Fallback { get; init; }
 }
 
 public sealed class EmailAttachment

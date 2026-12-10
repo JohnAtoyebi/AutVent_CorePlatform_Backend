@@ -1,0 +1,126 @@
+using AutVent.CorePlatform.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace AutVent.CorePlatform.Infrastructure.Persistence;
+
+/// <summary>Table setup for AutVent Edu (exam practice, tutors' courses, certificates).</summary>
+internal static class EduModelConfiguration
+{
+    public static void Configure(ModelBuilder b)
+    {
+        b.Entity<EduExam>(e =>
+        {
+            e.Property(x => x.Code).HasMaxLength(20).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(1000);
+        });
+        b.Entity<EduSubject>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Code).HasMaxLength(20);
+        });
+        b.Entity<EduExamSubject>(e => e.HasIndex(x => new { x.ExamId, x.SubjectId }));
+        b.Entity<EduTopic>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(160).IsRequired();
+            e.HasIndex(x => x.SubjectId);
+        });
+        b.Entity<EduQuestion>(e =>
+        {
+            e.Property(x => x.ExamTags).HasMaxLength(200);
+            e.Property(x => x.Kind).HasMaxLength(10).HasDefaultValue(EduQuestionKind.Choice);
+            e.Property(x => x.AcceptedJson).HasDefaultValue("[]");
+            e.Property(x => x.Text).HasMaxLength(4000).IsRequired();
+            e.Property(x => x.Explanation).HasMaxLength(4000);
+            e.Property(x => x.Difficulty).HasMaxLength(10);
+            e.Property(x => x.AuthorName).HasMaxLength(200);
+            e.Property(x => x.AuthorKind).HasMaxLength(10);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.ReviewNote).HasMaxLength(1000);
+            e.Property(x => x.ReviewedByName).HasMaxLength(200);
+            e.HasIndex(x => new { x.SubjectId, x.Status });
+            e.HasIndex(x => x.AuthorUserId);
+            e.HasIndex(x => x.CourseId);
+        });
+        b.Entity<EduProfile>(e =>
+        {
+            e.HasIndex(x => x.UserId).IsUnique();
+            e.Property(x => x.FullName).HasMaxLength(200);
+            e.Property(x => x.PlanCode).HasMaxLength(40);
+            e.Property(x => x.ParentLinkCode).HasMaxLength(20);
+            e.HasIndex(x => x.ParentLinkCode);
+            e.Property(x => x.SuspendedReason).HasMaxLength(500);
+            e.Property(x => x.Country).HasMaxLength(2);
+            e.HasIndex(x => x.Country);
+            e.Property(x => x.EmailToken).HasMaxLength(40);
+            e.HasIndex(x => x.EmailToken).IsUnique();
+        });
+        b.Entity<EduTutor>(e =>
+        {
+            e.HasIndex(x => x.UserId).IsUnique();
+            e.Property(x => x.DisplayName).HasMaxLength(200);
+            e.Property(x => x.Bio).HasMaxLength(2000);
+            e.Property(x => x.Qualifications).HasMaxLength(2000);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.ReviewNote).HasMaxLength(1000);
+            e.Property(x => x.Country).HasMaxLength(2);
+            e.HasIndex(x => x.Country);
+        });
+        b.Entity<EduSession>(e =>
+        {
+            e.Property(x => x.TypedJson).HasDefaultValue("{}");
+            e.Property(x => x.FlaggedJson).HasDefaultValue("[]");
+            e.Property(x => x.Mode).HasMaxLength(20);
+            e.Property(x => x.Title).HasMaxLength(300);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.HasIndex(x => new { x.UserId, x.StartedAtUtc });
+            e.HasIndex(x => x.PracticeSetId);
+        });
+        b.Entity<EduSeen>(e => e.HasIndex(x => new { x.UserId, x.QuestionId }).IsUnique());
+        b.Entity<EduQuestionReport>(e =>
+        {
+            e.Property(x => x.UserName).HasMaxLength(200);
+            e.Property(x => x.Reason).HasMaxLength(20);
+            e.Property(x => x.Note).HasMaxLength(1000);
+            e.Property(x => x.ResolvedByName).HasMaxLength(200);
+            e.HasIndex(x => new { x.QuestionId, x.ResolvedAtUtc });
+            e.HasIndex(x => x.UserId);
+        });
+        b.Entity<EduCourse>(e =>
+        {
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(4000);
+            e.Property(x => x.JoinCode).HasMaxLength(20).IsRequired();
+            e.HasIndex(x => x.JoinCode).IsUnique();
+            e.HasIndex(x => x.TutorUserId);
+        });
+        b.Entity<EduEnrollment>(e => e.HasIndex(x => new { x.CourseId, x.UserId }));
+        b.Entity<EduPracticeSet>(e =>
+        {
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Instructions).HasMaxLength(2000);
+            e.HasIndex(x => x.CourseId);
+        });
+        b.Entity<EduCertificate>(e =>
+        {
+            e.Property(x => x.Code).HasMaxLength(30).IsRequired();
+            e.HasIndex(x => x.Code).IsUnique();
+            e.Property(x => x.StudentName).HasMaxLength(200);
+            e.Property(x => x.CourseTitle).HasMaxLength(200);
+            e.Property(x => x.TutorName).HasMaxLength(200);
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.HasIndex(x => new { x.CourseId, x.UserId });
+        });
+        b.Entity<EduParentLink>(e => e.HasIndex(x => new { x.ParentUserId, x.StudentUserId }));
+        b.Entity<EduPayment>(e =>
+        {
+            e.Property(x => x.Reference).HasMaxLength(100).IsRequired();
+            e.HasIndex(x => x.Reference).IsUnique();
+            e.Property(x => x.PlanCode).HasMaxLength(40);
+            e.Property(x => x.PlanName).HasMaxLength(120);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.HasIndex(x => x.UserId);
+        });
+    }
+}

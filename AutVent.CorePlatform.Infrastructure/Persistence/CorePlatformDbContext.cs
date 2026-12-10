@@ -61,6 +61,51 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<WorkspaceJoinRequest> WorkspaceJoinRequests => Set<WorkspaceJoinRequest>();
     public DbSet<OrgDonationLink> OrgDonationLinks => Set<OrgDonationLink>();
     public DbSet<OrgDonation> OrgDonations => Set<OrgDonation>();
+    public DbSet<BusinessShopSlug> BusinessShopSlugs => Set<BusinessShopSlug>();
+    public DbSet<ShopOrder> ShopOrders => Set<ShopOrder>();
+    public DbSet<ShopOrderItem> ShopOrderItems => Set<ShopOrderItem>();
+    public DbSet<SchoolProfile> SchoolProfiles => Set<SchoolProfile>();
+    public DbSet<SchoolCampus> SchoolCampuses => Set<SchoolCampus>();
+    public DbSet<SchoolDepartment> SchoolDepartments => Set<SchoolDepartment>();
+    public DbSet<SchoolSubject> SchoolSubjects => Set<SchoolSubject>();
+    public DbSet<SchoolClass> SchoolClasses => Set<SchoolClass>();
+    public DbSet<SchoolClassSubject> SchoolClassSubjects => Set<SchoolClassSubject>();
+    public DbSet<SchoolStudent> SchoolStudents => Set<SchoolStudent>();
+    public DbSet<SchoolGuardian> SchoolGuardians => Set<SchoolGuardian>();
+    public DbSet<SchoolStudentGuardian> SchoolStudentGuardians => Set<SchoolStudentGuardian>();
+    public DbSet<SchoolPortalInvite> SchoolPortalInvites => Set<SchoolPortalInvite>();
+    public DbSet<SchoolApprovalAction> SchoolApprovalActions => Set<SchoolApprovalAction>();
+    public DbSet<SchoolCurriculum> SchoolCurriculums => Set<SchoolCurriculum>();
+    public DbSet<SchoolQuestion> SchoolQuestions => Set<SchoolQuestion>();
+    public DbSet<SchoolAssessment> SchoolAssessments => Set<SchoolAssessment>();
+    public DbSet<SchoolAttempt> SchoolAttempts => Set<SchoolAttempt>();
+    public DbSet<SchoolTutorial> SchoolTutorials => Set<SchoolTutorial>();
+    public DbSet<SchoolReportCard> SchoolReportCards => Set<SchoolReportCard>();
+    public DbSet<SchoolFeeItem> SchoolFeeItems => Set<SchoolFeeItem>();
+    public DbSet<SchoolFeeBill> SchoolFeeBills => Set<SchoolFeeBill>();
+    public DbSet<SchoolFeePayment> SchoolFeePayments => Set<SchoolFeePayment>();
+    public DbSet<SchoolSalary> SchoolSalaries => Set<SchoolSalary>();
+    public DbSet<SchoolPayrollRun> SchoolPayrollRuns => Set<SchoolPayrollRun>();
+    public DbSet<SchoolPayslip> SchoolPayslips => Set<SchoolPayslip>();
+    public DbSet<SchoolStaffPromotion> SchoolStaffPromotions => Set<SchoolStaffPromotion>();
+    public DbSet<SchoolMessageThread> SchoolMessageThreads => Set<SchoolMessageThread>();
+    public DbSet<SchoolMessage> SchoolMessages => Set<SchoolMessage>();
+    public DbSet<EduExam> EduExams => Set<EduExam>();
+    public DbSet<EduSubject> EduSubjects => Set<EduSubject>();
+    public DbSet<EduExamSubject> EduExamSubjects => Set<EduExamSubject>();
+    public DbSet<EduTopic> EduTopics => Set<EduTopic>();
+    public DbSet<EduQuestion> EduQuestions => Set<EduQuestion>();
+    public DbSet<EduProfile> EduProfiles => Set<EduProfile>();
+    public DbSet<EduTutor> EduTutors => Set<EduTutor>();
+    public DbSet<EduSession> EduSessions => Set<EduSession>();
+    public DbSet<EduCourse> EduCourses => Set<EduCourse>();
+    public DbSet<EduEnrollment> EduEnrollments => Set<EduEnrollment>();
+    public DbSet<EduPracticeSet> EduPracticeSets => Set<EduPracticeSet>();
+    public DbSet<EduCertificate> EduCertificates => Set<EduCertificate>();
+    public DbSet<EduParentLink> EduParentLinks => Set<EduParentLink>();
+    public DbSet<EduPayment> EduPayments => Set<EduPayment>();
+    public DbSet<EduSeen> EduSeenRecords => Set<EduSeen>();
+    public DbSet<EduQuestionReport> EduQuestionReports => Set<EduQuestionReport>();
     public DbSet<StaffPermissionRestriction> StaffPermissionRestrictions => Set<StaffPermissionRestriction>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
     public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
@@ -77,6 +122,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Password).HasMaxLength(500).IsRequired();
             entity.Property(x => x.ReferralCode).HasMaxLength(50);
             entity.Property(x => x.ProfilePhotoUrl).HasMaxLength(1000);
+            entity.Property(x => x.SignUpApp).HasMaxLength(20);
             entity.HasIndex(x => x.EmailAddress).IsUnique();
             entity.HasIndex(x => x.PhoneNumber).IsUnique();
             entity.HasIndex(x => x.ReferralCode).IsUnique();
@@ -108,6 +154,18 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.Country).HasMaxLength(100);
             entity.Property(x => x.AccessForce).HasMaxLength(32);
             entity.Property(x => x.RestrictionReason).HasMaxLength(500);
+            entity.Property(x => x.ShopSlug).HasMaxLength(40);
+            entity.HasIndex(x => x.ShopSlug).IsUnique().HasFilter("\"ShopSlug\" IS NOT NULL");
+            entity.Property(x => x.ShopDescription).HasMaxLength(1000);
+            entity.Property(x => x.ShopSettlementBankCode).HasMaxLength(20);
+            entity.Property(x => x.ShopSettlementBankName).HasMaxLength(120);
+            entity.Property(x => x.ShopSettlementAccountNumber).HasMaxLength(20);
+            entity.Property(x => x.ShopSettlementAccountName).HasMaxLength(200);
+            entity.Property(x => x.PaystackSubaccountCode).HasMaxLength(60);
+            entity.HasOne(x => x.ShopStore)
+                .WithMany()
+                .HasForeignKey(x => x.ShopStoreId)
+                .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasOne(x => x.User)
                 .WithMany()
@@ -682,6 +740,46 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<BusinessShopSlug>(entity =>
+        {
+            entity.Property(x => x.Slug).HasMaxLength(40).IsRequired();
+            entity.HasIndex(x => x.Slug).IsUnique();
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ShopOrder>(entity =>
+        {
+            entity.Property(x => x.Reference).HasMaxLength(100).IsRequired();
+            entity.HasIndex(x => x.Reference).IsUnique();
+            entity.HasIndex(x => new { x.BusinessId, x.Status });
+            entity.Property(x => x.CustomerName).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.CustomerEmail).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.CustomerPhone).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.CustomerAddress).HasMaxLength(500);
+            entity.Property(x => x.CustomerNote).HasMaxLength(500);
+            entity.Property(x => x.SubTotal).HasPrecision(18, 2);
+            entity.Property(x => x.Total).HasPrecision(18, 2);
+            entity.Property(x => x.AutVentFee).HasPrecision(18, 2);
+            entity.Property(x => x.Currency).HasMaxLength(3);
+            entity.Property(x => x.PaystackSubaccountCode).HasMaxLength(60);
+            entity.Property(x => x.PaymentChannel).HasMaxLength(40);
+            entity.Property(x => x.StatusNote).HasMaxLength(500);
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            entity.HasIndex(x => x.SaleId).IsUnique().HasFilter("\"SaleId\" IS NOT NULL");
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Store).WithMany().HasForeignKey(x => x.StoreId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Sale).WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<ShopOrderItem>(entity =>
+        {
+            entity.Property(x => x.ProductName).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.UnitPrice).HasPrecision(18, 2);
+            entity.Property(x => x.LineTotal).HasPrecision(18, 2);
+            entity.HasOne(x => x.ShopOrder).WithMany(x => x.Items).HasForeignKey(x => x.ShopOrderId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<WorkspaceJoinRequest>(entity =>
         {
             entity.Property(x => x.FullName).HasMaxLength(200).IsRequired();
@@ -794,6 +892,8 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
                   .OnDelete(DeleteBehavior.SetNull);
         });
 
+        SchoolModelConfiguration.Configure(modelBuilder);
+        EduModelConfiguration.Configure(modelBuilder);
         base.OnModelCreating(modelBuilder);
         ConfigureWaitlistEntry(modelBuilder);
         ConfigureOrgEntities(modelBuilder);
