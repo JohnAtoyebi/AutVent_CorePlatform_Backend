@@ -192,7 +192,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             .Where(x => string.IsNullOrWhiteSpace(search) || x.t.DisplayName.ToLower().Contains(search.ToLower()) || x.EmailAddress.ToLower().Contains(search.ToLower()))
             .OrderBy(x => x.t.Status == EduTutorStatus.Applied ? 0 : 1).ThenByDescending(x => x.t.Id).Take(300).ToListAsync(ct);
         var ids = rows.Select(x => x.t.UserId).ToList();
-        var questions = await unitOfWork.Query<EduQuestion>().Where(x => ids.Contains(x.AuthorUserId) && !x.IsDeleted)
+        var questions = await unitOfWork.Query<EduQuestion>().Where(x => ids.Contains(x.AuthorUserId) && x.AuthorKind == "Tutor" && !x.IsDeleted)
             .GroupBy(x => x.AuthorUserId).Select(g => new { g.Key, n = g.Count(), pending = g.Count(x => x.Status == EduQuestionStatus.Pending) })
             .ToDictionaryAsync(x => x.Key, ct);
         var courses = await unitOfWork.Query<EduCourse>().Where(x => ids.Contains(x.TutorUserId) && !x.IsDeleted)
