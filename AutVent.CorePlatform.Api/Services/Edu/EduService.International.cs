@@ -29,6 +29,17 @@ public sealed partial class EduService
             ]),
     ];
 
+    // Skills and knowledge IGCSE and GCSE share, so one subject serves both. Its questions are tagged with the exams they suit.
+    private static readonly string[] SharedSubjectExams = ["IGCSE", "GCSE"];
+    private static readonly NewSubject[] SharedSubjects =
+    [
+        new("INENG", "IGCSE/GCSE English", 30, 30, ["Reading", "Language techniques", "Vocabulary", "Grammar", "Punctuation", "Spelling", "Writing for purpose"]),
+        new("INLIT", "IGCSE/GCSE Literature", 30, 30, ["Literary terms", "Poetry", "Shakespeare", "Drama", "Prose", "Writing about texts"]),
+        new("FRE", "French", 30, 30, ["Vocabulary", "Nouns, articles and adjectives", "Present tense", "Past and future", "Pronouns, questions and negatives", "Reading", "Everyday phrases"]),
+        new("SPA", "Spanish", 30, 30, ["Vocabulary", "Nouns, articles and adjectives", "Present tense", "Past and future", "Pronouns, questions and negatives", "Reading", "Everyday phrases"]),
+        new("MUS", "Music", 30, 30, ["Notation and rhythm", "Pitch, scales and keys", "Intervals and chords", "Musical terms", "Instruments and voices", "Form and texture", "Music history", "World music"]),
+    ];
+
     /// <summary>
     /// Adds each international exam once, switched off, so AutVent can load and check its questions before students see it.
     /// They get subjects of their own: the Nigerian ones follow another syllabus, and their untagged questions count for any exam.
@@ -76,6 +87,33 @@ public sealed partial class EduService
                             SubjectId = subject.Id, Name = s.Topics[i], SortOrder = i, IsActive = true, CreatedBy = "edu-seed", DateCreated = now
                         }, ct);
             }
+            await unitOfWork.SaveChangesAsync(ct);
+        }
+        await AddSharedSubjectsAsync(subjectOrder, now, ct);
+    }
+
+    /// <summary>Adds each shared subject once. One the admin made by hand, changed or deleted is left alone.</summary>
+    private async Task AddSharedSubjectsAsync(int subjectOrder, DateTime now, CancellationToken ct)
+    {
+        var examIds = await unitOfWork.Query<EduExam>().Where(e => !e.IsDeleted && SharedSubjectExams.Contains(e.Code)).Select(e => e.Id).ToListAsync(ct);
+        if (examIds.Count == 0) return;
+        foreach (var s in SharedSubjects)
+        {
+            if (await unitOfWork.Query<EduSubject>().AnyAsync(e => e.Code == s.Code || (!e.IsDeleted && e.Name.ToLower() == s.Name.ToLower()), ct)) continue;
+            var subject = new EduSubject { Name = s.Name, Code = s.Code, SortOrder = ++subjectOrder, IsActive = true, CreatedBy = "edu-seed", DateCreated = now };
+            await unitOfWork.CreateAsync(subject, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+            foreach (var examId in examIds)
+                await unitOfWork.CreateAsync(new EduExamSubject
+                {
+                    ExamId = examId, SubjectId = subject.Id, QuestionCount = s.Questions, DurationMinutes = s.Minutes,
+                    IsActive = true, CreatedBy = "edu-seed", DateCreated = now
+                }, ct);
+            for (var i = 0; i < s.Topics.Length; i++)
+                await unitOfWork.CreateAsync(new EduTopic
+                {
+                    SubjectId = subject.Id, Name = s.Topics[i], SortOrder = i, IsActive = true, CreatedBy = "edu-seed", DateCreated = now
+                }, ct);
             await unitOfWork.SaveChangesAsync(ct);
         }
     }
