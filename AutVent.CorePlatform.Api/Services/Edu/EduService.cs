@@ -96,6 +96,7 @@ public sealed partial class EduService(
     IConfiguration configuration,
     IOrgEmailQueue emailQueue,
     IOptions<EmailOptions> emailOptions,
+    IImageService images,
     ILogger<EduService> logger)
 {
     public const string ConfigKey = "edu-config";
@@ -283,6 +284,15 @@ public sealed partial class EduService(
                         && (examId == null || string.IsNullOrEmpty(c.ExamTags) || c.ExamTags.Contains($"|{examId}|")))
             .Sum(c => c.n);
 
+        // A subject that only belongs to exams students can't see yet (IGCSE while its questions are checked) stays hidden with them.
+        if (!includeInactive)
+        {
+            var open = exams.Select(e => e.Id).ToHashSet();
+            var known = await unitOfWork.Query<EduExam>().Where(x => !x.IsDeleted).Select(x => x.Id).ToListAsync(ct);
+            subjects = subjects.Where(s => links.Where(l => l.SubjectId == s.Id && known.Contains(l.ExamId)).ToList() is var own
+                                           && (own.Count == 0 || own.Any(l => open.Contains(l.ExamId)))).ToList();
+        }
+
         var subjectNames = subjects.ToDictionary(x => x.Id, x => x.Name);
         var examRows = exams.Select(e => (object)new
         {
@@ -312,7 +322,7 @@ public sealed partial class EduService(
         try
         {
             if (_seeded) return;
-            if (await unitOfWork.Query<EduExam>().AnyAsync(ct)) { _seeded = true; return; }
+            if (await unitOfWork.Query<EduExam>().AnyAsync(ct)) { await AddInternationalExamsAsync(ct); _seeded = true; return; }
 
             var now = DateTime.UtcNow;
             string[][] subjectSeed =
@@ -382,6 +392,7 @@ public sealed partial class EduService(
                         SubjectId = subjects[code].Id, Name = names[i], SortOrder = i, IsActive = true, CreatedBy = "edu-seed", DateCreated = now
                     }, ct);
             await unitOfWork.SaveChangesAsync(ct);
+            await AddInternationalExamsAsync(ct);
             _seeded = true;
         }
         finally { SeedLock.Release(); }
