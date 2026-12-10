@@ -416,7 +416,9 @@ public sealed partial class EduService(
             } : null,
             tutor = ctx.Tutor is { } t ? new
             {
-                t.Status, t.DisplayName, t.Bio, t.Qualifications, t.ReviewNote, t.Country,
+                t.Status, t.DisplayName, t.Bio, t.Qualifications, t.Country,
+                // The note on a suspension is for AutVent's records; only a turned-down application is told why.
+                reviewNote = t.Status == EduTutorStatus.Rejected ? t.ReviewNote : null,
                 subjectIds = Read<List<long>>(t.SubjectIdsJson) ?? [],
             } : null,
             signup = new { student = cfg.StudentSignupOpen, tutor = cfg.TutorSignupOpen },
