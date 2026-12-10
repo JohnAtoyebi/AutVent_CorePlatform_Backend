@@ -260,6 +260,14 @@ public sealed partial class EduService
         + string.Concat(lines.Select(l => "<p style=\"margin:4px 0;font-family:'Manrope', Arial, Helvetica, sans-serif;font-size:15px;line-height:23px;color:#17142B\">" + Enc(l) + "</p>"))
         + "</div>";
 
+    /// <summary>Why AutVent turned an application down, set as a short signed letter. Keeps the line breaks AutVent typed.</summary>
+    private static string ReviewLetter(string note) =>
+        "<div style=\"margin:6px 0 14px 0;padding:24px 24px 20px 24px;border-radius:20px;background:#FFF8EC\">"
+        + "<p style=\"margin:0;font-family:'Syne', Arial, Helvetica, sans-serif;font-size:18px;line-height:28px;font-weight:700;color:#17142B\">"
+        + Enc(note.Trim()).Replace("\r", "").Replace("\n", "<br />") + "</p>"
+        + "<p style=\"margin:18px 0 0 0;padding-top:14px;border-top:1px solid #E8E1D1;font-family:'Manrope', Arial, Helvetica, sans-serif;font-size:14px;line-height:20px;color:#5B5873\"><strong style=\"color:#17142B\">Tutor review</strong><br />AutVent Edu</p>"
+        + "</div>";
+
     // ---------------------------------------------------------------- certificates
 
     /// <summary>Tells a student their tutor issued them a certificate. Follows their "My results and certificates" switch.</summary>
@@ -314,10 +322,10 @@ public sealed partial class EduService
                     footerHtml: footer, kind: "edu-tutor-approved", options: emailOptions)
                 : EmailTemplates.EduNotice(user.EmailAddress, user.FullName,
                     subject: "About your AutVent Edu tutor application",
-                    eyebrow: "Tutor application", heading: "We couldn't approve it yet",
-                    intro: "Thanks for applying to teach on AutVent Edu. We weren't able to approve your application as it stands. You can update your details and apply again.",
-                    bodyHtml: string.IsNullOrWhiteSpace(t.ReviewNote) ? "" : ChildBlock("Note from AutVent", [t.ReviewNote!]),
-                    ctaLabel: "Update your application", ctaLink: $"{EduBase()}/welcome?as=tutor",
+                    eyebrow: "Tutor application", heading: "Your application needs a few changes",
+                    intro: "Thank you for offering to teach on AutVent Edu. We couldn't approve your application this time, but you can update it and send it again.",
+                    bodyHtml: string.IsNullOrWhiteSpace(t.ReviewNote) ? "" : ReviewLetter(t.ReviewNote),
+                    ctaLabel: "Update your application", ctaLink: $"{EduBase()}/tutor",
                     footerHtml: footer, kind: "edu-tutor-rejected", options: emailOptions);
             Queue(message, user.Id);
         }
