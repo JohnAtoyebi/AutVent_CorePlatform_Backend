@@ -121,6 +121,8 @@ public sealed partial class EduService
         var topicIds = rows.Where(x => x.TopicId != null).Select(x => x.TopicId!.Value).Distinct().ToList();
         var topics = await unitOfWork.Query<EduTopic>().Where(x => topicIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var examCodes = await unitOfWork.Query<EduExam>().ToDictionaryAsync(x => x.Id, x => x.Code, ct);
+        var courseIds = rows.Where(x => x.CourseId != null).Select(x => x.CourseId!.Value).Distinct().ToList();
+        var courseTitles = await unitOfWork.Query<EduCourse>().Where(x => courseIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Title, ct);
         return (rows.Select(x => (object)new
         {
             x.Id, x.SubjectId, subject = subjectNames.GetValueOrDefault(x.SubjectId), x.TopicId,
@@ -128,7 +130,7 @@ public sealed partial class EduService
             examIds = ParseTags(x.ExamTags), exams = ParseTags(x.ExamTags).Select(id => examCodes.GetValueOrDefault(id)).Where(c => c != null).ToList(),
             x.Text, x.Kind, accepted = Read<List<string>>(x.AcceptedJson) ?? [], x.MatchCase,
             options = Read<List<string>>(x.OptionsJson) ?? [], x.AnswerIndex, x.Explanation, x.Difficulty, x.Year,
-            x.AuthorName, x.AuthorKind, x.CourseId, x.Status, x.ReviewNote, x.TimesServed, x.TimesCorrect, x.DateCreated,
+            x.AuthorName, x.AuthorKind, x.CourseId, course = x.CourseId is { } cid ? courseTitles.GetValueOrDefault(cid) : null, x.Status, x.ReviewNote, x.TimesServed, x.TimesCorrect, x.DateCreated,
         }).ToList(), rows.Select(x => x.Id).ToList(), total);
     }
 
