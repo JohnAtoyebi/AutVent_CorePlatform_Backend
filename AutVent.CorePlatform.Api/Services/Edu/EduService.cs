@@ -249,13 +249,17 @@ public sealed partial class EduService(
         return from.AddDays(cfg.FreeTrialDays);
     }
 
-    /// <summary>A refusal when the student's free trial is over and they have no plan; null while they may practise.</summary>
+    /// <summary>
+    /// A refusal when the student's free trial or plan is over; null while they may use Edu. Once over they can only view
+    /// (results, certificates, account), buy a plan and use Earnings. Practice, mocks and courses all check this.
+    /// </summary>
     internal ApiResponse<object>? TrialOver(EduConfig cfg, EduProfile? p)
     {
         if (FreeTrialEndsAt(cfg, p) is not { } ends || ends > DateTime.UtcNow) return null;
         var hadPlan = p?.PlanCode is not null;
         return Fail(StatusCodes.Status402PaymentRequired,
-            hadPlan ? "Your plan has ended. Choose a plan to keep practising." : $"Your {cfg.FreeTrialDays}-day free trial has ended. Choose a plan to keep practising.",
+            (hadPlan ? "Your plan has ended." : $"Your {cfg.FreeTrialDays}-day free trial has ended.")
+                + " Choose a plan to keep practising, taking mocks and courses. You can still see your results and earn from referrals.",
             "TrialEnded");
     }
 

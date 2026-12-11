@@ -1181,11 +1181,11 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsGrant")
                         .HasColumnType("boolean");
 
-                    b.Property<long?>("PaidByUserId")
-                        .HasColumnType("bigint");
-
                     b.Property<DateTime?>("PaidAtUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("PaidByUserId")
+                        .HasColumnType("bigint");
 
                     b.Property<string>("PlanCode")
                         .IsRequired()
@@ -2082,6 +2082,10 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<string>("FailureReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<decimal>("Fee")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
