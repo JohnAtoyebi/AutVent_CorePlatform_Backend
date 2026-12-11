@@ -704,6 +704,7 @@ public sealed partial class EduService
         var (ctx, err) = await OpenAsync(userId, ct);
         if (err is not null) return err;
         if (Feature(ctx!.Config.Features.Courses, "Courses") is { } off) return off;
+        if (TrialOver(ctx.Config, ctx.Profile) is { } over) return over;
         var (course, closed) = await FindJoinableCourseAsync(userId, code, courseId, ct);
         if (closed is not null) return closed;
         if (await CoursePriceAsync(course!, ct) is { } price)
@@ -745,6 +746,7 @@ public sealed partial class EduService
         var (ctx, err) = await OpenAsync(userId, ct);
         if (err is not null) return err;
         if (Feature(ctx!.Config.Features.Courses, "Courses") is { } off) return off;
+        if (TrialOver(ctx.Config, ctx.Profile) is { } over) return over;
         var (course, closed) = await FindJoinableCourseAsync(userId, code, courseId, ct);
         if (closed is not null) return closed;
         if (await CoursePriceAsync(course!, ct) is not { } price) return Bad("This course is free. Join it instead.");
@@ -825,6 +827,7 @@ public sealed partial class EduService
         var (ctx, err) = await OpenAsync(userId, ct);
         if (err is not null) return err;
         if (Feature(ctx!.Config.Features.Courses, "Courses") is { } off) return off;
+        if (TrialOver(ctx.Config, ctx.Profile) is { } over) return over;
         if (!await unitOfWork.Query<EduEnrollment>().AnyAsync(x => x.CourseId == courseId && x.UserId == userId && !x.IsDeleted, ct)) return NotFound("Course");
         var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && !x.IsDeleted && !x.IsSuspended, ct);
         if (course is null) return NotFound("Course");

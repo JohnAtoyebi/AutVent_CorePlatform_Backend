@@ -52,7 +52,10 @@ public class EduWithdrawal : BaseEntity
     public long UserId { get; set; }
     /// <summary>The Friday it is due (date only, Lagos time).</summary>
     public DateTime DueDate { get; set; }
+    /// <summary>Taken from the balance in full; the earner receives Amount − Fee.</summary>
     public decimal Amount { get; set; }
+    /// <summary>The payout fee AutVent keeps, fixed when it was requested.</summary>
+    public decimal Fee { get; set; }
     public string Status { get; set; } = EduWithdrawalStatus.PendingApproval;
     /// <summary>avedu_wd_…, the Paystack transfer reference.</summary>
     public string Reference { get; set; } = string.Empty;
