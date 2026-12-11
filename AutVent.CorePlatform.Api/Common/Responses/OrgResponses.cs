@@ -18,6 +18,7 @@ public sealed class OrgPersonResponse
     public string? Occupation { get; init; }
     public string? Address { get; init; }
     public DateTime? DateOfBirth { get; init; }
+    public Dictionary<string, string> CustomFields { get; init; } = [];
     public DateTime DateCreated { get; init; }
 
     /// <summary>Groups, departments and programmes the person is in. Filled on the people list; a person can be in any number.</summary>
@@ -163,6 +164,7 @@ public sealed class OrgProjectResponse
     public string? UnitName { get; init; }
     public DateTime? StartDateUtc { get; init; }
     public DateTime? EndDateUtc { get; init; }
+    public DateTime? CompletedAtUtc { get; init; }
     public DateTime DateCreated { get; init; }
 }
 
@@ -201,6 +203,17 @@ public sealed class OrgMetricsResponse
     public decimal ExpenseTotal { get; init; }
     public decimal NetTotal { get; init; }
     public string Currency { get; init; } = "NGN";
+}
+
+public sealed class OrgCustomFieldResponse
+{
+    public long Id { get; init; }
+    public OrgPersonRole AppliesTo { get; init; }
+    public string Label { get; init; } = string.Empty;
+    public OrgCustomFieldKind Kind { get; init; }
+    public IReadOnlyList<string> Options { get; init; } = [];
+    public bool Required { get; init; }
+    public int SortOrder { get; init; }
 }
 
 /// <summary>Money AutVent holds for the workspace: what came in through Paystack and what was paid out.</summary>

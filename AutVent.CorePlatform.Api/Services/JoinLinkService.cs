@@ -802,7 +802,7 @@ public sealed class JoinLinkService(
                 await unitOfWork.SaveChangesAsync(cancellationToken);
             }
 
-            if (existing.Status != OrgRecordStatus.Active || existing.MembershipStatus is OrgMembershipStatus.Lapsed or OrgMembershipStatus.Pending)
+            if (existing.Status != OrgRecordStatus.Active || existing.MembershipStatus is OrgMembershipStatus.Lapsed or OrgMembershipStatus.Pending or OrgMembershipStatus.Inactive)
             {
                 existing.Status = OrgRecordStatus.Active;
                 if (existing.MembershipStatus.HasValue) existing.MembershipStatus = OrgMembershipStatus.Active;

@@ -151,9 +151,14 @@ public sealed class OrgService(
             }
         }
 
+        var (customFieldsJson, customFieldError) = await OrgCustomFieldService.ResolveAnswersAsync(
+            unitOfWork, business.Id, request.Role, request.CustomFields, null, cancellationToken);
+        if (customFieldError is not null) return CustomFieldInvalid<OrgPersonResponse>(customFieldError);
+
         var entity = new OrgPerson
         {
             BusinessId = business.Id,
+            CustomFieldsJson = customFieldsJson,
             FullName = request.FullName.Trim(),
             Email = NormalizeOptional(request.Email),
             Phone = NormalizeOptional(request.Phone),
@@ -303,6 +308,11 @@ public sealed class OrgService(
         var entity = await unitOfWork.Query<OrgPerson>()
             .FirstOrDefaultAsync(x => x.Id == id && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
         if (entity is null) return NotFoundEntity<OrgPersonResponse>("Person");
+
+        var (customFieldsJson, customFieldError) = await OrgCustomFieldService.ResolveAnswersAsync(
+            unitOfWork, business.Id, request.Role, request.CustomFields, entity.CustomFieldsJson ?? "{}", cancellationToken);
+        if (customFieldError is not null) return CustomFieldInvalid<OrgPersonResponse>(customFieldError);
+        entity.CustomFieldsJson = customFieldsJson == "{}" ? null : customFieldsJson;
 
         entity.FullName = request.FullName.Trim();
         var hadEmail = !string.IsNullOrWhiteSpace(entity.Email);
@@ -1423,6 +1433,7 @@ public sealed class OrgService(
     {
         var (business, accessError) = await ResolveForAsync<OrgProjectResponse>(userId, OrgPermissionNames.Create, cancellationToken);
         if (accessError is not null) return accessError;
+        if (ProjectDatesInvalid<OrgProjectResponse>(request.StartDateUtc, request.EndDateUtc) is { } datesInvalid) return datesInvalid;
 
         if (request.UnitId.HasValue)
         {
@@ -1440,6 +1451,7 @@ public sealed class OrgService(
             UnitId = request.UnitId,
             StartDateUtc = request.StartDateUtc,
             EndDateUtc = request.EndDateUtc,
+            CompletedAtUtc = CompletedAt(request.Status, request.CompletedAtUtc, null),
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = DateTime.UtcNow
@@ -1470,6 +1482,7 @@ public sealed class OrgService(
     {
         var (business, accessError) = await ResolveForAsync<OrgProjectResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
         if (accessError is not null) return accessError;
+        if (ProjectDatesInvalid<OrgProjectResponse>(request.StartDateUtc, request.EndDateUtc) is { } datesInvalid) return datesInvalid;
 
         var entity = await unitOfWork.Query<OrgProject>()
             .Include(x => x.Unit)
@@ -1482,6 +1495,7 @@ public sealed class OrgService(
         entity.UnitId = request.UnitId;
         entity.StartDateUtc = request.StartDateUtc;
         entity.EndDateUtc = request.EndDateUtc;
+        entity.CompletedAtUtc = CompletedAt(request.Status, request.CompletedAtUtc, entity.CompletedAtUtc);
         entity.DateUpdated = DateTime.UtcNow;
         entity.UpdatedBy = SystemActor;
         unitOfWork.Update(entity);
@@ -1969,8 +1983,26 @@ public sealed class OrgService(
         Occupation = x.Occupation,
         Address = x.Address,
         DateOfBirth = x.DateOfBirth,
+        CustomFields = OrgCustomFieldService.Read(x.CustomFieldsJson),
         DateCreated = x.DateCreated
     };
+
+    private static ApiResponse<T> CustomFieldInvalid<T>(string message) =>
+        ApiResponse<T>.Failed(StatusCodes.Status400BadRequest, message, [new ApiError("ValidationFailed", message, "customFields")]);
+
+    /// <summary>Completed projects carry the day they finished: the one given, the one already set, or now.</summary>
+    private static DateTime? CompletedAt(OrgProjectStatus status, DateTime? requested, DateTime? existing) =>
+        status != OrgProjectStatus.Completed
+            ? null
+            : requested.HasValue
+                ? DateTime.SpecifyKind(requested.Value, requested.Value.Kind == DateTimeKind.Unspecified ? DateTimeKind.Utc : requested.Value.Kind).ToUniversalTime()
+                : existing ?? DateTime.UtcNow;
+
+    private static ApiResponse<T>? ProjectDatesInvalid<T>(DateTime? start, DateTime? end) =>
+        start.HasValue && end.HasValue && end.Value.Date < start.Value.Date
+            ? ApiResponse<T>.Failed(StatusCodes.Status400BadRequest, "The due date can't be before the start date.",
+                [new ApiError("ValidationFailed", "The due date can't be before the start date.", "endDateUtc")])
+            : null;
 
     /// <summary>A birthday is a date, not a moment: keep the day and store it as UTC midnight.</summary>
     private static DateTime? DateOnlyUtc(DateTime? value) =>
@@ -2084,6 +2116,7 @@ public sealed class OrgService(
         UnitName = x.Unit?.Name,
         StartDateUtc = x.StartDateUtc,
         EndDateUtc = x.EndDateUtc,
+        CompletedAtUtc = x.CompletedAtUtc,
         DateCreated = x.DateCreated
     };
 
