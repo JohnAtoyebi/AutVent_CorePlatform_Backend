@@ -25,7 +25,6 @@ public sealed partial class AdminEduService
                 Earned = g.Sum(x => x.Amount),
                 FromReferrals = g.Where(x => x.Source == EduEarningSource.Referral).Sum(x => x.Amount),
                 FromCourses = g.Where(x => x.Source == EduEarningSource.CourseFee).Sum(x => x.Amount),
-                Paying = g.Where(x => x.Source == EduEarningSource.Referral).Select(x => x.SourceUserId).Distinct().Count(),
             }).ToListAsync(ct);
         var perUserOut = await unitOfWork.Query<EduWithdrawal>().AsNoTracking().Where(x => !x.IsDeleted)
             .GroupBy(x => x.UserId).Select(g => new
@@ -42,6 +41,12 @@ public sealed partial class AdminEduService
         var referredCounts = await unitOfWork.Query<ReferralRecord>().AsNoTracking()
             .Where(x => !x.IsDeleted && eduUserIds.Contains(x.ReferrerId))
             .GroupBy(x => x.ReferrerId).Select(g => new { UserId = g.Key, N = g.Count() }).ToDictionaryAsync(x => x.UserId, x => x.N, ct);
+        // How many of each earner's referrals have paid for something, rewarded or not (paused program, first payment only).
+        var payerIds = unitOfWork.Query<EduPayment>().Where(x => !x.IsDeleted && x.Status == "Paid" && !x.IsGrant).Select(x => x.PaidByUserId ?? x.UserId);
+        var payingCounts = await unitOfWork.Query<ReferralRecord>().AsNoTracking()
+            .Where(x => !x.IsDeleted && eduUserIds.Contains(x.ReferrerId) && payerIds.Contains(x.ReferredUserId))
+            .GroupBy(x => x.ReferrerId).Select(g => new { UserId = g.Key, N = g.Select(x => x.ReferredUserId).Distinct().Count() })
+            .ToDictionaryAsync(x => x.UserId, x => x.N, ct);
 
         var ids = perUser.Select(x => x.UserId).Union(referredCounts.Keys).ToList();
         var users = await unitOfWork.Query<User>().AsNoTracking().Where(x => ids.Contains(x.Id))
@@ -65,7 +70,7 @@ public sealed partial class AdminEduService
                 code = u?.ReferralCode,
                 isTutor = tutors.Contains(id),
                 referred = referredCounts.GetValueOrDefault(id),
-                paying = e?.Paying ?? 0,
+                paying = payingCounts.GetValueOrDefault(id),
                 fromReferrals = e?.FromReferrals ?? 0,
                 fromCourses = e?.FromCourses ?? 0,
                 earned,

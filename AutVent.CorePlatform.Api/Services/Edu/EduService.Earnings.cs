@@ -235,6 +235,21 @@ public sealed partial class EduService
         return code;
     }
 
+    /// <summary>
+    /// Which of these people have paid for something on Edu (a plan or a course, not an AutVent grant). Someone counts
+    /// whether they paid for themselves or, as a parent, for a child. This is "paid", whatever reward it earned.
+    /// </summary>
+    internal async Task<HashSet<long>> PaidUsersAsync(IReadOnlyCollection<long> userIds, CancellationToken ct)
+    {
+        if (userIds.Count == 0) return [];
+        var payers = await unitOfWork.Query<EduPayment>().AsNoTracking()
+            .Where(x => !x.IsDeleted && x.Status == "Paid" && !x.IsGrant)
+            .Select(x => x.PaidByUserId ?? x.UserId)
+            .Where(id => userIds.Contains(id))
+            .Distinct().ToListAsync(ct);
+        return [.. payers];
+    }
+
     public async Task<ApiResponse<object>> MyEarningsAsync(long userId, CancellationToken ct)
     {
         var (ctx, error) = await OpenAsync(userId, ct);
@@ -256,6 +271,7 @@ public sealed partial class EduService
         var earnings = await unitOfWork.Query<EduEarning>().AsNoTracking().Where(x => x.UserId == userId && !x.IsDeleted)
             .Select(x => new { x.Source, x.SourceUserId, x.CourseId, x.GrossAmount, x.Amount, x.Basis, x.DateCreated }).ToListAsync(ct);
         var referralBy = earnings.Where(x => x.Source == EduEarningSource.Referral).GroupBy(x => x.SourceUserId).ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
+        var paidIds = await PaidUsersAsync(ids, ct);
 
         string Role(long id)
         {
@@ -299,7 +315,7 @@ public sealed partial class EduService
             totals = new
             {
                 referred = referred.Count,
-                paying = referralBy.Count,
+                paying = paidIds.Count,
                 earned,
                 fromReferrals = earnings.Where(x => x.Source == EduEarningSource.Referral).Sum(x => x.Amount),
                 fromCourses = earnings.Where(x => x.Source == EduEarningSource.CourseFee).Sum(x => x.Amount),
@@ -307,7 +323,7 @@ public sealed partial class EduService
                 onTheWay = withdrawals.Where(x => EduWithdrawalStatus.Open.Contains(x.Status)).Sum(x => x.Amount),
                 paidOut = withdrawals.Where(x => x.Status == EduWithdrawalStatus.Paid).Sum(x => x.Amount),
             },
-            people = referred.Select(x => new { name = x.FullName, role = Role(x.Id), joined = x.Joined, earned = referralBy.GetValueOrDefault(x.Id) }),
+            people = referred.Select(x => new { name = x.FullName, role = Role(x.Id), joined = x.Joined, paid = paidIds.Contains(x.Id), earned = referralBy.GetValueOrDefault(x.Id) }),
             sales = sales.Select(x => new
             {
                 course = courseTitles.GetValueOrDefault(x.CourseId ?? 0) ?? "Course",
