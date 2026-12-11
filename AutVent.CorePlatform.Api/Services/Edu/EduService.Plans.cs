@@ -88,16 +88,23 @@ public sealed partial class EduService
             if (paidMinor < ToMinor(payment.Amount) || !string.Equals(tx.Currency, "NGN", StringComparison.OrdinalIgnoreCase))
             {
                 logger.LogWarning("Edu payment {Reference} paid {Paid} {Currency}; expected {Expected}.", clean, paidMinor, tx.Currency, ToMinor(payment.Amount));
-                return (Fail(StatusCodes.Status409Conflict, "This payment doesn't match the plan. Contact support.", "PaymentMismatch"), false);
+                return (Fail(StatusCodes.Status409Conflict, "This payment doesn't match what was bought. Contact support.", "PaymentMismatch"), false);
             }
 
             payment.Status = "Paid";
             payment.PaidAtUtc = tx.PaidAtUtc ?? DateTime.UtcNow;
             payment.DateUpdated = DateTime.UtcNow;
             unitOfWork.Update(payment);
-            await ApplyPlanAsync(payment.UserId, payment.PlanCode, payment.Days, ct);
+            EduCourse? course = null;
+            if (payment.CourseId is { } courseId)
+            {
+                course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId, ct);
+                if (course is not null) await EnrollAsync(course, payment.UserId, ct);
+            }
+            else await ApplyPlanAsync(payment.UserId, payment.PlanCode, payment.Days, ct);
+            await RecordEarningsAsync(payment, course, ct);
             await unitOfWork.SaveChangesAsync(ct);
-            return (Ok(PaymentView(payment), "Payment received. Your plan is active."), false);
+            return (Ok(PaymentView(payment), course is null ? "Payment received. Your plan is active." : $"Payment received. You've joined {course.Title}."), false);
         }
         finally { PaymentLock.Release(); }
     }
@@ -137,7 +144,7 @@ public sealed partial class EduService
         profile.DateUpdated = now;
     }
 
-    private static object PaymentView(EduPayment p) => new { p.Reference, p.PlanCode, p.PlanName, p.Amount, p.Days, p.Status, p.PaidAtUtc };
+    private static object PaymentView(EduPayment p) => new { p.Reference, p.PlanCode, p.PlanName, p.Amount, p.Days, p.Status, p.PaidAtUtc, p.CourseId };
 
     public async Task<ApiResponse<object>> MyPaymentsAsync(long userId, CancellationToken ct)
     {

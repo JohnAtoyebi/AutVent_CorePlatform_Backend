@@ -44,7 +44,9 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpDelete("children/{studentUserId:long}")] public async Task<IActionResult> Unlink(long studentUserId, CancellationToken ct) => R(await edu.UnlinkChildAsync(CurrentUserId, studentUserId, ct));
 
     // courses (student)
-    [HttpGet("courses")] public async Task<IActionResult> Courses(CancellationToken ct) => R(await edu.StudentCoursesAsync(CurrentUserId, ct));
+    [HttpGet("courses")] public async Task<IActionResult> Courses([FromQuery] int page = 1, [FromQuery] string? search = null, CancellationToken ct = default) => R(await edu.StudentCoursesAsync(CurrentUserId, page, search, ct));
+    [HttpPost("courses/checkout")] public async Task<IActionResult> CourseCheckoutByCode([FromBody] JoinEduCourseRequest r, CancellationToken ct) => R(await edu.CourseCheckoutAsync(CurrentUserId, r.Code, null, ct));
+    [HttpPost("courses/{id:long}/checkout")] public async Task<IActionResult> CourseCheckout(long id, CancellationToken ct) => R(await edu.CourseCheckoutAsync(CurrentUserId, null, id, ct));
     [HttpPost("courses/join")] public async Task<IActionResult> Join([FromBody] JoinEduCourseRequest r, CancellationToken ct) => R(await edu.JoinCourseAsync(CurrentUserId, r.Code, null, ct));
     [HttpPost("courses/{id:long}/join")] public async Task<IActionResult> JoinListed(long id, CancellationToken ct) => R(await edu.JoinCourseAsync(CurrentUserId, null, id, ct));
     [HttpDelete("courses/{id:long}/enrollment")] public async Task<IActionResult> Leave(long id, CancellationToken ct) => R(await edu.LeaveCourseAsync(CurrentUserId, id, ct));
@@ -53,6 +55,13 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpGet("certificates")] public async Task<IActionResult> Certificates(CancellationToken ct) => R(await edu.MyCertificatesAsync(CurrentUserId, ct));
 
     // plans
+    // earnings (referrals and course fees) and withdrawals
+    [HttpGet("earnings")] public async Task<IActionResult> Earnings(CancellationToken ct) => R(await edu.MyEarningsAsync(CurrentUserId, ct));
+    [HttpPost("earnings/code")] public async Task<IActionResult> GenerateReferralCode(CancellationToken ct) => R(await edu.GenerateReferralCodeAsync(CurrentUserId, ct));
+    [HttpGet("earnings/banks")] public async Task<IActionResult> PayoutBanks(CancellationToken ct) => R(await edu.PayoutBanksAsync(CurrentUserId, ct));
+    [HttpPut("earnings/account")] public async Task<IActionResult> PayoutAccount([FromBody] SaveEduPayoutAccountRequest r, CancellationToken ct) => R(await edu.SavePayoutAccountAsync(CurrentUserId, r, ct));
+    [HttpPost("earnings/withdraw")] public async Task<IActionResult> Withdraw([FromBody] RequestEduWithdrawalRequest r, CancellationToken ct) => R(await edu.RequestWithdrawalAsync(CurrentUserId, r, ct));
+
     [HttpPost("plans/{code}/checkout")] public async Task<IActionResult> Checkout(string code, CancellationToken ct) => R(await edu.CheckoutAsync(CurrentUserId, code, ct));
     [HttpGet("plans/payments/{reference}")] public async Task<IActionResult> PaymentStatus(string reference, CancellationToken ct) => R(await edu.PaymentStatusAsync(CurrentUserId, reference, ct));
     [HttpGet("plans/payments")] public async Task<IActionResult> Payments(CancellationToken ct) => R(await edu.MyPaymentsAsync(CurrentUserId, ct));
@@ -116,4 +125,12 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPut("users/{userId:long}/plan")] public async Task<IActionResult> Plan(long userId, [FromBody] GrantEduPlanRequest r, CancellationToken ct) => R(await admin.GrantPlanAsync(CurrentUserId, userId, r, ct));
     [HttpPost("users/{userId:long}/suspend")] public async Task<IActionResult> Suspend(long userId, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendUserAsync(userId, r, ct));
     [HttpGet("payments")] public async Task<IActionResult> Payments(CancellationToken ct) => R(await admin.PaymentsAsync(ct));
+
+    [HttpGet("earnings")] public async Task<IActionResult> Earnings(CancellationToken ct) => R(await admin.EarningsAsync(ct));
+    [HttpPut("earnings/settings")] public async Task<IActionResult> EarningsSettings([FromBody] EduEarningsSettings r, CancellationToken ct) => R(await admin.SaveEarningsSettingsAsync(CurrentUserId, r, ct));
+    [HttpGet("withdrawals")] public async Task<IActionResult> Withdrawals([FromQuery] string? status, CancellationToken ct) => R(await admin.WithdrawalsAsync(status, ct));
+    [HttpPost("withdrawals/{id:long}/approve")] public async Task<IActionResult> ApproveWithdrawal(long id, CancellationToken ct) => R(await admin.ApproveWithdrawalAsync(CurrentUserId, id, ct));
+    [HttpPost("withdrawals/{id:long}/reject")] public async Task<IActionResult> RejectWithdrawal(long id, [FromBody] EduWithdrawalDecisionRequest r, CancellationToken ct) => R(await admin.RejectWithdrawalAsync(CurrentUserId, id, r.Reason, ct));
+    [HttpPost("withdrawals/{id:long}/otp")] public async Task<IActionResult> WithdrawalOtp(long id, [FromBody] EduWithdrawalOtpRequest r, CancellationToken ct) => R(await admin.FinalizeWithdrawalAsync(id, r.Otp, ct));
+    [HttpPost("withdrawals/{id:long}/refresh")] public async Task<IActionResult> RefreshWithdrawal(long id, CancellationToken ct) => R(await admin.RefreshWithdrawalAsync(id, ct));
 }

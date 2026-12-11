@@ -74,6 +74,13 @@ public sealed class WebhooksController(
         if (!SecretMatches(secret))
             return Unauthorized(new { message = "Invalid webhook secret" });
 
+        // Edu withdrawals (avedu_wd_…) are sent by Paystack transfer too.
+        if (request.Reference?.StartsWith(AutVent.CorePlatform.Api.Services.Edu.EduService.WithdrawalReferencePrefix, StringComparison.Ordinal) == true)
+        {
+            var edu = await eduService.RefreshWithdrawalAsync(request.Reference, cancellationToken);
+            return StatusCode(edu.StatusCode, edu);
+        }
+
         var response = await reconciliationService.SyncPayoutFromWebhookAsync(request.Reference, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }

@@ -435,6 +435,7 @@ public sealed partial class EduService(
             signup = new { student = cfg.StudentSignupOpen, tutor = cfg.TutorSignupOpen },
             features = cfg.Features,
             tutorRules = cfg.Tutors,
+            courseFees = (await GetEarningsSettingsAsync(ct)).CourseFees,
             plan = new
             {
                 code = plan?.Code, name = plan?.Name ?? "Free", expiresAtUtc = plan is null ? null : ctx.Profile?.PlanExpiresAtUtc,
