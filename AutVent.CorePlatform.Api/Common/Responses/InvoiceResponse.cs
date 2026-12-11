@@ -5,8 +5,10 @@ namespace AutVent.CorePlatform.Api.Common.Responses;
 public sealed class InvoiceItemResponse
 {
     public long Id { get; init; }
-    public long ProductId { get; init; }
+    public long? ProductId { get; init; }
+    /// <summary>The product's name, or the line's description when it has no product.</summary>
     public string ProductName { get; init; } = string.Empty;
+    public string? Description { get; init; }
     public long Quantity { get; init; }
     public decimal UnitPrice { get; init; }
     public decimal Discount { get; init; }
@@ -17,9 +19,15 @@ public sealed class InvoiceResponse
 {
     public long Id { get; init; }
     public string InvoiceNumber { get; init; } = string.Empty;
-    public long StoreId { get; init; }
+    public long? StoreId { get; init; }
+    public long? BusinessId { get; init; }
     public long? CustomerId { get; init; }
     public string? CustomerName { get; init; }
+    public long? ClientId { get; init; }
+    public string? ClientName { get; init; }
+    public string? ClientEmail { get; init; }
+    public string? ClientPhone { get; init; }
+    public string? ClientAddress { get; init; }
     public DateTime IssueDate { get; init; }
     public DateTime DueDate { get; init; }
     public InvoicePaymentTerms PaymentTerms { get; init; }

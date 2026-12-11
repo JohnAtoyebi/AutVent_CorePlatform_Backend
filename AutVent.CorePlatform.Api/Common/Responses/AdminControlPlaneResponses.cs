@@ -8,6 +8,12 @@ public sealed class AdminWorkspaceStaffResponse
     public string RoleName { get; init; } = string.Empty;
     public bool IsActive { get; init; }
     public string InviteStatus { get; init; } = string.Empty;
+    /// <summary>The workspace owner, who can't be restricted on their own (restrict the workspace instead).</summary>
+    public bool IsOwner { get; init; }
+    /// <summary>ViewOnly or Blocked when AutVent has restricted this person; null otherwise.</summary>
+    public string? RestrictionMode { get; init; }
+    public string? RestrictionReason { get; init; }
+    public DateTime? RestrictedUntil { get; init; }
 }
 
 public sealed class AdminOperatorResponse

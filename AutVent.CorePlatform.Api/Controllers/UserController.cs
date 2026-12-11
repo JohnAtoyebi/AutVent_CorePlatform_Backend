@@ -27,10 +27,12 @@ public class UserController(
     {
         var permissions = await permissionAccess.GetPermissionNamesAsync(CurrentUserId, cancellationToken);
         var allowedModules = await permissionAccess.GetAllowedModulesAsync(CurrentUserId, cancellationToken);
+        var roleName = await permissionAccess.GetRoleNameAsync(CurrentUserId, cancellationToken);
         return Ok(ApiResponse<UserPermissionsResponse>.Ok(new UserPermissionsResponse
         {
             Permissions = permissions,
-            AllowedModules = allowedModules
+            AllowedModules = allowedModules,
+            RoleName = roleName
         }));
     }
 

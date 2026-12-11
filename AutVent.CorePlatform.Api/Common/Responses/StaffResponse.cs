@@ -2,6 +2,11 @@ namespace AutVent.CorePlatform.Api.Common.Responses;
 
 public sealed class StaffResponse
 {
+    /// <summary>Set by AutVent: "ViewOnly" or "Blocked"; null when unrestricted or the end date has passed.
+    /// Only the workspace owner gets this list, so the reason is theirs to see.</summary>
+    public string? RestrictionMode { get; init; }
+    public string? RestrictionReason { get; init; }
+    public DateTime? RestrictedUntil { get; init; }
     public long StaffId { get; init; }
     public string FullName { get; init; } = string.Empty;
     public string EmailAddress { get; init; } = string.Empty;
@@ -14,6 +19,13 @@ public sealed class StaffResponse
     public string InviteStatus { get; init; } = "Pending";
     public bool IsActive { get; init; }
     public DateTime CreatedAt { get; init; }
+    public string? JobTitle { get; init; }
+    public long? DepartmentId { get; init; }
+    public string? DepartmentName { get; init; }
+    public long? ManagerId { get; init; }
+    public string? ManagerName { get; init; }
+    /// <summary>True when they're the head of their department.</summary>
+    public bool IsDepartmentHead { get; init; }
 }
 
 public sealed class StaffStoreAccessResponse

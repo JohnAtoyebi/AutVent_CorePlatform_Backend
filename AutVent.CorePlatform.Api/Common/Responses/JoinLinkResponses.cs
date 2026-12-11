@@ -30,6 +30,10 @@ public sealed class JoinLinkResponse
     /// <summary>Role joiners get. Null means the limited Member role.</summary>
     public long? RoleId { get; init; }
     public string RoleName { get; init; } = "Member";
+
+    /// <summary>The group joiners are added to, if any.</summary>
+    public long? UnitId { get; init; }
+    public string? UnitName { get; init; }
 }
 
 public sealed class JoinRequestResponse
@@ -62,8 +66,11 @@ public sealed class PublicJoinLinkResponse
     public decimal? FeeAmount { get; init; }
     public string Currency { get; init; } = "NGN";
 
-    /// <summary>Null when there's no limit.</summary>
+    /// <summary>Null when there's no limit. Takes the group's member limit into account.</summary>
     public int? SpotsLeft { get; init; }
+
+    /// <summary>The group joiners are added to, if any.</summary>
+    public string? GroupName { get; init; }
 
     /// <summary>Extra questions to show on the form, after name, email and phone.</summary>
     public IReadOnlyList<JoinLinkField> CustomFields { get; init; } = [];

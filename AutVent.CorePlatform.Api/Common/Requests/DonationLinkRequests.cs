@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Domain.Enums;
 using System.ComponentModel.DataAnnotations;
 
 namespace AutVent.CorePlatform.Api.Common.Requests;
@@ -23,6 +24,9 @@ public sealed class SaveDonationLinkRequest
 
     /// <summary>Null: open until turned off.</summary>
     public DateTime? ExpiresAtUtc { get; init; }
+
+    /// <summary>Donation (default) or Dues. Kept as it is when a link is edited without it.</summary>
+    public OrgLedgerEntryType? EntryType { get; init; }
 }
 
 public sealed class DonateRequest

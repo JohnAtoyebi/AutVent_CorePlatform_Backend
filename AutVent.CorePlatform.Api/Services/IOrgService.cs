@@ -9,6 +9,7 @@ public interface IOrgService
 {
     Task<ApiResponse<PagedResponse<OrgPersonResponse>>> ListPeopleAsync(long userId, PagedQueryRequest request, OrgPersonRole? role, CancellationToken cancellationToken = default);
     Task<ApiResponse<OrgPersonResponse>> CreatePersonAsync(long userId, CreateOrgPersonRequest request, CancellationToken cancellationToken = default);
+    Task<ApiResponse<OrgPeopleImportResponse>> ImportPeopleAsync(long userId, IFormFile? file, OrgPersonRole role, CancellationToken cancellationToken = default);
     Task<ApiResponse<OrgPersonResponse>> UpdatePersonAsync(long userId, long id, UpdateOrgPersonRequest request, CancellationToken cancellationToken = default);
     Task<ApiResponse<object>> DeletePersonAsync(long userId, long id, CancellationToken cancellationToken = default);
 

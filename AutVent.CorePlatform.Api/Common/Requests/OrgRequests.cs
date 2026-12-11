@@ -92,6 +92,13 @@ public sealed class CreateOrgUnitRequest
     public string? Description { get; init; }
 
     public OrgRecordStatus Status { get; init; } = OrgRecordStatus.Active;
+
+    /// <summary>Most people the group can hold. Empty means no limit.</summary>
+    [Range(1, 100000)]
+    public int? MaxMembers { get; init; }
+
+    /// <summary>Departments: the staff member who leads it.</summary>
+    public long? HeadStaffId { get; init; }
 }
 
 public sealed class UpdateOrgUnitRequest
@@ -105,6 +112,13 @@ public sealed class UpdateOrgUnitRequest
     public string? Description { get; init; }
 
     public OrgRecordStatus Status { get; init; } = OrgRecordStatus.Active;
+
+    /// <summary>Most people the group can hold. Empty means no limit.</summary>
+    [Range(1, 100000)]
+    public int? MaxMembers { get; init; }
+
+    /// <summary>Departments: leave out to keep the head; 0 removes it.</summary>
+    public long? HeadStaffId { get; init; }
 }
 
 public sealed class CreateOrgEventRequest
@@ -134,6 +148,10 @@ public sealed class CreateOrgEventRequest
     /// <summary>People to email. Empty means everyone who usually hears about events.</summary>
     [MaxLength(2000)]
     public List<long>? RecipientPersonIds { get; init; }
+
+    /// <summary>Staff to email as well (company meetings). Empty with no people picked means everyone.</summary>
+    [MaxLength(2000)]
+    public List<long>? RecipientStaffIds { get; init; }
 
     /// <summary>Send the email about it at this time instead of now. Empty sends it straight away.</summary>
     public DateTime? NotifyAtUtc { get; init; }
@@ -166,6 +184,10 @@ public sealed class UpdateOrgEventRequest
     /// <summary>People to email. Empty means everyone who usually hears about events.</summary>
     [MaxLength(2000)]
     public List<long>? RecipientPersonIds { get; init; }
+
+    /// <summary>Staff to email as well (company meetings). Empty with no people picked means everyone.</summary>
+    [MaxLength(2000)]
+    public List<long>? RecipientStaffIds { get; init; }
 
     /// <summary>Send the email about it at this time instead of now. Empty sends it straight away.</summary>
     public DateTime? NotifyAtUtc { get; init; }
@@ -411,4 +433,24 @@ public sealed class SaveOrgCustomFieldRequest
     public bool Required { get; init; }
 
     public int SortOrder { get; init; }
+}
+
+public sealed class OrgTransactionQuery
+{
+    /// <summary>"all" (default), "in" for payments received, "out" for payouts.</summary>
+    [MaxLength(10)]
+    public string? Kind { get; init; }
+
+    /// <summary>Matches reference, payer, note or the payout's bank.</summary>
+    [MaxLength(100)]
+    public string? Search { get; init; }
+
+    public DateTime? From { get; init; }
+    public DateTime? To { get; init; }
+
+    [Range(1, int.MaxValue)]
+    public int PageNumber { get; init; } = 1;
+
+    [Range(1, 100)]
+    public int PageSize { get; init; } = 25;
 }

@@ -20,6 +20,34 @@ public sealed class OrgPersonResponse
     public DateTime? DateOfBirth { get; init; }
     public Dictionary<string, string> CustomFields { get; init; } = [];
     public DateTime DateCreated { get; init; }
+
+    /// <summary>Groups, departments and programmes the person is in. Filled on the people list; a person can be in any number.</summary>
+    public IReadOnlyList<OrgPersonUnitResponse> Units { get; set; } = [];
+}
+
+public sealed class OrgPersonUnitResponse
+{
+    public long Id { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public OrgUnitKind Kind { get; init; }
+}
+
+/// <summary>What happened to each row of an uploaded people spreadsheet.</summary>
+public sealed class OrgPeopleImportResponse
+{
+    public int Added { get; init; }
+
+    /// <summary>Rows whose email was already on the list (or earlier in the same file).</summary>
+    public int Skipped { get; init; }
+
+    /// <summary>Rows that weren't added, with the spreadsheet row number and why.</summary>
+    public IReadOnlyList<OrgPeopleImportProblem> Problems { get; init; } = [];
+}
+
+public sealed class OrgPeopleImportProblem
+{
+    public int Row { get; init; }
+    public string Message { get; init; } = string.Empty;
 }
 
 public sealed class OrgUnitResponse
@@ -31,7 +59,16 @@ public sealed class OrgUnitResponse
     public string? Description { get; init; }
     public OrgRecordStatus Status { get; init; }
     public int MemberCount { get; init; }
+
+    /// <summary>Null means no limit.</summary>
+    public int? MaxMembers { get; init; }
     public DateTime DateCreated { get; init; }
+
+    /// <summary>Departments: who leads it, and how many staff work in it.</summary>
+    public long? HeadStaffId { get; init; }
+    public string? HeadName { get; init; }
+    public string? HeadJobTitle { get; init; }
+    public int StaffCount { get; init; }
 }
 
 public sealed class OrgEventResponse
@@ -47,6 +84,7 @@ public sealed class OrgEventResponse
     public string? Notes { get; init; }
     public string? MeetingUrl { get; init; }
     public IReadOnlyList<long> RecipientPersonIds { get; init; } = [];
+    public IReadOnlyList<long> RecipientStaffIds { get; init; } = [];
 
     /// <summary>When the "new event" email is due, if it hasn't gone yet.</summary>
     public DateTime? NoticeAtUtc { get; init; }
@@ -85,6 +123,8 @@ public sealed class OrgUnitMembershipResponse
     public string UnitName { get; init; } = string.Empty;
     public long PersonId { get; init; }
     public string PersonName { get; init; } = string.Empty;
+    public string? PersonEmail { get; init; }
+    public string? PersonPhone { get; init; }
     public string? RoleLabel { get; init; }
     public string? Notes { get; init; }
     public DateTime DateCreated { get; init; }
@@ -108,6 +148,9 @@ public sealed class OrgLedgerEntryResponse
     public string? Notes { get; init; }
     public OrgLedgerEntryStatus Status { get; init; }
     public DateTime DateCreated { get; init; }
+
+    /// <summary>Paystack confirmed this payment, so it can't be edited or deleted.</summary>
+    public bool IsPaystackPayment { get; init; }
 }
 
 public sealed class OrgProjectResponse
@@ -171,4 +214,47 @@ public sealed class OrgCustomFieldResponse
     public IReadOnlyList<string> Options { get; init; } = [];
     public bool Required { get; init; }
     public int SortOrder { get; init; }
+}
+
+/// <summary>Money AutVent holds for the workspace: what came in through Paystack and what was paid out.</summary>
+public sealed class OrgTransactionsResponse
+{
+    public OrgTransactionSummaryResponse Summary { get; init; } = new();
+    public PagedResponse<OrgTransactionResponse> Transactions { get; init; } = new();
+}
+
+public sealed class OrgTransactionSummaryResponse
+{
+    /// <summary>Everything paid in through Paystack, before fees.</summary>
+    public decimal Received { get; init; }
+    public decimal Fees { get; init; }
+    /// <summary>Received minus Paystack's fees.</summary>
+    public decimal Net { get; init; }
+    public decimal PaidOut { get; init; }
+    /// <summary>Payouts sent and not yet confirmed by the bank.</summary>
+    public decimal InFlight { get; init; }
+    /// <summary>Net minus payouts paid or on their way: what AutVent still holds for the workspace.</summary>
+    public decimal Available { get; init; }
+    public string Currency { get; init; } = "NGN";
+}
+
+public sealed class OrgTransactionResponse
+{
+    /// <summary>"in-{id}" for a payment, "out-{id}" for a payout.</summary>
+    public string Id { get; init; } = string.Empty;
+    /// <summary>"in" or "out".</summary>
+    public string Direction { get; init; } = "in";
+    /// <summary>Donation link, Join fee, Bank transfer, Paystack payment or Payout.</summary>
+    public string Source { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    /// <summary>Who paid, or the bank account a payout went to.</summary>
+    public string? Counterparty { get; init; }
+    public string? Channel { get; init; }
+    public string Reference { get; init; } = string.Empty;
+    public decimal Amount { get; init; }
+    public decimal Fee { get; init; }
+    public decimal Net { get; init; }
+    public string Currency { get; init; } = "NGN";
+    public string Status { get; init; } = string.Empty;
+    public DateTime OccurredAtUtc { get; init; }
 }

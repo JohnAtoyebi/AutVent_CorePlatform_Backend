@@ -1,3 +1,5 @@
+using AutVent.CorePlatform.Domain.Enums;
+
 namespace AutVent.CorePlatform.Api.Common.Responses;
 
 public sealed class DonationLinkResponse
@@ -17,6 +19,7 @@ public sealed class DonationLinkResponse
     public decimal Raised { get; init; }
     public int DonationCount { get; init; }
     public DateTime DateCreated { get; init; }
+    public OrgLedgerEntryType EntryType { get; init; }
 }
 
 public sealed class DonationResponse
@@ -46,6 +49,9 @@ public sealed class PublicDonationLinkResponse
     public int? DonationCount { get; init; }
     public string Currency { get; init; } = "NGN";
     public DateTime? ExpiresAtUtc { get; init; }
+
+    /// <summary>Donation or Dues: the page says "Give" or "Pay dues".</summary>
+    public OrgLedgerEntryType EntryType { get; init; }
 }
 
 public sealed class DonateResponse
@@ -63,4 +69,5 @@ public sealed class DonationPaymentStatusResponse
     public string DonorName { get; init; } = string.Empty;
     public decimal Amount { get; init; }
     public string Currency { get; init; } = "NGN";
+    public OrgLedgerEntryType EntryType { get; init; }
 }

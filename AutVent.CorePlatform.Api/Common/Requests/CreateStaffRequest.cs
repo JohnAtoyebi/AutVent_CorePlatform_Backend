@@ -25,6 +25,16 @@ public sealed class CreateStaffRequest
     public bool HasAccessToAllStores { get; init; } = false;
 
     public List<long>? StoreIds { get; init; }
+
+    /// <summary>Their position, e.g. "Finance Manager".</summary>
+    [MaxLength(120)]
+    public string? JobTitle { get; init; }
+
+    /// <summary>A department (OrgUnit of kind Department) in this workspace.</summary>
+    public long? DepartmentId { get; init; }
+
+    /// <summary>The staff member they report to.</summary>
+    public long? ManagerId { get; init; }
 }
 
 public sealed class UpdateStaffRequest
@@ -47,6 +57,16 @@ public sealed class UpdateStaffRequest
     public bool? HasAccessToAllStores { get; init; }
 
     public List<long>? StoreIds { get; init; }
+
+    /// <summary>Leave out to keep; an empty string clears it.</summary>
+    [MaxLength(120)]
+    public string? JobTitle { get; init; }
+
+    /// <summary>Leave out to keep; 0 takes them out of their department.</summary>
+    public long? DepartmentId { get; init; }
+
+    /// <summary>Leave out to keep; 0 means they report to no one.</summary>
+    public long? ManagerId { get; init; }
 }
 
 public sealed class UpdateRolePermissionsRequest

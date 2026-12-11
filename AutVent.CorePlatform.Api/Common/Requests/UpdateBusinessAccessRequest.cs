@@ -9,4 +9,10 @@ public sealed class UpdateBusinessAccessRequest
     public string AccessForce { get; init; } = "inherit";
 
     public string? OperatorNote { get; init; }
+
+    /// <summary>Required when locking (view-only): why, shown to the owner.</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>When the lock lifts by itself (UTC); null means until an admin lifts it.</summary>
+    public DateTime? Until { get; init; }
 }

@@ -26,6 +26,25 @@ public sealed class OrgController(IOrgService orgService) : ApiControllerBase
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>Adds everyone in an uploaded .xlsx (the template) or .csv to one list, e.g. members.</summary>
+    [HttpPost("people/import")]
+    [RequestSizeLimit(6 * 1024 * 1024)]
+    public async Task<IActionResult> ImportPeople(IFormFile? file, [FromQuery] OrgPersonRole role, CancellationToken cancellationToken)
+    {
+        var response = await orgService.ImportPeopleAsync(CurrentUserId, file, role == default ? OrgPersonRole.Member : role, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>The spreadsheet to fill in for an import. Public, like the product template.</summary>
+    [HttpGet("people/import-template")]
+    [AllowAnonymous]
+    public IActionResult GetPeopleImportTemplate([FromQuery] OrgPersonRole role)
+    {
+        var listRole = role == default ? OrgPersonRole.Member : role;
+        var stream = OrgPeopleImport.GenerateTemplate(listRole);
+        return File(stream, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"AutVent-{listRole}-import.xlsx");
+    }
+
     [HttpPut("people/{id:long}")]
     public async Task<IActionResult> UpdatePerson(long id, [FromBody] UpdateOrgPersonRequest request, CancellationToken cancellationToken)
     {

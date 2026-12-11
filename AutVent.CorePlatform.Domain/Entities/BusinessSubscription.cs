@@ -11,6 +11,8 @@ public class BusinessSubscription : BaseEntity
     public DateTime TrialEndDate { get; set; }
     public DateTime? PlanStartDate { get; set; }
     public DateTime? PlanEndDate { get; set; }
+    /// <summary>Days before the end the last renewal reminder was for (7, then 1); null when none sent yet.</summary>
+    public int? RenewalReminderDays { get; set; }
 
     public virtual Business Business { get; set; } = null!;
     public virtual SubscriptionPlanDefinition SubscriptionPlan { get; set; } = null!;

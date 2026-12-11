@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
@@ -12,7 +13,7 @@ using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class AdminMerchantService(
+public sealed partial class AdminMerchantService(
     IUnitOfWork unitOfWork,
     IBusinessService businessService,
     IAccessContext accessContext,
@@ -35,6 +36,19 @@ public sealed class AdminMerchantService(
 
         var normalizedEmail = request.EmailAddress.Trim().ToLowerInvariant();
         var normalizedPhone = request.PhoneNumber.Trim();
+
+        // The same rule people meet when they choose their own password.
+        if (!string.IsNullOrWhiteSpace(request.Password) && !StrongPassword().IsMatch(request.Password.Trim()))
+        {
+            return ApiResponse<ProvisionMerchantResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "Password is too weak",
+                [new ApiError("WeakPassword", "Use at least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol", nameof(request.Password))]);
+        }
+
+        // The account and the workspace are made together or not at all: a failed workspace must not
+        // leave behind an account that then blocks a retry with the same email.
+        await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
         var existingUser = await unitOfWork.Query<User>()
             .FirstOrDefaultAsync(u => u.EmailAddress.ToLower() == normalizedEmail, cancellationToken);
@@ -65,6 +79,8 @@ public sealed class AdminMerchantService(
                 ReferralCode = await GenerateUniqueReferralCodeAsync(cancellationToken),
                 RoleId = ownerRole?.Id,
                 IsEmailVerified = true,
+                // Someone else knows this password, so the owner picks their own on first sign-in.
+                MustChangePassword = true,
                 IsActive = true,
                 CreatedBy = actorUserId.ToString(),
                 DateCreated = now
@@ -81,6 +97,7 @@ public sealed class AdminMerchantService(
 
             if (hasBusiness)
             {
+                await unitOfWork.RollbackTransactionAsync(transaction, cancellationToken);
                 return ApiResponse<ProvisionMerchantResponse>.Failed(
                     StatusCodes.Status409Conflict,
                     "This user already has a business",
@@ -112,14 +129,23 @@ public sealed class AdminMerchantService(
             Country = request.Country?.Trim()
         };
 
-        var createResult = await businessService.CreateAsync(createBusinessRequest, userId, cancellationToken);
+        // Admins can create any type. A new owner with a generated password gets one email with their
+        // sign-in details instead of the signup welcome as well.
+        var createResult = await businessService.CreateAsync(
+            createBusinessRequest,
+            userId,
+            new BusinessCreateOptions(AllowUnofferedType: true, SendWelcomeEmail: temporaryPassword is null),
+            cancellationToken);
         if (!createResult.Success || createResult.Data is null)
         {
+            await unitOfWork.RollbackTransactionAsync(transaction, cancellationToken);
             return ApiResponse<ProvisionMerchantResponse>.Failed(
                 createResult.StatusCode,
                 createResult.Message ?? "Failed to create business",
                 createResult.Errors);
         }
+
+        await unitOfWork.CommitTransactionAsync(transaction, cancellationToken);
 
         if (!string.IsNullOrWhiteSpace(temporaryPassword))
         {
@@ -170,6 +196,9 @@ public sealed class AdminMerchantService(
 
         return Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
     }
+
+    [GeneratedRegex(@"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$")]
+    private static partial Regex StrongPassword();
 
     private static string GenerateTemporaryPassword()
     {

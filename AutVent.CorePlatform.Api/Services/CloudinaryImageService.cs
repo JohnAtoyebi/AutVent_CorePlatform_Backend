@@ -25,6 +25,7 @@ public sealed class CloudinaryImageService : IImageService
     private readonly Cloudinary _cloudinary;
     private readonly IUnitOfWork _unitOfWork;
     private readonly string _envPrefix;
+    private readonly string _ownImages;
 
     public CloudinaryImageService(IOptions<CloudinaryOptions> options, IUnitOfWork unitOfWork, IWebHostEnvironment env)
     {
@@ -33,6 +34,7 @@ public sealed class CloudinaryImageService : IImageService
         _cloudinary = new Cloudinary(account) { Api = { Secure = true } };
         _unitOfWork = unitOfWork;
         _envPrefix = env.IsProduction() ? "prod" : "dev";
+        _ownImages = $"https://res.cloudinary.com/{opt.CloudName}/image/upload/";
     }
 
     public async Task<ImageUploadResult> UploadAsync(IFormFile file, long userId, ImageType imageType, CancellationToken cancellationToken = default)
@@ -66,6 +68,25 @@ public sealed class CloudinaryImageService : IImageService
 
         return new ImageUploadResult(result.SecureUrl.ToString(), result.PublicId);
     }
+
+    public async Task<ImageUploadResult> UploadToFolderAsync(byte[] image, string fileName, string folder, CancellationToken cancellationToken = default)
+    {
+        await using var stream = new MemoryStream(image);
+        var result = await _cloudinary.UploadAsync(new ImageUploadParams
+        {
+            File = new FileDescription(fileName, stream),
+            Folder = $"{_envPrefix}/{folder}",
+            UniqueFilename = true,
+            Overwrite = false
+        }, cancellationToken);
+
+        if (result.Error is not null)
+            throw new InvalidOperationException($"Cloudinary upload failed: {result.Error.Message}");
+
+        return new ImageUploadResult(result.SecureUrl.ToString(), result.PublicId);
+    }
+
+    public bool IsOwnImage(string url) => url.StartsWith(_ownImages, StringComparison.Ordinal);
 
     public async Task DeleteAsync(string publicId, CancellationToken cancellationToken = default)
     {

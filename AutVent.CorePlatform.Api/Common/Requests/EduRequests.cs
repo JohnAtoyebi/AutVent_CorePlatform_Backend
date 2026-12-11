@@ -1,0 +1,252 @@
+namespace AutVent.CorePlatform.Api.Common.Requests;
+
+// ---------------------------------------------------------------- AutVent Edu
+
+public sealed class SaveEduProfileRequest
+{
+    public bool IsStudent { get; init; }
+    public bool IsParent { get; init; }
+    public List<long>? TargetExamIds { get; init; }
+    public List<long>? SubjectIds { get; init; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Required for a new profile.</summary>
+    public string? Country { get; init; }
+}
+
+public sealed class ApplyEduTutorRequest
+{
+    public string DisplayName { get; init; } = string.Empty;
+    public string? Bio { get; init; }
+    public string? Qualifications { get; init; }
+    public List<long>? SubjectIds { get; init; }
+    /// <summary>ISO 3166-1 alpha-2 code, e.g. NG. Required for a new application.</summary>
+    public string? Country { get; init; }
+}
+
+public sealed class StartEduPracticeRequest
+{
+    public long SubjectId { get; init; }
+    /// <summary>Several subjects mixed together. When empty, SubjectId is used.</summary>
+    public List<long>? SubjectIds { get; init; }
+    public long? ExamId { get; init; }
+    /// <summary>Only with one subject.</summary>
+    public long? TopicId { get; init; }
+    public int Count { get; init; } = 20;
+    /// <summary>0 = untimed.</summary>
+    public int Minutes { get; init; }
+}
+
+public sealed class StartEduMockRequest
+{
+    public long ExamId { get; init; }
+    public List<long> SubjectIds { get; init; } = [];
+}
+
+public sealed class SaveEduAnswersRequest
+{
+    /// <summary>Item index → chosen option, as shown.</summary>
+    public Dictionary<int, int> Answers { get; init; } = [];
+    /// <summary>Item index → what the student typed, for questions without options. Blank clears it.</summary>
+    public Dictionary<int, string?>? Typed { get; init; }
+    /// <summary>Every item flagged to come back to. Null leaves the saved flags alone.</summary>
+    public List<int>? Flagged { get; init; }
+}
+
+public sealed class ReportEduQuestionRequest
+{
+    public int Index { get; init; }
+    /// <summary>WrongAnswer, Unclear, Mistake or Other.</summary>
+    public string? Reason { get; init; }
+    public string? Note { get; init; }
+}
+
+public sealed class CheckEduAnswerRequest
+{
+    public int Index { get; init; }
+    public int Choice { get; init; }
+    /// <summary>The typed answer, for a question without options.</summary>
+    public string? Typed { get; init; }
+}
+
+public sealed class LinkEduChildRequest
+{
+    public string Code { get; init; } = string.Empty;
+}
+
+public sealed class JoinEduCourseRequest
+{
+    public string Code { get; init; } = string.Empty;
+}
+
+public sealed class SaveEduQuestionRequest
+{
+    public long SubjectId { get; init; }
+    public long? TopicId { get; init; }
+    /// <summary>Or a topic name: found or created under the subject.</summary>
+    public string? TopicName { get; init; }
+    public List<long>? ExamIds { get; init; }
+    public string Text { get; init; } = string.Empty;
+    public List<string> Options { get; init; } = [];
+    public int AnswerIndex { get; init; }
+    /// <summary>Choice (default) or Typed. Fixed once the question is saved.</summary>
+    public string? Kind { get; init; }
+    /// <summary>Typed only: every answer that counts as right, the main one first.</summary>
+    public List<string>? Accepted { get; init; }
+    /// <summary>Typed only: capitals must match.</summary>
+    public bool MatchCase { get; init; }
+    public string? Explanation { get; init; }
+    /// <summary>The address the diagram upload returned. Blank removes it.</summary>
+    public string? ImageUrl { get; init; }
+    public string? Difficulty { get; init; }
+    public int? Year { get; init; }
+    /// <summary>Tutors only: keep the question inside one of their courses.</summary>
+    public long? CourseId { get; init; }
+}
+
+/// <summary>A diagram for a question: a PNG, JPEG or WebP, base64.</summary>
+public sealed class UploadEduImageRequest
+{
+    public string? Data { get; init; }
+}
+
+/// <summary>
+/// Rows from a CSV upload. Subject and exams by name or code; answer as a letter (A–E), or with no options the
+/// answer itself, several split by |.
+/// </summary>
+public sealed class BulkEduQuestionsRequest
+{
+    public long? CourseId { get; init; }
+    public List<EduQuestionRow> Rows { get; init; } = [];
+}
+
+public sealed class EduQuestionRow
+{
+    public string? Subject { get; init; }
+    public string? Topic { get; init; }
+    /// <summary>"WAEC|NECO", blank for any exam.</summary>
+    public string? Exams { get; init; }
+    public string? Question { get; init; }
+    public string? OptionA { get; init; }
+    public string? OptionB { get; init; }
+    public string? OptionC { get; init; }
+    public string? OptionD { get; init; }
+    public string? OptionE { get; init; }
+    public string? Answer { get; init; }
+    /// <summary>"typed" when students type the answer. Not needed if the options are blank, unless the answer is a lone A–E.</summary>
+    public string? Type { get; init; }
+    /// <summary>"yes" when capitals must match in a typed answer.</summary>
+    public string? MatchCase { get; init; }
+    public string? Explanation { get; init; }
+    public string? Difficulty { get; init; }
+    public int? Year { get; init; }
+}
+
+public sealed class SaveEduCourseRequest
+{
+    public string Title { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public long SubjectId { get; init; }
+    public long? ExamId { get; init; }
+    public bool IsListed { get; init; }
+    public bool CertificatesEnabled { get; init; }
+    public int PassMark { get; init; } = 50;
+}
+
+public sealed class SaveEduPracticeSetRequest
+{
+    public string Title { get; init; } = string.Empty;
+    public string? Instructions { get; init; }
+    public List<long>? QuestionIds { get; init; }
+    public int RandomCount { get; init; }
+    public int DurationMinutes { get; init; }
+    public int MaxAttempts { get; init; }
+    public DateTime? OpensAtUtc { get; init; }
+    public DateTime? ClosesAtUtc { get; init; }
+    public bool IsPublished { get; init; }
+}
+
+public sealed class AddEduCourseStudentRequest
+{
+    public string Email { get; init; } = string.Empty;
+}
+
+public sealed class IssueEduCertificateRequest
+{
+    public long UserId { get; init; }
+    public string? Note { get; init; }
+}
+
+// ---------------------------------------------------------------- admin
+
+public sealed class SaveEduExamRequest
+{
+    public string Code { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public int CombinedDurationMinutes { get; init; }
+    public int MaxSubjectsPerMock { get; init; } = 1;
+    public int SortOrder { get; init; }
+    public bool IsActive { get; init; } = true;
+    /// <summary>Replaces the exam's subject list when given.</summary>
+    public List<EduExamSubjectInput>? Subjects { get; init; }
+}
+
+public sealed class EduExamSubjectInput
+{
+    public long SubjectId { get; init; }
+    public int QuestionCount { get; init; } = 50;
+    public int DurationMinutes { get; init; } = 60;
+    public bool IsCompulsory { get; init; }
+}
+
+public sealed class SaveEduSubjectRequest
+{
+    public string Name { get; init; } = string.Empty;
+    public string? Code { get; init; }
+    public int SortOrder { get; init; }
+    public bool IsActive { get; init; } = true;
+    /// <summary>Topic names to add (existing ones are kept).</summary>
+    public List<string>? AddTopics { get; init; }
+}
+
+public sealed class EduDecisionRequest
+{
+    /// <summary>approve, reject, suspend or reinstate.</summary>
+    public string Decision { get; init; } = string.Empty;
+    public string? Note { get; init; }
+}
+
+public sealed class EduBulkDecisionRequest
+{
+    public List<long> Ids { get; init; } = [];
+    public string Decision { get; init; } = string.Empty;
+    public string? Note { get; init; }
+}
+
+public sealed class GrantEduPlanRequest
+{
+    /// <summary>Plan code, or null to move the user back to the free plan.</summary>
+    public string? PlanCode { get; init; }
+    public int Days { get; init; } = 30;
+}
+
+public sealed class SuspendEduRequest
+{
+    public bool Suspended { get; init; }
+    public string? Reason { get; init; }
+}
+
+public sealed class SaveEduEmailSettingsRequest
+{
+    public bool? Results { get; init; }
+    public bool? ChildResults { get; init; }
+    public bool? WeeklySummary { get; init; }
+}
+
+/// <summary>From the link in an email: no sign-in, the token says whose emails.</summary>
+public sealed class SetEduEmailByTokenRequest
+{
+    public string? Token { get; init; }
+    /// <summary>results, child or weekly.</summary>
+    public string? Kind { get; init; }
+    public bool? On { get; init; }
+}

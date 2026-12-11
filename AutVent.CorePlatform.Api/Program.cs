@@ -79,7 +79,33 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSettings.Key)),
             ClockSkew = TimeSpan.Zero
         };
+        options.Events = new JwtBearerEvents
+        {
+            // Browsers can't set headers on a WebSocket, so the chat hub takes its short-lived ticket
+            // from the query string. Only on /hubs.
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(accessToken) && context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            },
+            // A realtime ticket opens the hub and nothing else.
+            OnTokenValidated = context =>
+            {
+                var scope = context.Principal?.FindFirst(JwtTokenService.ScopeClaim)?.Value
+                    ?? context.Principal?.FindFirst("http://schemas.microsoft.com/identity/claims/scope")?.Value;
+                if (scope == JwtTokenService.RealtimeScope && !context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                {
+                    context.Fail("This token only opens the realtime connection.");
+                }
+                return Task.CompletedTask;
+            }
+        };
     });
+builder.Services.AddSignalR();
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("PlatformAdminOnly", policy =>
@@ -88,38 +114,51 @@ builder.Services.AddAuthorization(options =>
                 (c.Type == System.Security.Claims.ClaimTypes.Role || c.Type == "role") &&
                 c.Value.StartsWith("BackOffice", StringComparison.Ordinal))));
 });
+builder.Services.AddSingleton<AttemptThrottle>();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    // Per signed-in user, falling back to client IP. A single global window
-    // throttled the whole platform at 100 calls a minute, and every server-side
-    // call arrives from the web app's one IP, so the user id is the real key.
-    options.AddPolicy("fixed", httpContext =>
+    options.OnRejected = async (context, ct) =>
     {
-        var userId = httpContext.User.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub)?.Value
-            ?? httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-        var key = userId is not null
-            ? $"user:{userId}"
-            : $"ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
-        return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+        // Every limit here is a one-minute window.
+        context.HttpContext.Response.Headers.RetryAfter = "60";
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            ApiResponse<object>.Failed(
+                StatusCodes.Status429TooManyRequests,
+                "Too many tries. Wait a minute and try again.",
+                [new ApiError("TooManyRequests", "Too many tries. Wait a minute and try again.")]), ct);
+    };
+
+    static RateLimitPartition<string> PerMinute(string key, int limit) =>
+        RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = userId is not null ? 600 : 200,
+            PermitLimit = limit,
             Window = TimeSpan.FromMinutes(1),
             QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
             QueueLimit = 0
         });
+
+    // Addresses are the real visitor's when our own site vouches for them (ClientAddressMiddleware). One address
+    // can still be a whole school or mobile network, so these are generous and AttemptThrottle guards each account.
+    // Calls nobody vouched for may be a whole site's traffic (before its secret is set), so they keep the old 200.
+
+    // Everything without a policy of its own: per signed-in user, or per address when signed out.
+    options.AddPolicy("fixed", http =>
+    {
+        var userId = http.User.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub)?.Value
+            ?? http.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (userId is not null) return PerMinute($"user:{userId}", 600);
+        return ClientAddressMiddleware.IsVouched(http)
+            ? PerMinute($"visitor:{ClientAddressMiddleware.Key(http)}", 600)
+            : PerMinute($"ip:{ClientAddressMiddleware.Key(http)}", 200);
     });
-    // Per client IP, so one caller brute-forcing credentials can't lock everyone else out.
-    options.AddPolicy("auth", httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 20,
-                Window = TimeSpan.FromMinutes(1),
-                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                QueueLimit = 0
-            }));
+    // Sign-in, sign-up, codes, invites and checkout.
+    options.AddPolicy("auth", http => ClientAddressMiddleware.IsVouched(http)
+        ? PerMinute($"visitor:{ClientAddressMiddleware.Key(http)}", 100)
+        : PerMinute($"ip:{ClientAddressMiddleware.Key(http)}", 200));
+    // Session refreshes get their own count: a refused one signs the person out, so a rush of sign-ins must not
+    // use it up. The token is a long random value, so this isn't where guessing is stopped.
+    options.AddPolicy("refresh", http => PerMinute($"ip:{ClientAddressMiddleware.Key(http)}", 600));
 });
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
@@ -224,6 +263,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseForwardedHeaders();
+app.UseMiddleware<ClientAddressMiddleware>();
 app.UseExceptionHandler();
 if (!app.Environment.IsProduction())
 {
@@ -240,6 +280,12 @@ app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => true })
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = check => check.Tags.Contains("live") });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
 
-app.MapControllers().RequireRateLimiting("fixed");
+// "fixed" only where an endpoint has no policy of its own. RequireRateLimiting("fixed") here would win over them all.
+app.MapControllers().Add(endpoint =>
+{
+    if (!endpoint.Metadata.Any(x => x is EnableRateLimitingAttribute or DisableRateLimitingAttribute))
+        endpoint.Metadata.Add(new EnableRateLimitingAttribute("fixed"));
+});
+app.MapHub<AutVent.CorePlatform.Api.Realtime.SupportChatHub>(AutVent.CorePlatform.Api.Realtime.SupportChatHub.Path);
 
 app.Run();

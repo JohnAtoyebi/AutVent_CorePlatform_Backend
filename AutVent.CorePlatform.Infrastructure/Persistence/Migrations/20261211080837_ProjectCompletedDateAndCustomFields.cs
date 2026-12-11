@@ -18,10 +18,6 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                 type: "timestamp with time zone",
                 nullable: true);
 
-            // Projects already marked Completed: use the last time they changed as the finish date.
-            migrationBuilder.Sql(
-                "UPDATE \"OrgProjects\" SET \"CompletedAtUtc\" = COALESCE(\"DateUpdated\", \"DateCreated\") WHERE \"Status\" = 4;");
-
             migrationBuilder.AddColumn<string>(
                 name: "CustomFieldsJson",
                 table: "OrgPeople",

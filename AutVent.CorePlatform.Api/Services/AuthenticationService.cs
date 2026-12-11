@@ -7,6 +7,7 @@ using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Common.Security;
+using AutVent.CorePlatform.Api.Infrastructure;
 using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
@@ -23,9 +24,13 @@ public sealed class AuthenticationService(
     IOptions<EmailOptions> emailOptions,
     IOptions<AppOptions> appOptions,
     IJwtTokenService jwtTokenService,
-    IAuditLogService auditLogService) : IAuthenticationService
+    IAuditLogService auditLogService,
+    AttemptThrottle throttle,
+    IHttpContextAccessor httpContextAccessor) : IAuthenticationService
 {
     private const string SystemActor = "system";
+
+    private string EduBase() => EduLinks.Base(configuration, appOptions.Value.FrontendBaseUrl);
 
     /// <summary>Hash of a random throwaway value, verified against when the email is unknown.</summary>
     private static readonly string TimingDummyHash =
@@ -34,6 +39,15 @@ public sealed class AuthenticationService(
     public async Task<ApiResponse<SignInResponse>> SignInAsync(SignInRequest request, CancellationToken cancellationToken = default)
     {
         var normalizedEmail = request.EmailAddress.Trim().ToLowerInvariant();
+
+        // Same answer whether or not the account exists.
+        var address = ClientAddressMiddleware.Key(httpContextAccessor.HttpContext);
+        if (!throttle.TryPassword(normalizedEmail, address))
+        {
+            const string message = "Too many wrong passwords. Wait 15 minutes, or reset your password.";
+            return ApiResponse<SignInResponse>.Failed(
+                StatusCodes.Status429TooManyRequests, message, [new ApiError("TooManyPasswordTries", message)]);
+        }
 
         var user = await unitOfWork.Query<User>()
             .Include(x => x.Role)
@@ -51,6 +65,8 @@ public sealed class AuthenticationService(
                 [new ApiError("InvalidCredentials", "Email or password is incorrect")]);
         }
 
+        throttle.PasswordAccepted(normalizedEmail, address);
+
         // Suspend checks before email verification so merchants never get a
         // misleading "verify your email" prompt after admin deactivation.
         // A new sign-up stays inactive until it verifies its email; that isn't a
@@ -64,16 +80,8 @@ public sealed class AuthenticationService(
                 [new ApiError("AccountSuspended", "This account has been suspended. Contact support.", nameof(request.EmailAddress))]);
         }
 
-        var business = await unitOfWork.Query<Business>()
-            .FirstOrDefaultAsync(x => x.UserId == user.Id, cancellationToken);
+        var business = await WorkspaceOfAsync(user.Id, cancellationToken);
 
-        if (business is not null && (!business.IsActive || business.DateSuspended is not null))
-        {
-            return ApiResponse<SignInResponse>.Failed(
-                StatusCodes.Status403Forbidden,
-                "Workspace suspended",
-                [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Contact support.", nameof(request.EmailAddress))]);
-        }
 
         if (!user.IsEmailVerified)
         {
@@ -94,7 +102,7 @@ public sealed class AuthenticationService(
 
         if (user.TwoFactorEnabled)
         {
-            return await StartTwoFactorAsync(user, cancellationToken);
+            return await StartTwoFactorAsync(user, request.App, cancellationToken);
         }
 
         var session = await IssueSessionAsync(user, business, cancellationToken);
@@ -108,7 +116,7 @@ public sealed class AuthenticationService(
     private static readonly TimeSpan TwoFactorChallengeLifetime = TimeSpan.FromMinutes(30);
 
     /// <summary>Password was right: email a code and hand back a challenge token instead of a session.</summary>
-    private async Task<ApiResponse<SignInResponse>> StartTwoFactorAsync(User user, CancellationToken cancellationToken)
+    private async Task<ApiResponse<SignInResponse>> StartTwoFactorAsync(User user, string? app, CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
 
@@ -146,7 +154,7 @@ public sealed class AuthenticationService(
         await unitOfWork.CreateAsync(challenge, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, cancellationToken))
+        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, app, cancellationToken))
         {
             return ApiResponse<SignInResponse>.Failed(
                 StatusCodes.Status503ServiceUnavailable,
@@ -236,15 +244,7 @@ public sealed class AuthenticationService(
                 [new ApiError("AccountSuspended", "This account has been suspended. Contact support.")]);
         }
 
-        var business = await unitOfWork.Query<Business>()
-            .FirstOrDefaultAsync(x => x.UserId == user.Id, cancellationToken);
-        if (business is not null && (!business.IsActive || business.DateSuspended is not null))
-        {
-            return ApiResponse<SignInResponse>.Failed(
-                StatusCodes.Status403Forbidden,
-                "Workspace suspended",
-                [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Contact support.")]);
-        }
+        var business = await WorkspaceOfAsync(user.Id, cancellationToken);
 
         var session = await IssueSessionAsync(user, business, cancellationToken);
         return ApiResponse<SignInResponse>.Ok(session, "Sign in successful");
@@ -301,7 +301,7 @@ public sealed class AuthenticationService(
         unitOfWork.Update(challenge);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, cancellationToken))
+        if (!await TrySendTwoFactorCodeAsync(user, code, challenge.DateExpired, request.App, cancellationToken))
         {
             return ApiResponse<ResendTwoFactorResponse>.Failed(
                 StatusCodes.Status503ServiceUnavailable,
@@ -321,12 +321,14 @@ public sealed class AuthenticationService(
             .FirstOrDefaultAsync(x => x.TokenHash == tokenHash && !x.IsUsed, cancellationToken);
     }
 
-    private async Task<bool> TrySendTwoFactorCodeAsync(User user, string code, DateTime expiresAtUtc, CancellationToken cancellationToken)
+    private async Task<bool> TrySendTwoFactorCodeAsync(User user, string code, DateTime expiresAtUtc, string? app, CancellationToken cancellationToken)
     {
         try
         {
             await emailProvider.SendAsync(
-                EmailTemplates.SignInCode(user.EmailAddress, user.FullName, code, expiresAtUtc, emailOptions),
+                EduLinks.IsEdu(app)
+                    ? EmailTemplates.EduCode(user.EmailAddress, user.FullName, code, expiresAtUtc, signingIn: true, emailOptions)
+                    : EmailTemplates.SignInCode(user.EmailAddress, user.FullName, code, expiresAtUtc, emailOptions),
                 cancellationToken);
             return true;
         }
@@ -342,6 +344,23 @@ public sealed class AuthenticationService(
 
     private static string GenerateTwoFactorCode() =>
         RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+
+    /// <summary>
+    /// The workspace the person owns, else the one they're active staff in (same rule as the
+    /// access checks), so invited staff land in their workspace instead of onboarding.
+    /// </summary>
+    private async Task<Business?> WorkspaceOfAsync(long userId, CancellationToken cancellationToken)
+    {
+        var owned = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, cancellationToken);
+        if (owned is not null) return owned;
+
+        return await unitOfWork.Query<Staff>()
+            .Where(x => x.UserId == userId && !x.IsDeleted && x.IsActive && x.Business != null && !x.Business.IsDeleted)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Business)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
 
     /// <summary>Issues access and refresh tokens and records the sign-in.</summary>
     private async Task<SignInResponse> IssueSessionAsync(User user, Business? business, CancellationToken cancellationToken)
@@ -399,6 +418,14 @@ public sealed class AuthenticationService(
             throw new InvalidOperationException("PasswordResetBaseUrl is not configured.");
         }
 
+        // Same answer whether or not the account exists.
+        if (!throttle.TryResetLink(normalizedEmail))
+        {
+            const string message = "Too many reset links asked for. Check your inbox and spam, or try again in 15 minutes.";
+            return ApiResponse<ForgotPasswordResponse>.Failed(
+                StatusCodes.Status429TooManyRequests, message, [new ApiError("TooManyResetLinks", message)]);
+        }
+
         var user = await unitOfWork.Query<User>()
             .FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == normalizedEmail, cancellationToken);
 
@@ -439,10 +466,14 @@ public sealed class AuthenticationService(
         await unitOfWork.CreateAsync(resetToken, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
+        var forEdu = EduLinks.IsEdu(request.App);
+        if (forEdu) resetBaseUrl = $"{EduBase()}/reset-password";
         var resetLink = $"{resetBaseUrl.TrimEnd('/')}?token={Uri.EscapeDataString(rawToken)}";
 
         await emailProvider.SendAsync(
-            EmailTemplates.ForgotPassword(normalizedEmail, user.FullName, resetLink, expiresAt, emailOptions),
+            forEdu
+                ? EmailTemplates.EduForgotPassword(normalizedEmail, user.FullName, resetLink, expiresAt, emailOptions)
+                : EmailTemplates.ForgotPassword(normalizedEmail, user.FullName, resetLink, expiresAt, emailOptions),
             cancellationToken);
 
         var response = new ForgotPasswordResponse
@@ -498,6 +529,7 @@ public sealed class AuthenticationService(
         }
 
         user.Password = PasswordHasher.Hash(request.NewPassword);
+        user.MustChangePassword = false;
         user.UpdatedBy = SystemActor;
         user.DateUpdated = now;
 
@@ -509,8 +541,19 @@ public sealed class AuthenticationService(
         unitOfWork.Update(resetToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
+        // Sign every device out: whoever prompted the reset may still be signed in somewhere.
+        await unitOfWork.Query<RefreshToken>()
+            .Where(x => x.UserId == user.Id && !x.IsRevoked)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(x => x.IsRevoked, true)
+                .SetProperty(x => x.DateUpdated, now)
+                .SetProperty(x => x.UpdatedBy, SystemActor), cancellationToken);
+        throttle.PasswordReset(user.EmailAddress.ToLowerInvariant(), ClientAddressMiddleware.Key(httpContextAccessor.HttpContext));
+
         await emailProvider.SendAsync(
-            EmailTemplates.PasswordReset(user.EmailAddress, user.FullName, appOptions.Value.AutVentLoginUrl, emailOptions),
+            EduLinks.IsEdu(request.App)
+                ? EmailTemplates.EduPasswordReset(user.EmailAddress, user.FullName, $"{EduBase()}/sign-in", emailOptions)
+                : EmailTemplates.PasswordReset(user.EmailAddress, user.FullName, appOptions.Value.AutVentLoginUrl, emailOptions),
             cancellationToken);
 
         var response = new ResetPasswordResponse
@@ -522,14 +565,21 @@ public sealed class AuthenticationService(
         return ApiResponse<ResetPasswordResponse>.Ok(response, "Password reset successful");
     }
 
+    /// <summary>How long a just-rotated refresh token may still be used by requests already in flight.</summary>
+    private static readonly TimeSpan ReuseGrace = TimeSpan.FromSeconds(30);
+
     public async Task<ApiResponse<RefreshTokenResponse>> RefreshTokenAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
 
+        // Refresh tokens are stored hashed. Older rows written by this method held the raw
+        // value, so match either until those expire.
+        var rawToken = request.RefreshToken?.Trim() ?? string.Empty;
+        var tokenHash = SecretHasher.Sha256(rawToken);
         var storedToken = await unitOfWork.Query<RefreshToken>()
             .Include(x => x.User)
                 .ThenInclude(x => x.Role)
-            .FirstOrDefaultAsync(x => x.Token == request.RefreshToken, cancellationToken);
+            .FirstOrDefaultAsync(x => x.Token == tokenHash || x.Token == rawToken, cancellationToken);
 
         if (storedToken is null)
         {
@@ -539,7 +589,12 @@ public sealed class AuthenticationService(
                 [new ApiError("InvalidRefreshToken", "The refresh token is invalid", nameof(request.RefreshToken))]);
         }
 
-        if (storedToken.IsUsed || storedToken.IsRevoked || storedToken.DateExpired <= now)
+        // A page often fires several requests at once, and each may try to refresh with the same
+        // token. Let a token that was rotated a moment ago be used again, so those don't sign the
+        // user out; anything older, or revoked, is refused.
+        var justRotated = storedToken.IsUsed && !storedToken.IsRevoked
+            && storedToken.DateUpdated is { } usedAt && now - usedAt <= ReuseGrace;
+        if ((storedToken.IsUsed && !justRotated) || storedToken.IsRevoked || storedToken.DateExpired <= now)
         {
             return ApiResponse<RefreshTokenResponse>.Failed(
                 StatusCodes.Status401Unauthorized,
@@ -563,35 +618,22 @@ public sealed class AuthenticationService(
                 [new ApiError("AccountSuspended", "This account has been suspended. Please sign in again.", nameof(request.RefreshToken))]);
         }
 
-        var refreshBusiness = await unitOfWork.Query<Business>()
-            .FirstOrDefaultAsync(x => x.UserId == refreshUser.Id, cancellationToken);
-        if (refreshBusiness is not null && (!refreshBusiness.IsActive || refreshBusiness.DateSuspended is not null))
+
+        if (!justRotated)
         {
-            storedToken.IsRevoked = true;
+            storedToken.IsUsed = true;
             storedToken.IsActive = false;
             storedToken.DateUpdated = now;
             storedToken.UpdatedBy = SystemActor;
             unitOfWork.Update(storedToken);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-
-            return ApiResponse<RefreshTokenResponse>.Failed(
-                StatusCodes.Status403Forbidden,
-                "Workspace suspended",
-                [new ApiError("WorkspaceSuspended", "This workspace has been suspended. Please sign in again.", nameof(request.RefreshToken))]);
         }
-
-        storedToken.IsUsed = true;
-        storedToken.IsActive = false;
-        storedToken.DateUpdated = now;
-        storedToken.UpdatedBy = SystemActor;
-        unitOfWork.Update(storedToken);
 
         var (rawRefreshToken, refreshExpiresAt) = jwtTokenService.GenerateRefreshToken();
 
         var newRefreshToken = new RefreshToken
         {
             UserId = storedToken.UserId,
-            Token = rawRefreshToken,
+            Token = SecretHasher.Sha256(rawRefreshToken),
             DateExpired = refreshExpiresAt,
             IsUsed = false,
             IsRevoked = false,

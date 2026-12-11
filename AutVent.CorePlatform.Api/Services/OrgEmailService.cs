@@ -36,7 +36,7 @@ public interface IOrgEmailService
     Task<int> AnnouncementAsync(Business business, OrgAnnouncement announcement, CancellationToken cancellationToken = default);
 
     /// <summary>Receipt to someone who gave through a donation link. They needn't be on the people list.</summary>
-    Task DonationReceiptAsync(Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle, CancellationToken cancellationToken = default);
+    Task DonationReceiptAsync(Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle, CancellationToken cancellationToken = default, string kind = "donation");
 
     /// <summary>Tells a person they've been added to a programme (or another group), with their role in it.</summary>
     Task ProgrammeAssignedAsync(Business business, OrgUnit unit, OrgPerson person, string? roleLabel, CancellationToken cancellationToken = default);
@@ -103,7 +103,7 @@ public sealed class OrgEmailService(
 
     public async Task DonationReceiptAsync(
         Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string kind = "donation")
     {
         if (string.IsNullOrWhiteSpace(donorEmail)) return;
         if (await AlreadySentAsync(business.Id, "payment-receipt", entry.Id, cancellationToken)) return;
@@ -111,11 +111,16 @@ public sealed class OrgEmailService(
         // Not saved: just carries the donor's name and address to the template.
         var donor = new OrgPerson { Id = entry.PersonId ?? 0, FullName = donorName, Email = donorEmail.Trim() };
         await SendAsync(business, donor, "payment-receipt", entry.Id, Templates.OrgPaymentReceipt,
-            $"Thank you: your donation to {business.BusinessName}",
+            kind switch
+            {
+                "dues" => $"Receipt: your dues to {business.BusinessName}",
+                "contribution" => $"Receipt: your contribution to {business.BusinessName}",
+                _ => $"Thank you: your donation to {business.BusinessName}"
+            },
             new Dictionary<string, object>
             {
-                ["paymentLabel"] = Encode($"Donation: {linkTitle}"),
-                ["paymentLabelLower"] = Encode("donation"),
+                ["paymentLabel"] = Encode($"{char.ToUpperInvariant(kind[0])}{kind[1..]}: {linkTitle}"),
+                ["paymentLabelLower"] = Encode(kind),
                 ["amount"] = Encode(FormatMoney(entry.Amount, entry.Currency)),
                 ["paidOn"] = Encode(FormatDate(entry.OccurredAtUtc)),
                 ["reference"] = Encode(string.IsNullOrWhiteSpace(entry.Reference) ? "-" : entry.Reference!)
@@ -161,9 +166,11 @@ public sealed class OrgEmailService(
             : $"{business.BusinessName} has scheduled a {noun}. Here are the details.";
 
         var alreadySent = await SentPersonIdsAsync(business.Id, kind, orgEvent.Id, cancellationToken);
+        var alreadyEmailed = await SentEmailsAsync(business.Id, kind, orgEvent.Id, cancellationToken);
         foreach (var person in await EventAudienceAsync(business, orgEvent, cancellationToken))
         {
-            if (alreadySent.Contains(person.Id)) continue;
+            // Staff go out with no person id, so a repeat run recognises them by address.
+            if (person.Id > 0 ? alreadySent.Contains(person.Id) : alreadyEmailed.Contains(person.Email!.Trim().ToLowerInvariant())) continue;
             await SendAsync(business, person, kind, orgEvent.Id, Templates.OrgEventNotice, heading,
                 EventVariables(heading, intro, orgEvent, " "), cancellationToken, save: false);
         }
@@ -190,21 +197,61 @@ public sealed class OrgEmailService(
     private static bool SendsEventEmails(Business business) =>
         IsOrgWorkspace(business) || business.OrganizationType == OrganizationType.Company;
 
-    /// <summary>The people picked for this event, or the usual audience when none were picked.</summary>
+    /// <summary>
+    /// The people (and, for a company, staff) picked for this event, or the usual audience when
+    /// nobody was picked. A company's staff all hear about it unless particular staff were picked.
+    /// </summary>
     private async Task<List<OrgPerson>> EventAudienceAsync(Business business, OrgEvent orgEvent, CancellationToken cancellationToken)
     {
         var picked = ParseIds(orgEvent.RecipientPersonIds);
-        if (picked.Count == 0) return await AudienceAsync(business, cancellationToken);
+        var pickedStaff = ParseIds(orgEvent.RecipientStaffIds);
+        var isCompany = business.OrganizationType == OrganizationType.Company;
 
-        var people = await unitOfWork.Query<OrgPerson>()
-            .Where(p => p.BusinessId == business.Id && picked.Contains(p.Id) && !p.IsDeleted
-                        && p.Status == OrgRecordStatus.Active && p.Email != null && p.Email != "")
-            .ToListAsync(cancellationToken);
+        List<OrgPerson> people;
+        if (picked.Count == 0 && pickedStaff.Count == 0)
+        {
+            people = await AudienceAsync(business, cancellationToken);
+            if (isCompany) people.AddRange(await StaffAsPeopleAsync(business.Id, null, cancellationToken));
+        }
+        else
+        {
+            people = picked.Count == 0
+                ? []
+                : await unitOfWork.Query<OrgPerson>()
+                    .Where(p => p.BusinessId == business.Id && picked.Contains(p.Id) && !p.IsDeleted
+                                && p.Status == OrgRecordStatus.Active && p.Email != null && p.Email != "")
+                    .ToListAsync(cancellationToken);
+            // A company's meeting goes to all staff unless particular staff were picked.
+            if (pickedStaff.Count > 0) people.AddRange(await StaffAsPeopleAsync(business.Id, pickedStaff, cancellationToken));
+            else if (isCompany) people.AddRange(await StaffAsPeopleAsync(business.Id, null, cancellationToken));
+        }
+
         return people
             .GroupBy(p => p.Email!.Trim().ToLowerInvariant())
             .Select(g => g.First())
             .ToList();
     }
+
+    /// <summary>
+    /// Staff, shaped as unsaved org people (Id 0) so they go through the same email path.
+    /// Null ids means every staff member with an address.
+    /// </summary>
+    private async Task<List<OrgPerson>> StaffAsPeopleAsync(long businessId, IReadOnlyList<long>? ids, CancellationToken cancellationToken)
+    {
+        var query = unitOfWork.Query<Staff>()
+            .Where(s => s.BusinessId == businessId && !s.IsDeleted && s.EmailAddress != "");
+        if (ids is not null) query = query.Where(s => ids.Contains(s.Id));
+
+        return await query
+            .Select(s => new OrgPerson { Id = 0, BusinessId = businessId, FullName = s.FullName, Email = s.EmailAddress })
+            .ToListAsync(cancellationToken);
+    }
+
+    private async Task<HashSet<string>> SentEmailsAsync(long businessId, string kind, long entityId, CancellationToken cancellationToken) =>
+        (await unitOfWork.Query<OrgEmailLog>()
+            .Where(x => x.BusinessId == businessId && x.Kind == kind && x.EntityId == entityId && !x.IsDeleted)
+            .Select(x => x.ToEmail.ToLower())
+            .ToListAsync(cancellationToken)).ToHashSet();
 
     public static IReadOnlyList<long> ParseIds(string? csv) =>
         string.IsNullOrWhiteSpace(csv)

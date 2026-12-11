@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common.Validation;
 using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
@@ -11,11 +12,19 @@ using Microsoft.Extensions.Options;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IOptions<AppOptions> appOptions, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext, ILogger<BusinessService> logger) : IBusinessService
+/// <summary>How a workspace is being created. Signup uses the defaults; the admin portal can relax them.</summary>
+/// <param name="AllowUnofferedType">Admins may create any workspace type, even ones not open for signup yet.</param>
+/// <param name="SendWelcomeEmail">False when the caller sends its own email (e.g. the admin's sign-in details).</param>
+public sealed record BusinessCreateOptions(bool AllowUnofferedType = false, bool SendWelcomeEmail = true);
+
+public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider emailProvider, IOptions<EmailOptions> emailOptions, IOptions<AppOptions> appOptions, IAuditLogService auditLogService, INotificationService notificationService, IAccessContext accessContext, IPlatformSettingsService platformSettings, ILogger<BusinessService> logger) : IBusinessService
 {
     private const string SystemActor = "system";
 
-    public async Task<ApiResponse<CreateBusinessResponse>> CreateAsync(CreateBusinessRequest request, long userId, CancellationToken cancellationToken = default)
+    public Task<ApiResponse<CreateBusinessResponse>> CreateAsync(CreateBusinessRequest request, long userId, CancellationToken cancellationToken = default) =>
+        CreateAsync(request, userId, new BusinessCreateOptions(), cancellationToken);
+
+    public async Task<ApiResponse<CreateBusinessResponse>> CreateAsync(CreateBusinessRequest request, long userId, BusinessCreateOptions options, CancellationToken cancellationToken = default)
     {
         var businessName = request.Name.Trim();
         var now = DateTime.UtcNow;
@@ -51,6 +60,17 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
         }
 
         var organizationType = request.OrganizationType ?? OrganizationType.Business;
+        var platform = await platformSettings.GetConfigAsync(cancellationToken);
+
+        // Only types open for signup, unless an admin is creating it. Requests that name no type are
+        // the older store-business clients (the desktop app), which keep working.
+        if (request.OrganizationType is { } picked && !options.AllowUnofferedType && !platform.OfferedTypes.Contains(picked))
+        {
+            return ApiResponse<CreateBusinessResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "This kind of workspace isn't open for signup yet",
+                [new ApiError("TypeNotOffered", "Pick one of the workspace types offered at signup", nameof(request.OrganizationType))]);
+        }
 
         BusinessIndustry? industry = null;
         if (request.IndustryId is > 0)
@@ -118,6 +138,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             City = request.City?.Trim(),
             State = request.State?.Trim(),
             Country = request.Country?.Trim(),
+            Category = string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(),
             // null keeps the type's defaults; otherwise only what the owner picked.
             EnabledModulesJson = request.EnabledModules is null
                 ? null
@@ -171,7 +192,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             SubscriptionPlanId = starterPlan.Id,
             Status = SubscriptionStatus.Trial,
             TrialStartDate = now,
-            TrialEndDate = now.AddDays(30),
+            TrialEndDate = now.AddDays(platform.TrialDays),
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = now
@@ -206,6 +227,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
 
         // After everything is saved, so the email can quote the real trial end date and a send
         // failure can never undo the signup.
+        if (options.SendWelcomeEmail)
         try
         {
             var dashboardLink = (appOptions.Value.FrontendBaseUrl ?? string.Empty).TrimEnd('/') + "/dashboard";
@@ -259,11 +281,25 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
 
     public async Task<ApiResponse<CreateBusinessResponse>> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default)
     {
-        var business = await unitOfWork.Query<Business>()
-            .Include(x => x.BusinessIndustry)
-            .Include(x => x.StaffRange)
-            .Include(x => x.User)
-            .FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+        // The workspace they own, else the one they're active staff in (the access checks use the
+        // same rule). Without the fallback, invited staff were sent to onboarding after signing in.
+        var businessId = await unitOfWork.Query<Business>()
+            .Where(x => x.UserId == userId && !x.IsDeleted)
+            .Select(x => (long?)x.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? await unitOfWork.Query<Staff>()
+                .Where(x => x.UserId == userId && !x.IsDeleted && x.IsActive && x.Business != null && !x.Business.IsDeleted)
+                .OrderBy(x => x.Id)
+                .Select(x => (long?)x.BusinessId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+        var business = businessId is null
+            ? null
+            : await unitOfWork.Query<Business>()
+                .Include(x => x.BusinessIndustry)
+                .Include(x => x.StaffRange)
+                .Include(x => x.User)
+                .FirstOrDefaultAsync(x => x.Id == businessId.Value, cancellationToken);
 
         if (business is null)
         {
@@ -339,14 +375,17 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             business.StaffRange = staffRange;
         }
 
-        if (request.LogoUrl is not null) business.LogoUrl = request.LogoUrl.Trim();
-        if (request.Email is not null) business.Email = request.Email.Trim().ToLowerInvariant();
-        if (request.PhoneNumber is not null) business.PhoneNumber = request.PhoneNumber.Trim();
-        if (request.Website is not null) business.Website = request.Website.Trim();
-        if (request.Address is not null) business.Address = request.Address.Trim();
-        if (request.City is not null) business.City = request.City.Trim();
-        if (request.State is not null) business.State = request.State.Trim();
-        if (request.Country is not null) business.Country = request.Country.Trim();
+        // Null keeps the saved value; blank clears it.
+        if (request.LogoUrl is not null) business.LogoUrl = OptionalText.Clean(request.LogoUrl);
+        if (request.Email is not null) business.Email = OptionalText.Clean(request.Email)?.ToLowerInvariant();
+        if (request.PhoneNumber is not null) business.PhoneNumber = OptionalText.Clean(request.PhoneNumber);
+        if (request.Website is not null) business.Website = OptionalText.Clean(request.Website);
+        if (request.Address is not null) business.Address = OptionalText.Clean(request.Address);
+        if (request.City is not null) business.City = OptionalText.Clean(request.City);
+        if (request.State is not null) business.State = OptionalText.Clean(request.State);
+        if (request.Country is not null) business.Country = OptionalText.Clean(request.Country);
+        if (request.Category is not null)
+            business.Category = string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim();
 
         business.UpdatedBy = SystemActor;
         business.DateUpdated = DateTime.UtcNow;
@@ -451,6 +490,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
                 City = x.City,
                 State = x.State,
                 Country = x.Country,
+                Category = x.Category,
                 IsActive = x.IsActive,
                 DateSuspended = x.DateSuspended,
                 EnabledModules = BusinessModulesJson.Deserialize(x.EnabledModulesJson),
@@ -499,6 +539,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
             City = business.City,
             State = business.State,
             Country = business.Country,
+            Category = business.Category,
             IsActive = business.IsActive,
             DateSuspended = business.DateSuspended,
             EnabledModules = BusinessModulesJson.Deserialize(business.EnabledModulesJson),
@@ -533,6 +574,7 @@ public sealed class BusinessService(IUnitOfWork unitOfWork, IEmailProvider email
         City = business.City,
         State = business.State,
         Country = business.Country,
+        Category = business.Category,
         IsActive = business.IsActive,
         DateSuspended = business.DateSuspended,
         EnabledModules = BusinessModulesJson.Deserialize(business.EnabledModulesJson),

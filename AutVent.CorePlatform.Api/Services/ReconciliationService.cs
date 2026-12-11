@@ -15,6 +15,12 @@ public interface IReconciliationService
     Task<ApiResponse<InboundTransferResponse>> AssignInflowAsync(long adminUserId, long id, AssignInboundTransferRequest request, CancellationToken cancellationToken = default);
     Task<ApiResponse<InboundTransferResponse>> IgnoreInflowAsync(long adminUserId, long id, IgnoreInboundTransferRequest request, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Pull in a Paystack payment that never reached reconciliation (a missed webhook, or a payment from
+    /// before checkout payments were recorded here). Paystack is asked for the real amount; nothing is typed in.
+    /// </summary>
+    Task<ApiResponse<InboundTransferResponse>> RecordPaymentAsync(long adminUserId, RecordPaystackPaymentRequest request, CancellationToken cancellationToken = default);
+
     Task<ApiResponse<WorkspaceBalanceListResponse>> GetBalancesAsync(string? search, CancellationToken cancellationToken = default);
     Task<ApiResponse<PagedResponse<PayoutResponse>>> GetPayoutsAsync(PayoutQuery query, CancellationToken cancellationToken = default);
     Task<ApiResponse<IReadOnlyCollection<BankOptionResponse>>> GetBanksAsync(CancellationToken cancellationToken = default);
@@ -35,6 +41,9 @@ public sealed class ReconciliationService(
     IUnitOfWork unitOfWork,
     IPaystackClient paystack,
     IAuditLogService auditLogService,
+    IDonationLinkService donationLinks,
+    IJoinLinkService joinLinks,
+    IOrgService orgService,
     IConfiguration configuration,
     ILogger<ReconciliationService> logger) : IReconciliationService
 {
@@ -182,6 +191,169 @@ public sealed class ReconciliationService(
 
         return ApiResponse<InboundTransferResponse>.Ok(await LoadInflowAsync(transfer.Id, cancellationToken), "Transfer set aside");
     }
+
+    public async Task<ApiResponse<InboundTransferResponse>> RecordPaymentAsync(
+        long adminUserId, RecordPaystackPaymentRequest request, CancellationToken cancellationToken = default)
+    {
+        var reference = (request.Reference ?? string.Empty).Trim();
+        if (reference.Length == 0) return Invalid<InboundTransferResponse>("ReferenceRequired", "Enter the Paystack reference.", "reference");
+
+        var already = await FindInflowIdAsync(reference, cancellationToken);
+        if (already is not null)
+            return Conflict<InboundTransferResponse>("AlreadyRecorded", "This payment is already in reconciliation.");
+
+        PaystackTransaction? transaction;
+        try
+        {
+            transaction = await paystack.VerifyTransactionAsync(reference, cancellationToken);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Couldn't verify {Reference} with Paystack.", reference);
+            return Unavailable<InboundTransferResponse>("Couldn't reach Paystack. Try again in a minute.");
+        }
+        if (transaction is null) return NotFound<InboundTransferResponse>("Paystack payment");
+        if (!string.Equals(transaction.Status, "success", StringComparison.OrdinalIgnoreCase))
+            return Conflict<InboundTransferResponse>("NotPaid", $"Paystack says this payment is '{transaction.Status}', not successful.");
+
+        string how;
+        if (reference.StartsWith(DonationLinkService.ReferencePrefix, StringComparison.Ordinal))
+        {
+            var error = await RecordDonationAsync(reference, transaction, cancellationToken);
+            if (error is not null) return error;
+            how = "donation-link payment";
+        }
+        else if (reference.StartsWith(JoinLinkService.ReferencePrefix, StringComparison.Ordinal))
+        {
+            var error = await RecordJoinFeeAsync(reference, transaction, cancellationToken);
+            if (error is not null) return error;
+            how = "join-link fee";
+        }
+        else if (!string.IsNullOrWhiteSpace(transaction.ReceiverAccountNumber))
+        {
+            // A transfer into a virtual account whose webhook never arrived: the normal path matches
+            // it to the workspace, or keeps it as unmatched when the account is unknown.
+            var result = await orgService.RecordInboundGivingByAccountAsync(new InboundGivingRequest
+            {
+                AccountNumber = transaction.ReceiverAccountNumber,
+                Amount = transaction.AmountMinor / 100m,
+                Currency = transaction.Currency,
+                Reference = reference,
+                Fee = (transaction.FeesMinor ?? 0) / 100m,
+                Channel = transaction.Channel,
+                SenderName = transaction.SenderName,
+                OccurredAtUtc = transaction.PaidAtUtc,
+            }, cancellationToken);
+            if (!result.Success && result.StatusCode != StatusCodes.Status202Accepted)
+                return ApiResponse<InboundTransferResponse>.Failed(result.StatusCode, result.Message, result.Errors);
+            how = "virtual-account transfer";
+        }
+        else
+        {
+            // Not something AutVent started: keep it for an admin to assign to a workspace.
+            var amount = transaction.AmountMinor / 100m;
+            var fee = (transaction.FeesMinor ?? 0) / 100m;
+            await unitOfWork.CreateAsync(new InboundTransfer
+            {
+                Reference = reference,
+                AccountNumber = string.Empty,
+                Amount = amount,
+                Fee = fee,
+                NetAmount = amount - fee,
+                Currency = string.IsNullOrWhiteSpace(transaction.Currency) ? "NGN" : transaction.Currency.ToUpperInvariant(),
+                ReceivedAtUtc = transaction.PaidAtUtc ?? DateTime.UtcNow,
+                Channel = transaction.Channel,
+                SenderName = transaction.SenderName,
+                Status = InboundTransferStatus.Unmatched,
+                Note = "Recorded by AutVent support from the Paystack reference",
+                IsActive = true,
+                CreatedBy = adminUserId.ToString(),
+                DateCreated = DateTime.UtcNow,
+            }, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            how = "Paystack payment";
+        }
+
+        var id = await FindInflowIdAsync(reference, cancellationToken);
+        if (id is null)
+            return Conflict<InboundTransferResponse>("NotRecorded", "Paystack confirmed the payment, but it couldn't be recorded. Check the API logs.");
+
+        var inflow = await LoadInflowAsync(id.Value, cancellationToken);
+        await auditLogService.LogAsync(
+            adminUserId,
+            AuditAction.InboundTransferRecorded,
+            nameof(InboundTransfer),
+            $"Recorded {how} {reference} ({inflow.Currency} {inflow.Amount:N2}) from Paystack.",
+            businessId: inflow.BusinessId,
+            entityId: inflow.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<InboundTransferResponse>.Ok(inflow,
+            inflow.Status == nameof(InboundTransferStatus.Matched)
+                ? "Payment recorded"
+                : "Payment recorded as unmatched. Assign it to a workspace.");
+    }
+
+    private async Task<ApiResponse<InboundTransferResponse>?> RecordDonationAsync(
+        string reference, PaystackTransaction transaction, CancellationToken cancellationToken)
+    {
+        var donation = await unitOfWork.Query<OrgDonation>()
+            .Include(x => x.Link)
+            .FirstOrDefaultAsync(x => x.PaymentReference == reference && !x.IsDeleted, cancellationToken);
+        if (donation is null) return NotFound<InboundTransferResponse>("Donation");
+
+        if (donation.Status != OrgDonationStatus.Paid)
+        {
+            // Not confirmed yet: the normal confirmation records the gift, the ledger entry and the inflow.
+            var (result, _) = await donationLinks.ConfirmPaymentAsync(reference, cancellationToken);
+            return result.Data?.Status == "paid"
+                ? null
+                : Conflict<InboundTransferResponse>("NotConfirmed", result.Message ?? "The donation couldn't be confirmed.");
+        }
+
+        // Paid before checkout payments were recorded here: add the inflow against its ledger entry.
+        var entry = await LedgerEntryAsync(donation.LedgerEntryId, cancellationToken);
+        if (entry is null) return Conflict<InboundTransferResponse>("NoLedgerEntry", "The donation has no ledger entry to record against.");
+        await CheckoutInflows.RecordAsync(unitOfWork, reference, transaction, donation.BusinessId, entry,
+            donation.DonorName, $"Donation link: {donation.Link.Title}", cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    private async Task<ApiResponse<InboundTransferResponse>?> RecordJoinFeeAsync(
+        string reference, PaystackTransaction transaction, CancellationToken cancellationToken)
+    {
+        var joinRequest = await unitOfWork.Query<WorkspaceJoinRequest>()
+            .Include(x => x.Link)
+            .FirstOrDefaultAsync(x => x.PaymentReference == reference && !x.IsDeleted, cancellationToken);
+        if (joinRequest is null) return NotFound<InboundTransferResponse>("Join payment");
+
+        if (joinRequest.PaidAtUtc is null)
+        {
+            var (result, _) = await joinLinks.ConfirmPaymentAsync(reference, cancellationToken);
+            return result.Data?.Status == "paid"
+                ? null
+                : Conflict<InboundTransferResponse>("NotConfirmed", result.Message ?? "The join fee couldn't be confirmed.");
+        }
+
+        var entry = await LedgerEntryAsync(joinRequest.LedgerEntryId, cancellationToken);
+        if (entry is null) return Conflict<InboundTransferResponse>("NoLedgerEntry", "The join fee has no ledger entry to record against.");
+        await CheckoutInflows.RecordAsync(unitOfWork, reference, transaction, joinRequest.BusinessId, entry,
+            joinRequest.FullName, $"Join fee: {joinRequest.Link.Title}", cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    private Task<OrgLedgerEntry?> LedgerEntryAsync(long? id, CancellationToken cancellationToken) =>
+        id is null
+            ? Task.FromResult<OrgLedgerEntry?>(null)
+            : unitOfWork.Query<OrgLedgerEntry>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
+
+    private async Task<long?> FindInflowIdAsync(string reference, CancellationToken cancellationToken) =>
+        await unitOfWork.Query<InboundTransfer>()
+            .Where(x => x.Reference == reference && !x.IsDeleted)
+            .Select(x => (long?)x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
 
     // ── Balances and payouts ───────────────────────────────────────────────────
 

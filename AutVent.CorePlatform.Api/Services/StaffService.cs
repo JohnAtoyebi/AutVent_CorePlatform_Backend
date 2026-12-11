@@ -70,6 +70,14 @@ public sealed partial class StaffService(
                 [new ApiError("DuplicateEmail", "Email address is already in use within this business", nameof(request.EmailAddress))]);
         }
 
+        var maxStaff = (await PlanLimits.ForBusinessAsync(unitOfWork, business.Id, cancellationToken)).MaxStaff;
+        if (maxStaff.HasValue && await PlanLimits.CountStaffAsync(unitOfWork, business, cancellationToken) >= maxStaff.Value)
+        {
+            var limitMessage = PlanLimits.StaffLimitMessage(maxStaff.Value);
+            return ApiResponse<StaffResponse>.Failed(StatusCodes.Status409Conflict, limitMessage,
+                [new ApiError("StaffLimitExceeded", limitMessage, nameof(request.EmailAddress))]);
+        }
+
         var storeCount = await unitOfWork.Query<Store>()
             .CountAsync(x => x.BusinessId == business.Id && !x.IsDeleted, cancellationToken);
         var grantAllStores = request.HasAccessToAllStores || storeCount == 0;
@@ -134,6 +142,10 @@ public sealed partial class StaffService(
             DateCreated = now
         };
 
+        var placementError = await ApplyPlacementAsync(
+            staff, new PlacementInput(request.JobTitle, request.DepartmentId, request.ManagerId), cancellationToken);
+        if (placementError is not null) return PlacementFailed<StaffResponse>(placementError);
+
         await unitOfWork.CreateAsync(staff, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -186,6 +198,8 @@ public sealed partial class StaffService(
             .Include(x => x.Business)
             .Include(x => x.Role)
             .Include(x => x.StoreAccess).ThenInclude(x => x.Store)
+            .Include(x => x.Department)
+            .Include(x => x.Manager)
             // People who joined with a join link are members, listed on the people pages, not staff.
             .Where(x => !x.IsDeleted && x.Role.Name != JoinLinkService.MemberRoleName)
             .AsQueryable();
@@ -210,6 +224,12 @@ public sealed partial class StaffService(
 
             if (request.Filters.TryGetValue("isActive", out var activeFilter) && bool.TryParse(activeFilter, out var isActive))
                 query = query.Where(x => x.IsActive == isActive);
+
+            if (request.Filters.TryGetValue("departmentId", out var departmentFilter) && long.TryParse(departmentFilter, out var departmentId))
+                query = query.Where(x => departmentId == 0 ? x.DepartmentId == null : x.DepartmentId == departmentId);
+
+            if (request.Filters.TryGetValue("managerId", out var managerFilter) && long.TryParse(managerFilter, out var managerId))
+                query = query.Where(x => x.ManagerId == managerId);
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
@@ -301,6 +321,10 @@ public sealed partial class StaffService(
         if (request.FullName is not null) staff.FullName = request.FullName.Trim();
         if (request.PhoneNumber is not null) staff.PhoneNumber = request.PhoneNumber.Trim();
         if (request.Notes is not null) staff.Notes = request.Notes;
+
+        var placementError = await ApplyPlacementAsync(
+            staff, new PlacementInput(request.JobTitle, request.DepartmentId, request.ManagerId), cancellationToken);
+        if (placementError is not null) return PlacementFailed<StaffResponse>(placementError);
 
         if (request.HasAccessToAllStores.HasValue)
         {
@@ -471,6 +495,17 @@ public sealed partial class StaffService(
                 $"Staff member is already {(isActive ? "active" : "inactive")}");
         }
 
+        if (isActive)
+        {
+            var maxStaff = (await PlanLimits.ForBusinessAsync(unitOfWork, staff.BusinessId, cancellationToken)).MaxStaff;
+            if (maxStaff.HasValue && await PlanLimits.CountStaffAsync(unitOfWork, staff.Business, cancellationToken) >= maxStaff.Value)
+            {
+                var limitMessage = PlanLimits.StaffLimitMessage(maxStaff.Value);
+                return ApiResponse<StaffResponse>.Failed(StatusCodes.Status409Conflict, limitMessage,
+                    [new ApiError("StaffLimitExceeded", limitMessage, nameof(id))]);
+            }
+        }
+
         staff.IsActive = isActive;
         staff.DateUpdated = DateTime.UtcNow;
         staff.UpdatedBy = SystemActor;
@@ -533,6 +568,7 @@ public sealed partial class StaffService(
         staff.UpdatedBy = SystemActor;
 
         unitOfWork.Update(staff);
+        await ClearLinksToStaffAsync(staff, now, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await auditLogService.LogAsync(
@@ -562,6 +598,8 @@ public sealed partial class StaffService(
             .Include(x => x.Business)
             .Include(x => x.Role)
             .Include(x => x.StoreAccess).ThenInclude(x => x.Store)
+            .Include(x => x.Department)
+            .Include(x => x.Manager)
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public async Task<ApiResponse<StaffInviteDetailsResponse>> GetInviteByTokenAsync(
@@ -701,7 +739,7 @@ public sealed partial class StaffService(
         await unitOfWork.CreateAsync(new RefreshToken
         {
             UserId = user.Id,
-            Token = rawRefreshToken,
+            Token = SecretHasher.Sha256(rawRefreshToken),
             DateExpired = refreshExpiresAt,
             IsUsed = false,
             IsRevoked = false,
@@ -844,8 +882,14 @@ public sealed partial class StaffService(
         return staff.UserId.HasValue && staff.UserId.Value == staff.Business.UserId;
     }
 
-    private static StaffResponse MapToResponse(Staff staff) => new()
+    private static StaffResponse MapToResponse(Staff staff)
     {
+        var restricted = staff.RestrictionMode is not null && RestrictionService.IsInForce(staff.RestrictedUntil);
+        return new StaffResponse
+        {
+        RestrictionMode = restricted ? staff.RestrictionMode : null,
+        RestrictionReason = restricted ? staff.RestrictionReason : null,
+        RestrictedUntil = restricted ? staff.RestrictedUntil : null,
         StaffId = staff.Id,
         FullName = staff.FullName,
         EmailAddress = staff.EmailAddress,
@@ -861,6 +905,14 @@ public sealed partial class StaffService(
         Notes = staff.Notes,
         InviteStatus = staff.InviteStatus,
         IsActive = staff.IsActive,
-        CreatedAt = staff.DateCreated
-    };
+        CreatedAt = staff.DateCreated,
+        JobTitle = staff.JobTitle,
+        // Soft-deleted departments and managers read as none.
+        DepartmentId = staff.Department is { IsDeleted: false } ? staff.DepartmentId : null,
+        DepartmentName = staff.Department is { IsDeleted: false } department ? department.Name : null,
+        ManagerId = staff.Manager is { IsDeleted: false } ? staff.ManagerId : null,
+        ManagerName = staff.Manager is { IsDeleted: false } manager ? manager.FullName : null,
+        IsDepartmentHead = staff.Department is { IsDeleted: false } head && head.HeadStaffId == staff.Id
+        };
+    }
 }

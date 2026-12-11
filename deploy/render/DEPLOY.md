@@ -31,6 +31,7 @@ Set these in Render → Environment (use Supabase **Session pooler** string):
 | `App__PasswordResetBaseUrl` | `https://…/reset-password` |
 | `Email__Resend__ApiKey` | Resend key |
 | `Webhook__SharedSecret` | same as frontend `ORG_WEBHOOK_SECRET` |
+| `ClientAddress__SharedSecret` | random, 32+ characters; same as `CLIENT_ADDRESS_SECRET` on the website and admin site |
 | `Database__MigrateOnStartup` | `true` |
 
 ## 3. Deploy

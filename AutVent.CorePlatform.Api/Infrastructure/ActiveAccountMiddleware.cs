@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Services;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
 using AutVent.CorePlatform.Infrastructure.Persistence;
@@ -37,6 +38,22 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         "/api/support",
         "/api/notification",
         "/api/onboarding",
+        "/api/realtime",
+        "/hubs",
+    ];
+
+    /// <summary>
+    /// What a suspended workspace or a blocked member can still reach: signing in and out, their own
+    /// profile and restriction details, and the chat with AutVent (the chat checks it's the owner).
+    /// </summary>
+    private static readonly string[] RestrictedExemptPrefixes =
+    [
+        "/api/authentication",
+        "/api/user",
+        "/api/support-chat",
+        "/api/realtime",
+        "/api/notification",
+        "/hubs",
     ];
 
     /// <summary>
@@ -55,7 +72,10 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
         ["ledger"] = ["giving", "dues", "contributions", "donations", "fees", "expenses", "purchases"],
         ["projects"] = ["projects", "academics"],
         ["announcements"] = ["communication"],
-        ["donation-links"] = ["donations"],
+        // Payment links: donations, dues and contributions (same pages, recorded as each).
+        ["donation-links"] = ["donations", "dues", "contributions"],
+        // Money received through Paystack and payouts: any role that can see a money module.
+        ["transactions"] = ["giving", "dues", "contributions", "donations", "fees"],
         ["custom-fields"] = ["members", "membership", "volunteers", "students", "beneficiaries", "clients", "staff"],
     };
 
@@ -85,14 +105,48 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
 
                 if (business is not null)
                 {
-                    if (!business.IsActive || business.DateSuspended is not null)
+                    var requestPath = context.Request.Path.Value ?? string.Empty;
+                    var restrictedExempt = IsRestrictedExempt(requestPath);
+
+                    if (IsSuspended(business) && !restrictedExempt)
                     {
                         await WriteForbiddenAsync(context, "WorkspaceSuspended",
                             "This workspace has been suspended. Contact support.");
                         return;
                     }
 
-                    var requestPath = context.Request.Path.Value ?? string.Empty;
+                    if (business.UserId != userId)
+                    {
+                        var member = await unitOfWork.Query<Staff>()
+                            .AsNoTracking()
+                            .Where(x => x.BusinessId == business.Id && x.UserId == userId && !x.IsDeleted)
+                            .Select(x => new { x.RestrictionMode, x.RestrictedUntil })
+                            .FirstOrDefaultAsync(ct);
+                        if (member?.RestrictionMode is { } mode && RestrictionService.IsInForce(member.RestrictedUntil))
+                        {
+                            if (mode == RestrictionService.Blocked && !restrictedExempt)
+                            {
+                                await WriteForbiddenAsync(context, "MemberBlocked",
+                                    "AutVent has paused your access to this workspace. Contact the workspace owner.");
+                                return;
+                            }
+                            if (mode == RestrictionService.ViewOnly && IsWrite(context.Request.Method) && !IsLockExempt(requestPath))
+                            {
+                                await WriteForbiddenAsync(context, "MemberViewOnly",
+                                    "AutVent has made your access view-only. Contact the workspace owner.");
+                                return;
+                            }
+                        }
+                    }
+                    if (business.UserId != userId &&
+                        !IsAccountPath(requestPath) &&
+                        await IsOverTeamLimitAsync(unitOfWork, business, userId, ct))
+                    {
+                        await WriteForbiddenAsync(context, "TeamOverPlanLimit",
+                            "This workspace has more team members than its plan allows, so your access is paused. Ask the owner to renew or upgrade the plan.");
+                        return;
+                    }
+
                     if (business.UserId != userId &&
                         OrgModulesFor(requestPath) is { } needed &&
                         !await RoleAllowsAsync(unitOfWork, userId, business.Id, needed, ct))
@@ -106,7 +160,10 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
                     {
                         var path = context.Request.Path.Value ?? string.Empty;
 
-                        if (!IsLockExempt(path) && await IsLockedAsync(unitOfWork, business, ct))
+                        var billingHidden = (await context.RequestServices
+                            .GetRequiredService<IPlatformSettingsService>()
+                            .GetConfigAsync(ct)).BillingHiddenTypes;
+                        if (!IsLockExempt(path) && await IsLockedAsync(unitOfWork, business, billingHidden, ct))
                         {
                             await WriteForbiddenAsync(context, "WorkspaceLocked",
                                 "This workspace is view-only. Upgrade or contact support to make changes.");
@@ -135,6 +192,38 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
     private static bool IsWrite(string method) =>
         !(HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method));
 
+    /// <summary>Signing in and out and the user's own profile, which a paused team member still needs.</summary>
+    private static bool IsAccountPath(string path) =>
+        path.StartsWith("/api/authentication", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/user", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A team member beyond the plan's limit (after a downgrade or an unrenewed plan) loses access until
+    /// there's room again. Nobody is deleted: renewing, upgrading or deactivating someone else brings them back.
+    /// </summary>
+    private static async Task<bool> IsOverTeamLimitAsync(IUnitOfWork unitOfWork, Business business, long userId, CancellationToken ct)
+    {
+        var maxStaff = (await PlanLimits.ForBusinessAsync(unitOfWork, business.Id, ct)).MaxStaff;
+        if (maxStaff is null) return false;
+
+        var withAccess = await PlanLimits.StaffWithAccessAsync(unitOfWork, business, maxStaff.Value, ct);
+        if (withAccess is null) return false;
+
+        var staffId = await unitOfWork.Query<Staff>()
+            .AsNoTracking()
+            .Where(x => x.BusinessId == business.Id && x.UserId == userId && !x.IsDeleted)
+            .Select(x => (long?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        return staffId is null || !withAccess.Contains(staffId.Value);
+    }
+
+    private static bool IsRestrictedExempt(string path) =>
+        RestrictedExemptPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Suspended by an admin, unless the end date they set has passed.</summary>
+    private static bool IsSuspended(Business business) =>
+        (!business.IsActive || business.DateSuspended is not null) && RestrictionService.IsInForce(business.RestrictedUntil);
+
     private static bool IsLockExempt(string path) =>
         LockExemptPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
@@ -146,9 +235,13 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
             .FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, ct);
         if (owned is not null) return owned;
 
+        // Same rule as PermissionAccessService.ResolveBusinessAsync, so these checks run against the
+        // workspace the request will actually act on: a suspended or removed membership elsewhere
+        // must not be the one that gets checked.
         var staffBusinessId = await unitOfWork.Query<Staff>()
             .AsNoTracking()
-            .Where(x => x.UserId == userId && !x.IsDeleted)
+            .Where(x => x.UserId == userId && !x.IsDeleted && x.IsActive && x.Business != null && !x.Business.IsDeleted)
+            .OrderBy(x => x.Id)
             .Select(x => (long?)x.BusinessId)
             .FirstOrDefaultAsync(ct);
         if (staffBusinessId is null) return null;
@@ -162,12 +255,15 @@ public sealed class ActiveAccountMiddleware(RequestDelegate next)
     /// Admin access force wins: locked → locked; trial/active → writable.
     /// Otherwise commerce businesses lock when their latest subscription is expired/cancelled.
     /// </summary>
-    private static async Task<bool> IsLockedAsync(IUnitOfWork unitOfWork, Business business, CancellationToken ct)
+    private static async Task<bool> IsLockedAsync(
+        IUnitOfWork unitOfWork, Business business, IReadOnlySet<OrganizationType> billingHidden, CancellationToken ct)
     {
         var force = business.AccessForce?.Trim().ToLowerInvariant();
-        if (force == "locked") return true;
+        if (force == "locked") return RestrictionService.IsInForce(business.RestrictedUntil);
         if (force is "trial" or "active") return false;
-        if (business.OrganizationType != OrganizationType.Business) return false;
+        // Every paying workspace goes view-only when its plan lapses. Types whose billing page is
+        // hidden (set in the admin's Product settings) can't buy a plan, so locking them would leave no way back.
+        if (billingHidden.Contains(business.OrganizationType)) return false;
 
         var status = await unitOfWork.Query<BusinessSubscription>()
             .AsNoTracking()

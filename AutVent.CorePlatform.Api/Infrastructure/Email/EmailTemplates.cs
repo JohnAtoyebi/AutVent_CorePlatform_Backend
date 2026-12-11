@@ -47,6 +47,46 @@ public static class EmailTemplates
         };
     }
 
+    /// <summary>
+    /// The code email in AutVent Edu's look, for a new account (verify) or a sign-in. Nobody can get in without their
+    /// code, so AutVent's own code email goes out when the Edu one isn't set up or can't be sent.
+    /// </summary>
+    public static EmailMessage EduCode(
+        string toEmail, string fullName, string code, DateTime expiresAtUtc, bool signingIn, IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.EduCode;
+        var plain = signingIn
+            ? SignInCode(toEmail, fullName, code, expiresAtUtc, options)
+            : OtpVerification(toEmail, fullName, code, expiresAtUtc, options);
+        if (string.IsNullOrWhiteSpace(templateAlias)) return plain;
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = signingIn ? $"{code} is your AutVent Edu sign-in code" : $"{code} is your AutVent Edu code",
+            TemplateAlias = templateAlias,
+            Kind = signingIn ? "edu-sign-in-code" : "edu-email-verification",
+            Fallback = plain,
+            FromName = "AutVent Edu",
+            ExpiresAtUtc = expiresAtUtc,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["eyebrow"] = signingIn ? "Sign in" : "One last step",
+                ["heading"] = signingIn ? "Your sign-in code" : "Verify your email",
+                ["introLine"] = signingIn
+                    ? "Type this code on AutVent Edu to finish signing in."
+                    : "Type this code on AutVent Edu to finish creating your account.",
+                ["code"] = code,
+                ["expiryMinutes"] = (int)Math.Ceiling((expiresAtUtc - DateTime.UtcNow).TotalMinutes),
+                ["footerLine"] = signingIn
+                    ? "Not you? Someone has your password. Change it on AutVent Edu and don't share this code."
+                    : "Didn't sign up? Ignore this email. Never share this code with anyone.",
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
     public static EmailMessage OtpVerification(
         string toEmail,
         string fullName,
@@ -252,6 +292,168 @@ public static class EmailTemplates
                + string.Concat(rows) + "</tbody></table>";
     }
 
+    /// <summary>What someone signed up to AutVent Edu as, for the welcome email.</summary>
+    public enum EduWelcomeRole { Student, Parent, StudentAndParent, Tutor }
+
+    /// <summary>
+    /// Sent once when someone first sets up AutVent Edu: what to do first as a student, a parent or a tutor.
+    /// Drawn in Edu's own look (the edu-welcome template), not the main AutVent emails'.
+    /// </summary>
+    public static EmailMessage EduWelcome(
+        string toEmail,
+        string fullName,
+        EduWelcomeRole role,
+        bool tutorNeedsReview,
+        string eduLink,
+        IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.EduWelcome;
+        if (string.IsNullOrWhiteSpace(templateAlias))
+            throw new InvalidOperationException("EduWelcome template alias is not configured.");
+
+        var (heading, intro, steps, ctaLabel, ctaPath) = role switch
+        {
+            EduWelcomeRole.Tutor => (
+                "Welcome to AutVent Edu",
+                tutorNeedsReview
+                    ? "Thanks for applying to teach. AutVent checks every tutor first, which usually takes a day or two. We'll let you know when you're approved."
+                    : "You're set up to teach. Your questions and courses can reach students straight away.",
+                new[]
+                {
+                    "Add questions for open practice. AutVent checks each one before students see it.",
+                    "Create a course for your own students and share its 6-character join code.",
+                    "Turn on certificates so students who reach your pass mark get one they can share.",
+                },
+                "Go to your tutor page", "/tutor"),
+            EduWelcomeRole.Parent => (
+                "Welcome to AutVent Edu",
+                "You can now follow your child's practice: scores by subject, mock results and how often they practise.",
+                new[]
+                {
+                    "Ask your child to open Account, then Parent code, in their AutVent Edu account.",
+                    "Enter that code on your My children page. Each code works once.",
+                    "Check in each week to see which subjects need more practice.",
+                },
+                "Follow your child", "/parent"),
+            EduWelcomeRole.StudentAndParent => (
+                "Welcome to AutVent Edu",
+                "You can practise for your own exams and follow your child's scores from the same account.",
+                new[]
+                {
+                    "Start a practice in a subject you're writing. Every answer comes with an explanation.",
+                    "Sit a timed mock exam to see where you stand.",
+                    "Add your child with the parent code from their account to follow their scores.",
+                },
+                "Start practising", "/home"),
+            _ => (
+                "Let's get you exam-ready",
+                "Your free plan is ready. Practise exam-style questions with every answer explained, and sit timed mock exams.",
+                new[]
+                {
+                    "Start a practice in a subject you're writing. Check each answer as you go.",
+                    "Sit a timed mock exam, the way the real exam runs.",
+                    "Got a tutor? Join their course with the 6-character code they give you.",
+                },
+                "Start practising", "/home"),
+        };
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = role == EduWelcomeRole.Tutor ? "Welcome to AutVent Edu, tutor" : "Welcome to AutVent Edu",
+            TemplateAlias = templateAlias,
+            Kind = "edu-welcome",
+            FromName = "AutVent Edu",
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["heading"] = Encode(heading),
+                ["introLine"] = Encode(intro),
+                ["stepsHtml"] = EduStepsHtml(steps),
+                ["ctaLabel"] = Encode(ctaLabel),
+                ["ctaLink"] = Encode(eduLink.TrimEnd('/') + ctaPath),
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
+    /// <summary>
+    /// Any other AutVent Edu email (results, weekly summary, tutor decisions), in Edu's look: the
+    /// edu-notice template. bodyHtml and footerHtml are built and encoded by the caller.
+    /// </summary>
+    public static EmailMessage EduNotice(
+        string toEmail, string fullName, string subject, string eyebrow, string heading, string intro,
+        string bodyHtml, string ctaLabel, string ctaLink, string footerHtml, string kind, IOptions<EmailOptions> options)
+    {
+        var templateAlias = options.Value.Resend.Templates.EduNotice;
+        if (string.IsNullOrWhiteSpace(templateAlias))
+            throw new InvalidOperationException("EduNotice template alias is not configured.");
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = subject,
+            TemplateAlias = templateAlias,
+            Kind = kind,
+            FromName = "AutVent Edu",
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["eyebrow"] = Encode(eyebrow),
+                ["heading"] = Encode(heading),
+                ["introLine"] = Encode(intro),
+                ["bodyHtml"] = bodyHtml,
+                ["ctaLabel"] = Encode(ctaLabel),
+                ["ctaLink"] = Encode(ctaLink),
+                ["footerHtml"] = footerHtml,
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
+    /// <summary>The reset link for someone who asked from AutVent Edu. It opens Edu's own page.</summary>
+    public static EmailMessage EduForgotPassword(
+        string toEmail, string fullName, string resetLink, DateTime expiresAtUtc, IOptions<EmailOptions> options)
+    {
+        var message = EduNotice(
+            toEmail, fullName,
+            subject: "Reset your AutVent Edu password",
+            eyebrow: "Password reset",
+            heading: "Choose a new password",
+            intro: "You asked to reset your AutVent Edu password. Use the button below.",
+            bodyHtml: $"<p style=\"margin:0;font-size:15px;line-height:1.6;color:#5B5873;\">The link works once and expires in {DescribeExpiry(expiresAtUtc)}.</p>",
+            ctaLabel: "Choose a new password", ctaLink: resetLink,
+            footerHtml: "Didn't ask for this? Ignore this email and your password stays the same.",
+            kind: "edu-forgot-password", options);
+        message.ExpiresAtUtc = expiresAtUtc;
+        return message;
+    }
+
+    /// <summary>Tells an Edu user their password was changed.</summary>
+    public static EmailMessage EduPasswordReset(string toEmail, string fullName, string signInLink, IOptions<EmailOptions> options) =>
+        EduNotice(
+            toEmail, fullName,
+            subject: "Your AutVent Edu password was changed",
+            eyebrow: "Password changed",
+            heading: "Your password was changed",
+            intro: "You can now sign in with your new password.",
+            bodyHtml: "<p style=\"margin:0;font-size:15px;line-height:1.6;color:#5B5873;\">We also signed you out on every other device.</p>",
+            ctaLabel: "Sign in", ctaLink: signInLink,
+            footerHtml: "Wasn't you? Use Forgot password on the sign-in page straight away to take your account back.",
+            kind: "edu-password-reset", options);
+
+    private static string EduStepsHtml(IEnumerable<string> steps)
+    {
+        string[] tints = ["#FFD23F", "#B7E8D2", "#E9E3FF"];
+        var rows = steps.Select((step, i) =>
+            "<tr><td valign=\"top\" style=\"padding:9px 12px 9px 0;width:30px\">"
+            + $"<span style=\"display:inline-block;width:26px;height:26px;border-radius:13px;background:{tints[i % tints.Length]};color:#17142B;font-family:'Manrope', Arial, Helvetica, sans-serif;font-size:13px;font-weight:800;line-height:26px;text-align:center\">"
+            + (i + 1) + "</span></td>"
+            + "<td style=\"padding:9px 0;font-family:'Manrope', Arial, Helvetica, sans-serif;font-size:15px;line-height:24px;color:#17142B\">"
+            + Encode(step) + "</td></tr>");
+        return "<table width=\"100%\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\"><tbody>"
+               + string.Concat(rows) + "</tbody></table>";
+    }
+
     public static EmailMessage ForgotPassword(
         string toEmail,
         string fullName,
@@ -402,6 +604,47 @@ public static class EmailTemplates
                 ["emailAddress"] = toEmail,
                 ["temporaryPassword"] = temporaryPassword,
                 ["loginLink"] = loginLink,
+                ["year"] = DateTime.UtcNow.Year
+            }
+        };
+    }
+
+    /// <summary>
+    /// A plain notice from AutVent (restrictions, new chat messages). Reuses the announcement
+    /// template, which takes a title and an HTML body, so no new template has to be set up.
+    /// </summary>
+    public static EmailMessage AutVentNotice(
+        string toEmail,
+        string fullName,
+        string subject,
+        string title,
+        IEnumerable<string> paragraphs,
+        string? linkText,
+        string? linkUrl,
+        string kind,
+        long? businessId,
+        IOptions<EmailOptions> options)
+    {
+        var body = string.Join("<br /><br />", paragraphs.Select(p => Encode(p).Replace("\n", "<br />")));
+        if (!string.IsNullOrWhiteSpace(linkText) && !string.IsNullOrWhiteSpace(linkUrl))
+        {
+            body += $"<br /><br /><a href=\"{Encode(linkUrl)}\">{Encode(linkText)}</a>";
+        }
+
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = subject,
+            TemplateAlias = options.Value.Resend.Templates.OrgAnnouncement,
+            Kind = kind,
+            BusinessId = businessId,
+            FromName = "AutVent",
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = Encode(FirstNameOrFallback(fullName)),
+                ["organizationName"] = "AutVent",
+                ["title"] = Encode(title),
+                ["bodyHtml"] = body,
                 ["year"] = DateTime.UtcNow.Year
             }
         };
