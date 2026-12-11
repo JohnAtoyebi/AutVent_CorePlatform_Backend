@@ -50,6 +50,8 @@ public sealed class EduWithdrawalRules
     public decimal MinimumNaira { get; set; } = 1000;
     /// <summary>Most a person can take in one withdrawal; 0 means no limit.</summary>
     public decimal MaximumNaira { get; set; }
+    /// <summary>Taken from every payout and kept by AutVent; 0 means none.</summary>
+    public decimal FeeNaira { get; set; } = 100;
 }
 
 /// <summary>Set by AutVent's admin. Kept apart from <see cref="EduConfig"/> so saving one never resets the other.</summary>
@@ -76,7 +78,11 @@ public sealed partial class EduService
     public async Task<EduEarningsSettings> GetEarningsSettingsAsync(CancellationToken ct)
     {
         var row = await unitOfWork.Query<PlatformSetting>().AsNoTracking().FirstOrDefaultAsync(x => x.Key == EarningsSettingsKey && !x.IsDeleted, ct);
-        return Read<EduEarningsSettings>(row?.ValueJson) ?? new EduEarningsSettings();
+        var s = Read<EduEarningsSettings>(row?.ValueJson) ?? new EduEarningsSettings();
+        // Settings saved before the payout fee existed can have a smallest withdrawal at or below it.
+        var w = s.Withdrawals ??= new();
+        if (w.FeeNaira > 0 && w.MinimumNaira <= w.FeeNaira) w.MinimumNaira = w.FeeNaira + 1;
+        return s;
     }
 
     public async Task<EduEarningsSettings> SaveEarningsSettingsAsync(EduEarningsSettings s, string actor, CancellationToken ct)
@@ -96,6 +102,9 @@ public sealed partial class EduService
         w.MinimumNaira = Math.Max(0, Math.Round(w.MinimumNaira, 2));
         w.MaximumNaira = Math.Max(0, Math.Round(w.MaximumNaira, 2));
         if (w.MaximumNaira > 0 && w.MaximumNaira < w.MinimumNaira) w.MaximumNaira = w.MinimumNaira;
+        w.FeeNaira = Math.Max(0, Math.Round(w.FeeNaira, 2));
+        // A withdrawal must always leave something to send after the fee.
+        if (w.FeeNaira > 0 && w.MinimumNaira <= w.FeeNaira) w.MinimumNaira = w.FeeNaira + 1;
         var saved = new EduEarningsSettings { Referrals = r, CourseFees = c, Withdrawals = w, UpdatedAt = DateTime.UtcNow, UpdatedBy = actor };
 
         var row = await unitOfWork.Query<PlatformSetting>().FirstOrDefaultAsync(x => x.Key == EarningsSettingsKey, ct);
@@ -310,6 +319,7 @@ public sealed partial class EduService
             {
                 minimum = w.MinimumNaira,
                 maximum = w.MaximumNaira,
+                fee = w.FeeNaira,
                 nextDate = NextPayoutDate(DateTime.UtcNow).ToString("yyyy-MM-dd"),
             },
             totals = new
@@ -334,7 +344,8 @@ public sealed partial class EduService
             }),
             withdrawalsList = withdrawals.Select(x => new
             {
-                x.Id, dueDate = x.DueDate.ToString("yyyy-MM-dd"), x.Amount, x.Status, x.BankName, account = Mask(x.AccountNumber), x.PaidAtUtc, x.FailureReason,
+                x.Id, dueDate = x.DueDate.ToString("yyyy-MM-dd"), x.Amount, x.Fee, x.Status, x.BankName, account = Mask(x.AccountNumber), x.PaidAtUtc,
+                failureReason = EarnerReason(x),
             }),
             account = account is null ? null : new { account.BankCode, account.BankName, accountNumber = Mask(account.AccountNumber), account.AccountName },
         });
@@ -436,10 +447,13 @@ public sealed partial class EduService
                 return Fail(StatusCodes.Status400BadRequest, $"You have NGN {available:N2} available.", "AboveBalance");
             if (rules.MaximumNaira > 0 && amount > rules.MaximumNaira)
                 return Fail(StatusCodes.Status400BadRequest, $"You can withdraw up to NGN {rules.MaximumNaira:N0} at a time.", "AboveMaximum");
+            var fee = rules.FeeNaira;
+            if (amount <= fee)
+                return Fail(StatusCodes.Status400BadRequest, $"A withdrawal must be more than the NGN {fee:N0} payout fee.", "BelowFee");
 
             var w = new EduWithdrawal
             {
-                UserId = userId, DueDate = NextPayoutDate(DateTime.UtcNow), Amount = amount, Status = EduWithdrawalStatus.PendingApproval,
+                UserId = userId, DueDate = NextPayoutDate(DateTime.UtcNow), Amount = amount, Fee = fee, Status = EduWithdrawalStatus.PendingApproval,
                 Reference = NewWithdrawalReference(), BankCode = account.BankCode, BankName = account.BankName,
                 AccountNumber = account.AccountNumber, AccountName = account.AccountName,
                 IsActive = true, CreatedBy = userId.ToString(), DateCreated = DateTime.UtcNow,
@@ -447,7 +461,9 @@ public sealed partial class EduService
             await unitOfWork.CreateAsync(w, ct);
             await unitOfWork.SaveChangesAsync(ct);
             logger.LogInformation("Edu: user {UserId} asked to withdraw {Amount} ({Reference}).", userId, amount, w.Reference);
-            return Ok(WithdrawalView(w), $"Requested. AutVent will check it and pay NGN {amount:N0} to {account.AccountName} on Friday.");
+            return Ok(WithdrawalView(w), fee > 0
+                ? $"Requested. AutVent will check it and pay NGN {amount - fee:N0} (NGN {amount:N0} less the NGN {fee:N0} payout fee) to {account.AccountName} on Friday."
+                : $"Requested. AutVent will check it and pay NGN {amount:N0} to {account.AccountName} on Friday.");
         }
         finally { WithdrawalLock.Release(); }
     }
@@ -483,7 +499,7 @@ public sealed partial class EduService
                 recipient = await paystack.CreateTransferRecipientAsync(w.AccountName, w.AccountNumber, w.BankCode, ct);
                 if (sameAccount) { account!.RecipientCode = recipient; unitOfWork.Update(account); }
             }
-            var transfer = await paystack.InitiateTransferAsync(ToMinor(w.Amount), recipient, w.Reference, "AutVent Edu earnings", ct);
+            var transfer = await paystack.InitiateTransferAsync(ToMinor(w.Amount - w.Fee), recipient, w.Reference, "AutVent Edu earnings", ct);
             w.TransferCode = transfer.TransferCode;
             ApplyTransfer(w, transfer);
         }
@@ -604,7 +620,7 @@ public sealed partial class EduService
 
     internal static object WithdrawalView(EduWithdrawal w) => new
     {
-        w.Id, dueDate = w.DueDate.ToString("yyyy-MM-dd"), w.UserId, w.Amount, w.Status, w.Reference, w.BankName,
+        w.Id, dueDate = w.DueDate.ToString("yyyy-MM-dd"), w.UserId, w.Amount, w.Fee, w.Status, w.Reference, w.BankName,
         w.AccountNumber, w.AccountName, w.FailureReason, w.DecidedBy, w.DecidedAtUtc, w.PaidAtUtc,
     };
 
@@ -614,6 +630,18 @@ public sealed partial class EduService
         EduWithdrawalStatus.AwaitingOtp => "Paystack wants the OTP it sent you to finish this transfer.",
         EduWithdrawalStatus.Processing => "Sent to Paystack. It will show Paid once the bank confirms.",
         _ => w.FailureReason ?? w.Status,
+    };
+
+    /// <summary>
+    /// What the earner is told about a withdrawal. Paystack's own wording (e.g. AutVent's balance being low) is for
+    /// AutVent's admin only; the earner sees a plain line. A reason the admin wrote when rejecting is meant for them.
+    /// </summary>
+    internal static string? EarnerReason(EduWithdrawal w) => w.Status switch
+    {
+        EduWithdrawalStatus.Rejected => w.FailureReason,
+        EduWithdrawalStatus.Failed => "This payout couldn't be completed. The full amount is back in your balance, and you can request it again.",
+        EduWithdrawalStatus.Reversed => "Your bank sent this payout back. The full amount is back in your balance. Check your bank details, then request it again.",
+        _ => null,
     };
 
     /// <summary>Paystack wants 16–50 lowercase letters, digits, '-' or '_'.</summary>

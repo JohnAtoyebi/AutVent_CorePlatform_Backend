@@ -141,6 +141,7 @@ internal static class EduModelConfiguration
             e.Property(x => x.Reference).HasMaxLength(100).IsRequired();
             e.HasIndex(x => x.Reference).IsUnique();
             e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.Fee).HasPrecision(18, 2);
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.TransferCode).HasMaxLength(100);
             e.Property(x => x.BankCode).HasMaxLength(20);
