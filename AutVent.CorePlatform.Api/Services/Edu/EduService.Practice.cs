@@ -56,6 +56,7 @@ public sealed partial class EduService
             if (topic is null) return NotFound("Topic");
         }
 
+        if (TrialOver(cfg, profile) is { } over) return over;
         var count = Math.Clamp(r.Count <= 0 ? cfg.DefaultQuestionCount : r.Count, 1, cfg.MaxQuestionCount);
         var (_, limits) = PlanFor(cfg, profile);
         if (limits.DailyQuestions > 0)
@@ -96,6 +97,7 @@ public sealed partial class EduService
             return Bad($"{exam.Name} mocks take at most {exam.MaxSubjectsPerMock} subject{(exam.MaxSubjectsPerMock == 1 ? "" : "s")}");
         if (chosen.Any(id => links.All(l => l.SubjectId != id))) return Bad($"Pick subjects offered in {exam.Name}");
 
+        if (TrialOver(cfg, profile) is { } over) return over;
         var (_, limits) = PlanFor(cfg, profile);
         if (limits.MocksPerDay > 0)
         {
@@ -526,16 +528,24 @@ public sealed partial class EduService
 
     // ---------------------------------------------------------------- history and progress
 
-    public async Task<ApiResponse<object>> HistoryAsync(long userId, string? mode, int take, CancellationToken ct)
+    public async Task<ApiResponse<object>> HistoryAsync(long userId, string? mode, int take, CancellationToken ct) =>
+        await HistoryAsync(userId, mode, take, 1, ct);
+
+    /// <summary>The student's sittings, newest first: <paramref name="take"/> a page (default 50, at most 200).</summary>
+    public async Task<ApiResponse<object>> HistoryAsync(long userId, string? mode, int take, int page, CancellationToken ct)
     {
         var (_, err) = await OpenAsync(userId, ct);
         if (err is not null) return err;
         var q = unitOfWork.Query<EduSession>().Where(x => x.UserId == userId && !x.IsDeleted);
         if (!string.IsNullOrWhiteSpace(mode)) q = q.Where(x => x.Mode == mode);
-        var rows = await q.OrderByDescending(x => x.StartedAtUtc).Take(Math.Clamp(take <= 0 ? 50 : take, 1, 200))
+        var pageSize = Math.Clamp(take <= 0 ? 50 : take, 1, 200);
+        var total = await q.CountAsync(ct);
+        var pages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+        page = Math.Clamp(page, 1, pages);
+        var rows = await q.OrderByDescending(x => x.StartedAtUtc).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(x => new { x.Id, x.Mode, x.Title, x.Status, x.Score, total = x.QuestionCount, x.StartedAtUtc, x.SubmittedAtUtc, x.DeadlineUtc, x.TimeRanOut })
             .ToListAsync(ct);
-        return Ok(new { sessions = rows });
+        return Ok(new { sessions = rows, paging = new { page, pageSize, total, pages } });
     }
 
     public async Task<ApiResponse<object>> ProgressAsync(long userId, CancellationToken ct)

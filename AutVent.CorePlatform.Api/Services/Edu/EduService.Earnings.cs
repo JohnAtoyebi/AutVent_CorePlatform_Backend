@@ -167,12 +167,14 @@ public sealed partial class EduService
     private async Task RecordReferralAsync(EduPayment payment, EduReferralRules rules, CancellationToken ct)
     {
         if (rules.Status != EduReferralStatus.Active) return;
+        // Whoever paid: a parent paying for their child earns their own referrer the reward.
+        var payer = payment.PaidByUserId ?? payment.UserId;
         var referral = await unitOfWork.Query<ReferralRecord>().AsNoTracking()
-            .Where(x => x.ReferredUserId == payment.UserId && !x.IsDeleted)
+            .Where(x => x.ReferredUserId == payer && !x.IsDeleted)
             .OrderBy(x => x.Id).FirstOrDefaultAsync(ct);
-        if (referral is null || referral.ReferrerId == payment.UserId) return;
+        if (referral is null || referral.ReferrerId == payer) return;
 
-        var earnings = unitOfWork.Query<EduEarning>().Where(x => x.Source == EduEarningSource.Referral && x.SourceUserId == payment.UserId && !x.IsDeleted);
+        var earnings = unitOfWork.Query<EduEarning>().Where(x => x.Source == EduEarningSource.Referral && x.SourceUserId == payer && !x.IsDeleted);
         if (await earnings.AnyAsync(x => x.PaymentId == payment.Id, ct)) return;
         if (!rules.EveryPayment && await earnings.AnyAsync(ct)) return;
 
@@ -192,7 +194,7 @@ public sealed partial class EduService
 
         await unitOfWork.CreateAsync(new EduEarning
         {
-            UserId = referral.ReferrerId, Source = EduEarningSource.Referral, SourceUserId = payment.UserId, PaymentId = payment.Id,
+            UserId = referral.ReferrerId, Source = EduEarningSource.Referral, SourceUserId = payer, PaymentId = payment.Id,
             GrossAmount = payment.Amount, Amount = amount, Basis = basis,
             IsActive = true, CreatedBy = "edu-referral", DateCreated = DateTime.UtcNow,
         }, ct);
@@ -245,7 +247,7 @@ public sealed partial class EduService
             join u in unitOfWork.Query<User>().AsNoTracking() on r.ReferredUserId equals u.Id
             where r.ReferrerId == userId && !r.IsDeleted
             orderby r.Id descending
-            select new { u.Id, u.FullName, Joined = r.DateCreated }).Take(500).ToListAsync(ct);
+            select new { u.Id, u.FullName, Joined = r.DateCreated }).Take(1000).ToListAsync(ct);
         var ids = referred.Select(x => x.Id).ToList();
         var profiles = await unitOfWork.Query<EduProfile>().AsNoTracking().Where(x => ids.Contains(x.UserId) && !x.IsDeleted)
             .Select(x => new { x.UserId, x.IsStudent, x.IsParent }).ToListAsync(ct);
@@ -266,7 +268,7 @@ public sealed partial class EduService
         }
 
         // Course sales, newest first, for tutors.
-        var sales = earnings.Where(x => x.Source == EduEarningSource.CourseFee).OrderByDescending(x => x.DateCreated).Take(100).ToList();
+        var sales = earnings.Where(x => x.Source == EduEarningSource.CourseFee).OrderByDescending(x => x.DateCreated).Take(1000).ToList();
         var courseIds = sales.Select(x => x.CourseId ?? 0).Distinct().ToList();
         var buyerIds = sales.Select(x => x.SourceUserId).Distinct().ToList();
         var courseTitles = await unitOfWork.Query<EduCourse>().AsNoTracking().Where(x => courseIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Title, ct);

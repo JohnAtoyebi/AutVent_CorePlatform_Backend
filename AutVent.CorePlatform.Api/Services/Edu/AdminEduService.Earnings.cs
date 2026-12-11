@@ -11,8 +11,12 @@ namespace AutVent.CorePlatform.Api.Services.Edu;
 /// </summary>
 public sealed partial class AdminEduService
 {
-    public async Task<ApiResponse<object>> EarningsAsync(CancellationToken ct)
+    public async Task<ApiResponse<object>> EarningsAsync(CancellationToken ct) => await EarningsAsync(null, 1, 0, ct);
+
+    /// <summary>Settings, totals, and a page of earners (searched by name, email or code).</summary>
+    public async Task<ApiResponse<object>> EarningsAsync(string? search, int page, int pageSize, CancellationToken ct)
     {
+        (page, pageSize) = Paging(page, pageSize);
         var settings = await edu.GetEarningsSettingsAsync(ct);
         var perUser = await unitOfWork.Query<EduEarning>().AsNoTracking().Where(x => !x.IsDeleted)
             .GroupBy(x => x.UserId).Select(g => new
@@ -70,7 +74,10 @@ public sealed partial class AdminEduService
                 paidOut = o?.Paid ?? 0,
                 hasBankAccount = withAccount.Contains(id),
             };
-        }).OrderByDescending(x => x.earned).ThenByDescending(x => x.referred).Take(500).ToList();
+        }).OrderByDescending(x => x.earned).ThenByDescending(x => x.referred).ToList();
+        var term = (search ?? string.Empty).Trim();
+        var shown = term.Length == 0 ? earners
+            : earners.Where(x => $"{x.name} {x.email} {x.code}".Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
 
         var pending = unitOfWork.Query<EduWithdrawal>().Where(x => !x.IsDeleted && x.Status == EduWithdrawalStatus.PendingApproval);
         return Ok(new
@@ -89,7 +96,8 @@ public sealed partial class AdminEduService
                 awaitingApproval = await pending.CountAsync(ct),
                 awaitingApprovalAmount = await pending.SumAsync(x => (decimal?)x.Amount, ct) ?? 0,
             },
-            earners,
+            earners = shown.Skip((page - 1) * pageSize).Take(pageSize).ToList(),
+            total = shown.Count, page, pageSize,
         });
     }
 
@@ -100,11 +108,19 @@ public sealed partial class AdminEduService
         return Ok(new { settings = saved, reward = RewardText(saved.Referrals) }, "Earnings settings saved");
     }
 
-    public async Task<ApiResponse<object>> WithdrawalsAsync(string? status, CancellationToken ct)
+    public async Task<ApiResponse<object>> WithdrawalsAsync(string? status, CancellationToken ct) => await WithdrawalsAsync(status, 1, 0, ct);
+
+    /// <summary>A page of withdrawals. status "Open" means everything still waiting on the admin or Paystack.</summary>
+    public async Task<ApiResponse<object>> WithdrawalsAsync(string? status, int page, int pageSize, CancellationToken ct)
     {
+        (page, pageSize) = Paging(page, pageSize);
         var q = unitOfWork.Query<EduWithdrawal>().AsNoTracking().Where(x => !x.IsDeleted);
-        if (!string.IsNullOrWhiteSpace(status)) q = q.Where(x => x.Status == status);
-        var rows = await q.OrderByDescending(x => x.Id).Take(300).ToListAsync(ct);
+        if (status == "Open") q = q.Where(x => EduWithdrawalStatus.Open.Contains(x.Status));
+        else if (!string.IsNullOrWhiteSpace(status)) q = q.Where(x => x.Status == status);
+        var total = await q.CountAsync(ct);
+        var openCount = await unitOfWork.Query<EduWithdrawal>().CountAsync(x => !x.IsDeleted && EduWithdrawalStatus.Open.Contains(x.Status), ct);
+        var allCount = await unitOfWork.Query<EduWithdrawal>().CountAsync(x => !x.IsDeleted, ct);
+        var rows = await q.OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         var ids = rows.Select(x => x.UserId).Distinct().ToList();
         var users = await unitOfWork.Query<User>().AsNoTracking().Where(x => ids.Contains(x.Id))
             .Select(x => new { x.Id, x.FullName, x.EmailAddress }).ToDictionaryAsync(x => x.Id, ct);
@@ -116,6 +132,7 @@ public sealed partial class AdminEduService
                 name = users.GetValueOrDefault(w.UserId)?.FullName,
                 email = users.GetValueOrDefault(w.UserId)?.EmailAddress,
             }),
+            total, page, pageSize, openCount, allCount,
         });
     }
 

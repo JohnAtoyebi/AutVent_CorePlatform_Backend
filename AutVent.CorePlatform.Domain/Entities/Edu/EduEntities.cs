@@ -288,4 +288,6 @@ public class EduPayment : BaseEntity
     public bool IsGrant { get; set; }
     /// <summary>Set when this pays for a course rather than a plan.</summary>
     public long? CourseId { get; set; }
+    /// <summary>Set when a parent paid for their child's plan; <see cref="UserId"/> is the child who gets it.</summary>
+    public long? PaidByUserId { get; set; }
 }

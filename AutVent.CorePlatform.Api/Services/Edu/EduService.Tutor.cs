@@ -102,7 +102,7 @@ public sealed partial class EduService
         var (_, err) = await OpenTutorAsync(userId, ct);
         if (err is not null) return err;
         var q = unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted);
-        return Ok(new { questions = (await ListQuestionsAsync(q, status, subjectId, courseId, null, 0, 500, ct)).Rows });
+        return Ok(new { questions = (await ListQuestionsAsync(q, status, subjectId, courseId, null, 0, 2000, ct)).Rows });
     }
 
     internal async Task<(List<object> Rows, List<long> Ids, int Total)> ListQuestionsAsync(IQueryable<EduQuestion> q, string? status, long? subjectId, long? courseId, string? search, int skip, int take, CancellationToken ct)

@@ -18,6 +18,12 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                 type: "bigint",
                 nullable: true);
 
+            migrationBuilder.AddColumn<long>(
+                name: "PaidByUserId",
+                table: "EduPayments",
+                type: "bigint",
+                nullable: true);
+
             migrationBuilder.AddColumn<decimal>(
                 name: "PriceNaira",
                 table: "EduCourses",
@@ -169,6 +175,10 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
 
             migrationBuilder.DropColumn(
                 name: "CourseId",
+                table: "EduPayments");
+
+            migrationBuilder.DropColumn(
+                name: "PaidByUserId",
                 table: "EduPayments");
 
             migrationBuilder.DropColumn(
