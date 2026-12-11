@@ -221,6 +221,8 @@ public class EduCourse : BaseEntity
     public int PassMark { get; set; } = 50;
     /// <summary>Set by AutVent's admin: hidden and closed to students.</summary>
     public bool IsSuspended { get; set; }
+    /// <summary>What a student pays to join, in naira; 0 is free. Set by the tutor when AutVent allows paid courses.</summary>
+    public decimal PriceNaira { get; set; }
 }
 
 public class EduEnrollment : BaseEntity
@@ -270,7 +272,7 @@ public class EduParentLink : BaseEntity
     public long StudentUserId { get; set; }
 }
 
-/// <summary>A paid-plan purchase (Paystack, reference avedu_…).</summary>
+/// <summary>A paid-plan or course purchase (Paystack, reference avedu_…).</summary>
 public class EduPayment : BaseEntity
 {
     public long UserId { get; set; }
@@ -284,4 +286,8 @@ public class EduPayment : BaseEntity
     public DateTime? PaidAtUtc { get; set; }
     /// <summary>Granted by AutVent's admin rather than paid.</summary>
     public bool IsGrant { get; set; }
+    /// <summary>Set when this pays for a course rather than a plan.</summary>
+    public long? CourseId { get; set; }
+    /// <summary>Set when a parent paid for their child's plan; <see cref="UserId"/> is the child who gets it.</summary>
+    public long? PaidByUserId { get; set; }
 }

@@ -24,6 +24,13 @@ public sealed class EduConfig
     /// <summary>What a student on the free plan gets.</summary>
     public EduLimits Free { get; set; } = new();
     public bool PaidPlansEnabled { get; set; }
+    /// <summary>
+    /// Days a student can use the free plan before they must buy one; 0 = the free plan never ends.
+    /// Only applies while paid plans are on, so there is always a way to continue.
+    /// </summary>
+    public int FreeTrialDays { get; set; }
+    /// <summary>When the admin first switched the trial on. Students who joined earlier get the full trial from here.</summary>
+    public DateTime? FreeTrialStartedAt { get; set; }
     public List<EduPlan> Plans { get; set; } =
     [
         new() { Code = "monthly", Name = "Monthly", PriceNaira = 1500, Days = 30 },
@@ -118,6 +125,10 @@ public sealed partial class EduService(
     {
         config.Free.DailyQuestions = Math.Max(0, config.Free.DailyQuestions);
         config.Free.MocksPerDay = Math.Max(0, config.Free.MocksPerDay);
+        config.FreeTrialDays = Math.Clamp(config.FreeTrialDays, 0, 365);
+        // Kept from the saved config: the start only resets if the trial is switched off and on again.
+        var savedTrialStart = (await GetConfigAsync(ct)).FreeTrialStartedAt;
+        config.FreeTrialStartedAt = config.FreeTrialDays == 0 ? null : savedTrialStart ?? DateTime.UtcNow;
         config.DefaultQuestionCount = Math.Clamp(config.DefaultQuestionCount, 1, 200);
         config.MaxQuestionCount = Math.Clamp(config.MaxQuestionCount, config.DefaultQuestionCount, 200);
         config.Tutors.MaxCoursesPerTutor = Math.Max(0, config.Tutors.MaxCoursesPerTutor);
@@ -223,6 +234,29 @@ public sealed partial class EduService(
             return (new EduPlan { Code = code, Name = code, Explanations = true }, new EduLimits { DailyQuestions = 0, MocksPerDay = 0, Explanations = true });
         }
         return (null, cfg.Free);
+    }
+
+    /// <summary>
+    /// When a student's free trial ends, or null when it doesn't (no trial set, paid plans off, or on a paid plan).
+    /// It runs from when they joined Edu, or from when the admin switched the trial on if that was later.
+    /// </summary>
+    internal static DateTime? FreeTrialEndsAt(EduConfig cfg, EduProfile? p)
+    {
+        if (cfg.FreeTrialDays <= 0 || !cfg.PaidPlansEnabled) return null;
+        if (p?.PlanCode is not null && p.PlanExpiresAtUtc > DateTime.UtcNow) return null;
+        var joined = p?.DateCreated ?? DateTime.UtcNow;
+        var from = cfg.FreeTrialStartedAt is { } started && started > joined ? started : joined;
+        return from.AddDays(cfg.FreeTrialDays);
+    }
+
+    /// <summary>A refusal when the student's free trial is over and they have no plan; null while they may practise.</summary>
+    internal ApiResponse<object>? TrialOver(EduConfig cfg, EduProfile? p)
+    {
+        if (FreeTrialEndsAt(cfg, p) is not { } ends || ends > DateTime.UtcNow) return null;
+        var hadPlan = p?.PlanCode is not null;
+        return Fail(StatusCodes.Status402PaymentRequired,
+            hadPlan ? "Your plan has ended. Choose a plan to keep practising." : $"Your {cfg.FreeTrialDays}-day free trial has ended. Choose a plan to keep practising.",
+            "TrialEnded");
     }
 
     /// <summary>Start of "today" in Lagos (UTC+1), as UTC.</summary>
@@ -435,12 +469,16 @@ public sealed partial class EduService(
             signup = new { student = cfg.StudentSignupOpen, tutor = cfg.TutorSignupOpen },
             features = cfg.Features,
             tutorRules = cfg.Tutors,
+            courseFees = (await GetEarningsSettingsAsync(ct)).CourseFees,
             plan = new
             {
                 code = plan?.Code, name = plan?.Name ?? "Free", expiresAtUtc = plan is null ? null : ctx.Profile?.PlanExpiresAtUtc,
                 limits,
             },
             usage = new { questionsToday, mocksToday },
+            trial = FreeTrialEndsAt(cfg, ctx.Profile) is { } trialEnds
+                ? new { days = cfg.FreeTrialDays, endsAtUtc = (DateTime?)trialEnds, ended = trialEnds <= DateTime.UtcNow, daysLeft = Math.Max(0, (int)Math.Ceiling((trialEnds - DateTime.UtcNow).TotalDays)) }
+                : null,
             paidPlansEnabled = cfg.PaidPlansEnabled,
             plans = cfg.PaidPlansEnabled ? cfg.Plans.Where(x => x.IsActive).ToList() : [],
             children, parents, courses,
@@ -555,10 +593,23 @@ public sealed partial class EduService(
             .OrderByDescending(x => x.IssuedAtUtc)
             .Select(x => new { x.UserId, x.Code, x.CourseTitle, x.TutorName, x.ScorePercent, x.IssuedAtUtc, x.RevokedAtUtc }).ToListAsync(ct))
             .ToLookup(x => x.UserId, x => new { x.Code, x.CourseTitle, x.TutorName, x.ScorePercent, x.IssuedAtUtc, x.RevokedAtUtc });
+        var profiles = await unitOfWork.Query<EduProfile>().AsNoTracking().Where(x => ids.Contains(x.UserId) && !x.IsDeleted).ToDictionaryAsync(x => x.UserId, ct);
+        var cfg = ctx.Config;
         var children = new List<object>();
         foreach (var id in ids)
-            children.Add(new { userId = id, name = names.GetValueOrDefault(id) ?? "Student", progress = await ProgressDataAsync(id, ct), certificates = certificates[id] });
-        return Ok(new { children });
+        {
+            var p = profiles.GetValueOrDefault(id);
+            var (plan, _) = PlanFor(cfg, p);
+            var trialEnds = FreeTrialEndsAt(cfg, p);
+            children.Add(new
+            {
+                userId = id, name = names.GetValueOrDefault(id) ?? "Student", progress = await ProgressDataAsync(id, ct), certificates = certificates[id],
+                plan = new { name = plan?.Name ?? "Free", expiresAtUtc = plan is null ? null : p?.PlanExpiresAtUtc },
+                trial = trialEnds is { } t ? new { endsAtUtc = t, ended = t <= DateTime.UtcNow } : null,
+            });
+        }
+        var plans = cfg.PaidPlansEnabled ? cfg.Plans.Where(x => x.IsActive).ToList() : [];
+        return Ok(new { children, plans });
     }
 
     public async Task<ApiResponse<object>> UnlinkChildAsync(long userId, long studentUserId, CancellationToken ct)

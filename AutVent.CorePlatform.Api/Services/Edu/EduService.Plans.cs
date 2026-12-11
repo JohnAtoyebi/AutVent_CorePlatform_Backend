@@ -11,22 +11,38 @@ public sealed partial class EduService
     private static long ToMinor(decimal amount) => (long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero);
 
     /// <summary>Starts a Paystack checkout for a paid plan. The money goes to AutVent.</summary>
-    public async Task<ApiResponse<object>> CheckoutAsync(long userId, string planCode, CancellationToken ct)
+    public async Task<ApiResponse<object>> CheckoutAsync(long userId, string planCode, CancellationToken ct) =>
+        await CheckoutAsync(userId, planCode, null, ct);
+
+    /// <summary>
+    /// Starts a Paystack checkout for a paid plan. With <paramref name="forStudentId"/>, a parent pays for a
+    /// child they follow: the parent pays, the child gets the plan.
+    /// </summary>
+    public async Task<ApiResponse<object>> CheckoutAsync(long userId, string planCode, long? forStudentId, CancellationToken ct)
     {
         var (ctx, err) = await OpenAsync(userId, ct);
         if (err is not null) return err;
         var cfg = ctx!.Config;
+        string? childName = null;
+        if (forStudentId is { } childId && childId != userId)
+        {
+            if (!await unitOfWork.Query<EduParentLink>().AnyAsync(x => x.ParentUserId == userId && x.StudentUserId == childId && !x.IsDeleted, ct))
+                return NotFound("Child");
+            childName = await unitOfWork.Query<User>().Where(x => x.Id == childId).Select(x => x.FullName).FirstOrDefaultAsync(ct) ?? "your child";
+        }
         if (!cfg.PaidPlansEnabled) return Fail(StatusCodes.Status403Forbidden, "Paid plans aren't available right now", "FeatureOff");
         var plan = cfg.Plans.FirstOrDefault(p => p.IsActive && p.Code == (planCode ?? "").Trim().ToLowerInvariant());
         if (plan is null) return NotFound("Plan");
         if (plan.PriceNaira < 100) return Bad("This plan has no price set");
         if (!paystack.IsConfigured) return Fail(StatusCodes.Status503ServiceUnavailable, "Online payment isn't available right now", "PaystackOff");
-        await EnsureStudentAsync(ctx, ct);
+        if (childName is null) await EnsureStudentAsync(ctx, ct);
 
         var now = DateTime.UtcNow;
         var payment = new EduPayment
         {
-            UserId = userId, PlanCode = plan.Code, PlanName = plan.Name, Days = plan.Days, Amount = plan.PriceNaira, Status = "Pending",
+            UserId = forStudentId is { } kid && childName is not null ? kid : userId,
+            PaidByUserId = childName is null ? null : userId,
+            PlanCode = plan.Code, PlanName = plan.Name, Days = plan.Days, Amount = plan.PriceNaira, Status = "Pending",
             Reference = PaymentReferencePrefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(10)).ToLowerInvariant(),
             IsActive = true, CreatedBy = userId.ToString(), DateCreated = now
         };
@@ -36,7 +52,7 @@ public sealed partial class EduService
         {
             var url = await paystack.InitializeTransactionAsync(ctx.User.EmailAddress, ToMinor(plan.PriceNaira), payment.Reference,
                 $"{EduBase()}/plans/return?reference={payment.Reference}",
-                new Dictionary<string, string> { ["purpose"] = "edu_plan", ["plan"] = plan.Code, ["payment_reference"] = payment.Reference }, ct);
+                new Dictionary<string, string> { ["purpose"] = "edu_plan", ["plan"] = plan.Code, ["payment_reference"] = payment.Reference, ["for_user"] = payment.UserId.ToString() }, ct);
             return Ok(new { paymentUrl = url, reference = payment.Reference, amount = plan.PriceNaira }, "Continue to payment");
         }
         catch (Exception ex) when (ex is PaystackApiException or HttpRequestException or TaskCanceledException or InvalidOperationException)
@@ -88,23 +104,32 @@ public sealed partial class EduService
             if (paidMinor < ToMinor(payment.Amount) || !string.Equals(tx.Currency, "NGN", StringComparison.OrdinalIgnoreCase))
             {
                 logger.LogWarning("Edu payment {Reference} paid {Paid} {Currency}; expected {Expected}.", clean, paidMinor, tx.Currency, ToMinor(payment.Amount));
-                return (Fail(StatusCodes.Status409Conflict, "This payment doesn't match the plan. Contact support.", "PaymentMismatch"), false);
+                return (Fail(StatusCodes.Status409Conflict, "This payment doesn't match what was bought. Contact support.", "PaymentMismatch"), false);
             }
 
             payment.Status = "Paid";
             payment.PaidAtUtc = tx.PaidAtUtc ?? DateTime.UtcNow;
             payment.DateUpdated = DateTime.UtcNow;
             unitOfWork.Update(payment);
-            await ApplyPlanAsync(payment.UserId, payment.PlanCode, payment.Days, ct);
+            EduCourse? course = null;
+            if (payment.CourseId is { } courseId)
+            {
+                course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId, ct);
+                if (course is not null) await EnrollAsync(course, payment.UserId, ct);
+            }
+            else await ApplyPlanAsync(payment.UserId, payment.PlanCode, payment.Days, ct);
+            await RecordEarningsAsync(payment, course, ct);
             await unitOfWork.SaveChangesAsync(ct);
-            return (Ok(PaymentView(payment), "Payment received. Your plan is active."), false);
+            var done = course is not null ? $"Payment received. You've joined {course.Title}."
+                : payment.PaidByUserId is not null ? "Payment received. Their plan is active." : "Payment received. Your plan is active.";
+            return (Ok(PaymentView(payment), done), false);
         }
         finally { PaymentLock.Release(); }
     }
 
     public async Task<ApiResponse<object>> PaymentStatusAsync(long userId, string reference, CancellationToken ct)
     {
-        var mine = await unitOfWork.Query<EduPayment>().AnyAsync(x => x.Reference == reference && x.UserId == userId, ct);
+        var mine = await unitOfWork.Query<EduPayment>().AnyAsync(x => x.Reference == reference && (x.UserId == userId || x.PaidByUserId == userId), ct);
         if (!mine) return NotFound("Payment");
         var (response, _) = await ConfirmPaymentAsync(reference, ct);
         return response;
@@ -137,13 +162,26 @@ public sealed partial class EduService
         profile.DateUpdated = now;
     }
 
-    private static object PaymentView(EduPayment p) => new { p.Reference, p.PlanCode, p.PlanName, p.Amount, p.Days, p.Status, p.PaidAtUtc };
+    private static object PaymentView(EduPayment p) => new { p.Reference, p.PlanCode, p.PlanName, p.Amount, p.Days, p.Status, p.PaidAtUtc, p.CourseId, forChild = p.PaidByUserId is not null };
 
-    public async Task<ApiResponse<object>> MyPaymentsAsync(long userId, CancellationToken ct)
+    public async Task<ApiResponse<object>> MyPaymentsAsync(long userId, CancellationToken ct) => await MyPaymentsAsync(userId, 1, ct);
+
+    /// <summary>Payments the person made or received (a parent paying for them), 20 a page.</summary>
+    public async Task<ApiResponse<object>> MyPaymentsAsync(long userId, int page, CancellationToken ct)
     {
-        var rows = await unitOfWork.Query<EduPayment>().Where(x => x.UserId == userId && !x.IsDeleted && x.Status != "Pending")
-            .OrderByDescending(x => x.Id).Take(50)
-            .Select(x => new { x.Reference, x.PlanName, x.Amount, x.Days, x.Status, x.PaidAtUtc, x.IsGrant }).ToListAsync(ct);
-        return Ok(new { payments = rows });
+        const int pageSize = 20;
+        var q = unitOfWork.Query<EduPayment>().Where(x => (x.UserId == userId || x.PaidByUserId == userId) && !x.IsDeleted && x.Status != "Pending");
+        var total = await q.CountAsync(ct);
+        var pages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+        page = Math.Clamp(page, 1, pages);
+        var rows = await q.OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(x => new
+            {
+                x.Reference, x.PlanName, x.Amount, x.Days, x.Status, x.PaidAtUtc, x.IsGrant, x.CourseId,
+                // Who it was for, when a parent paid for their child; who paid, when the child is looking.
+                forName = x.PaidByUserId == userId ? unitOfWork.Query<User>().Where(u => u.Id == x.UserId).Select(u => u.FullName).FirstOrDefault() : null,
+                paidByName = x.PaidByUserId != null && x.PaidByUserId != userId ? unitOfWork.Query<User>().Where(u => u.Id == x.PaidByUserId).Select(u => u.FullName).FirstOrDefault() : null,
+            }).ToListAsync(ct);
+        return Ok(new { payments = rows, paging = new { page, pageSize, total, pages } });
     }
 }
