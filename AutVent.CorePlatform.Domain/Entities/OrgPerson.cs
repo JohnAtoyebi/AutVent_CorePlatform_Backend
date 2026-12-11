@@ -20,5 +20,8 @@ public class OrgPerson : BaseEntity
     public string? Tags { get; set; }
     public string? Notes { get; set; }
 
+    /// <summary>Answers to the organization's custom fields: a JSON object of field id to value.</summary>
+    public string? CustomFieldsJson { get; set; }
+
     public virtual Business Business { get; set; } = null!;
 }

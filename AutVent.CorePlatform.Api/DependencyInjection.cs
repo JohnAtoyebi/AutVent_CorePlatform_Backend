@@ -75,6 +75,7 @@ public static class DependencyInjection
         services.AddScoped<IStaffService, StaffService>();
         services.AddScoped<IJoinLinkService, JoinLinkService>();
         services.AddScoped<IDonationLinkService, DonationLinkService>();
+        services.AddScoped<IOrgCustomFieldService, OrgCustomFieldService>();
         services.AddScoped<IShopService, ShopService>();
         services.AddScoped<AutVent.CorePlatform.Api.Services.School.SchoolService>();
         services.AddScoped<AutVent.CorePlatform.Api.Services.School.SchoolPortalService>();
