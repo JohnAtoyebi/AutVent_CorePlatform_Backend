@@ -94,6 +94,7 @@ internal static class EduModelConfiguration
             e.Property(x => x.JoinCode).HasMaxLength(20).IsRequired();
             e.HasIndex(x => x.JoinCode).IsUnique();
             e.HasIndex(x => x.TutorUserId);
+            e.Property(x => x.PriceNaira).HasPrecision(18, 2);
         });
         b.Entity<EduEnrollment>(e => e.HasIndex(x => new { x.CourseId, x.UserId }));
         b.Entity<EduPracticeSet>(e =>
@@ -122,6 +123,41 @@ internal static class EduModelConfiguration
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.Amount).HasPrecision(18, 2);
             e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.CourseId);
+        });
+        b.Entity<EduEarning>(e =>
+        {
+            e.HasIndex(x => new { x.Source, x.PaymentId }).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.Property(x => x.Source).HasMaxLength(20);
+            e.Property(x => x.GrossAmount).HasPrecision(18, 2);
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.Basis).HasMaxLength(160);
+        });
+        b.Entity<EduWithdrawal>(e =>
+        {
+            e.HasIndex(x => new { x.UserId, x.Status });
+            e.HasIndex(x => x.Status);
+            e.Property(x => x.Reference).HasMaxLength(100).IsRequired();
+            e.HasIndex(x => x.Reference).IsUnique();
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.TransferCode).HasMaxLength(100);
+            e.Property(x => x.BankCode).HasMaxLength(20);
+            e.Property(x => x.BankName).HasMaxLength(120);
+            e.Property(x => x.AccountNumber).HasMaxLength(20);
+            e.Property(x => x.AccountName).HasMaxLength(200);
+            e.Property(x => x.FailureReason).HasMaxLength(500);
+            e.Property(x => x.DecidedBy).HasMaxLength(200);
+        });
+        b.Entity<EduPayoutAccount>(e =>
+        {
+            e.HasIndex(x => x.UserId).IsUnique();
+            e.Property(x => x.BankCode).HasMaxLength(20);
+            e.Property(x => x.BankName).HasMaxLength(120);
+            e.Property(x => x.AccountNumber).HasMaxLength(20);
+            e.Property(x => x.AccountName).HasMaxLength(200);
+            e.Property(x => x.RecipientCode).HasMaxLength(100);
         });
     }
 }

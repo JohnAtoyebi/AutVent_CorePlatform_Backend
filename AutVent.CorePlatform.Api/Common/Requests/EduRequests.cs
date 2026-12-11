@@ -149,6 +149,8 @@ public sealed class SaveEduCourseRequest
     public bool IsListed { get; init; }
     public bool CertificatesEnabled { get; init; }
     public int PassMark { get; init; } = 50;
+    /// <summary>What a student pays to join; 0 or null is free.</summary>
+    public decimal? PriceNaira { get; init; }
 }
 
 public sealed class SaveEduPracticeSetRequest

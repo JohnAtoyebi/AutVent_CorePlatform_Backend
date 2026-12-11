@@ -180,10 +180,18 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         return Ok(new { removed = true }, "Topic removed");
     }
 
+    /// <summary>Page from 1; size up to 300. No size given means 300, what these lists always returned.</summary>
+    internal static (int Page, int Size) Paging(int page, int pageSize) =>
+        (Math.Clamp(page, 1, 1_000_000), pageSize <= 0 ? 300 : Math.Min(pageSize, 300));
+
     // ---------------------------------------------------------------- tutors
 
-    public async Task<ApiResponse<object>> TutorsAsync(string? status, string? search, string? country, CancellationToken ct)
+    public async Task<ApiResponse<object>> TutorsAsync(string? status, string? search, string? country, CancellationToken ct) =>
+        await TutorsAsync(status, search, country, 1, 0, ct);
+
+    public async Task<ApiResponse<object>> TutorsAsync(string? status, string? search, string? country, int page, int pageSize, CancellationToken ct)
     {
+        (page, pageSize) = Paging(page, pageSize);
         var q = unitOfWork.Query<EduTutor>().Where(x => !x.IsDeleted);
         var countries = await q.GroupBy(x => x.Country).Select(g => new { code = g.Key, count = g.Count() }).OrderByDescending(x => x.count).ToListAsync(ct);
         if (EduService.CountryCode(country) is { } cc) q = q.Where(x => x.Country == cc);
@@ -192,10 +200,12 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var phone = search is not null && search.All(c => char.IsDigit(c) || " +-()".Contains(c)) ? string.Concat(search.Where(char.IsDigit)).TrimStart('0') : "";
         if (phone.StartsWith("234")) phone = phone[3..].TrimStart('0');
         var byPhone = phone.Length >= 4;
-        var rows = await q.Join(unitOfWork.Query<User>(), t => t.UserId, u => u.Id, (t, u) => new { t, u.EmailAddress, u.FullName, u.PhoneNumber })
+        var matching = q.Join(unitOfWork.Query<User>(), t => t.UserId, u => u.Id, (t, u) => new { t, u.EmailAddress, u.FullName, u.PhoneNumber })
             .Where(x => string.IsNullOrWhiteSpace(search) || x.t.DisplayName.ToLower().Contains(search.ToLower()) || x.EmailAddress.ToLower().Contains(search.ToLower())
-                || (byPhone && x.PhoneNumber.Contains(phone)))
-            .OrderBy(x => x.t.Status == EduTutorStatus.Applied ? 0 : 1).ThenByDescending(x => x.t.Id).Take(300).ToListAsync(ct);
+                || (byPhone && x.PhoneNumber.Contains(phone)));
+        var total = await matching.CountAsync(ct);
+        var rows = await matching.OrderBy(x => x.t.Status == EduTutorStatus.Applied ? 0 : 1).ThenByDescending(x => x.t.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         var ids = rows.Select(x => x.t.UserId).ToList();
         var questions = await unitOfWork.Query<EduQuestion>().Where(x => ids.Contains(x.AuthorUserId) && x.AuthorKind == "Tutor" && !x.IsDeleted)
             .GroupBy(x => x.AuthorUserId).Select(g => new { g.Key, n = g.Count(), pending = g.Count(x => x.Status == EduQuestionStatus.Pending) })
@@ -206,6 +216,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         return Ok(new
         {
             countries,
+            total, page, pageSize,
             tutors = rows.Select(x => new
             {
                 x.t.Id, x.t.UserId, x.t.DisplayName, accountName = x.FullName, email = x.EmailAddress, phone = string.IsNullOrWhiteSpace(x.PhoneNumber) ? null : x.PhoneNumber, x.t.Bio, x.t.Qualifications, x.t.Status, x.t.Country,
@@ -354,12 +365,16 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
 
     // ---------------------------------------------------------------- courses
 
-    public async Task<ApiResponse<object>> CoursesAsync(string? search, CancellationToken ct)
+    public async Task<ApiResponse<object>> CoursesAsync(string? search, CancellationToken ct) => await CoursesAsync(search, 1, 0, ct);
+
+    public async Task<ApiResponse<object>> CoursesAsync(string? search, int page, int pageSize, CancellationToken ct)
     {
+        (page, pageSize) = Paging(page, pageSize);
         var q = unitOfWork.Query<EduCourse>().Where(x => !x.IsDeleted);
         if (!string.IsNullOrWhiteSpace(search)) q = q.Where(x => x.Title.ToLower().Contains(search.Trim().ToLower()) || x.JoinCode == search.Trim().ToUpper());
-        var courses = await q.OrderByDescending(x => x.Id).Take(300).ToListAsync(ct);
-        return Ok(new { courses = await edu.CourseRowsAsync(courses, ct) });
+        var total = await q.CountAsync(ct);
+        var courses = await q.OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        return Ok(new { courses = await edu.CourseRowsAsync(courses, ct), total, page, pageSize });
     }
 
     public async Task<ApiResponse<object>> CourseAsync(long id, CancellationToken ct)
@@ -382,8 +397,11 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
 
     // ---------------------------------------------------------------- users and payments
 
-    public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, CancellationToken ct)
+    public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, CancellationToken ct) => await UsersAsync(search, country, 1, 0, ct);
+
+    public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, int page, int pageSize, CancellationToken ct)
     {
+        (page, pageSize) = Paging(page, pageSize);
         var profiles = unitOfWork.Query<EduProfile>().Where(x => !x.IsDeleted);
         var countries = await profiles.GroupBy(x => x.Country).Select(g => new { code = g.Key, count = g.Count() }).OrderByDescending(x => x.count).ToListAsync(ct);
         if (EduService.CountryCode(country) is { } cc) profiles = profiles.Where(x => x.Country == cc);
@@ -394,7 +412,8 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             var s = search.Trim().ToLower();
             q = q.Where(x => x.FullName.ToLower().Contains(s) || x.EmailAddress.ToLower().Contains(s));
         }
-        var rows = await q.OrderByDescending(x => x.p.Id).Take(300).ToListAsync(ct);
+        var total = await q.CountAsync(ct);
+        var rows = await q.OrderByDescending(x => x.p.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         var ids = rows.Select(x => x.p.UserId).ToList();
         var sittings = await unitOfWork.Query<EduSession>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted && x.Status == "Submitted")
             .GroupBy(x => x.UserId).Select(g => new { g.Key, n = g.Count(), score = g.Sum(x => x.Score), total = g.Sum(x => x.QuestionCount), last = g.Max(x => x.SubmittedAtUtc) })
@@ -408,6 +427,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         return Ok(new
         {
             countries,
+            total, page, pageSize,
             users = rows.Select(x =>
             {
                 sittings.TryGetValue(x.p.UserId, out var st);
@@ -457,13 +477,23 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         return Ok(new { p.IsSuspended }, r.Suspended ? "Suspended from Edu" : "Restored");
     }
 
-    public async Task<ApiResponse<object>> PaymentsAsync(CancellationToken ct)
+    public async Task<ApiResponse<object>> PaymentsAsync(CancellationToken ct) => await PaymentsAsync(1, 0, ct);
+
+    public async Task<ApiResponse<object>> PaymentsAsync(int page, int pageSize, CancellationToken ct)
     {
-        var rows = await unitOfWork.Query<EduPayment>().Where(x => !x.IsDeleted)
+        (page, pageSize) = Paging(page, pageSize);
+        var q = unitOfWork.Query<EduPayment>().Where(x => !x.IsDeleted);
+        var total = await q.CountAsync(ct);
+        var rows = await q
             .Join(unitOfWork.Query<User>(), p => p.UserId, u => u.Id, (p, u) => new { p, u.FullName, u.EmailAddress })
-            .OrderByDescending(x => x.p.Id).Take(300)
-            .Select(x => new { x.p.Reference, x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.PlanName, x.p.Amount, x.p.Days, x.p.Status, x.p.PaidAtUtc, x.p.IsGrant, x.p.DateCreated })
+            .OrderByDescending(x => x.p.Id).Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(x => new
+            {
+                x.p.Reference, x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.PlanName, x.p.Amount, x.p.Days, x.p.Status, x.p.PaidAtUtc, x.p.IsGrant, x.p.DateCreated,
+                x.p.CourseId, x.p.PaidByUserId,
+                paidBy = x.p.PaidByUserId == null ? null : unitOfWork.Query<User>().Where(u => u.Id == x.p.PaidByUserId).Select(u => u.FullName).FirstOrDefault(),
+            })
             .ToListAsync(ct);
-        return Ok(new { payments = rows });
+        return Ok(new { payments = rows, total, page, pageSize });
     }
 }

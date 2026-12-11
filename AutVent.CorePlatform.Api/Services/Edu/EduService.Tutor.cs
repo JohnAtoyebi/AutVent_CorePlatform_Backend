@@ -102,7 +102,7 @@ public sealed partial class EduService
         var (_, err) = await OpenTutorAsync(userId, ct);
         if (err is not null) return err;
         var q = unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted);
-        return Ok(new { questions = (await ListQuestionsAsync(q, status, subjectId, courseId, null, 0, 500, ct)).Rows });
+        return Ok(new { questions = (await ListQuestionsAsync(q, status, subjectId, courseId, null, 0, 2000, ct)).Rows });
     }
 
     internal async Task<(List<object> Rows, List<long> Ids, int Total)> ListQuestionsAsync(IQueryable<EduQuestion> q, string? status, long? subjectId, long? courseId, string? search, int skip, int take, CancellationToken ct)
@@ -389,7 +389,7 @@ public sealed partial class EduService
         {
             c.Id, c.Title, c.Description, c.SubjectId, subject = subjectNames.GetValueOrDefault(c.SubjectId), c.ExamId,
             exam = c.ExamId is { } e ? examNames.GetValueOrDefault(e) : null, c.JoinCode, c.IsListed, c.CertificatesEnabled, c.PassMark,
-            c.IsSuspended, students = students.GetValueOrDefault(c.Id), sets = sets.GetValueOrDefault(c.Id),
+            c.IsSuspended, students = students.GetValueOrDefault(c.Id), sets = sets.GetValueOrDefault(c.Id), price = c.PriceNaira,
             tutor = tutors.GetValueOrDefault(c.TutorUserId), c.TutorUserId, c.DateCreated,
         }).ToList();
     }
@@ -429,6 +429,16 @@ public sealed partial class EduService
         course.IsListed = r.IsListed;
         course.CertificatesEnabled = r.CertificatesEnabled;
         course.PassMark = Math.Clamp(r.PassMark, 0, 100);
+        var price = Math.Round(r.PriceNaira ?? 0, 2);
+        if (price < 0) return Bad("The price can't be negative");
+        if (price > 0)
+        {
+            var fees = (await GetEarningsSettingsAsync(ct)).CourseFees;
+            if (!fees.Enabled) return Fail(StatusCodes.Status403Forbidden, "Paid courses aren't available right now. Make it free.", "CourseFeesOff");
+            if (price < fees.MinPriceNaira || price > fees.MaxPriceNaira)
+                return Bad($"Set a price between NGN {fees.MinPriceNaira:N0} and NGN {fees.MaxPriceNaira:N0}, or 0 for free");
+        }
+        course.PriceNaira = price;
         course.DateUpdated = DateTime.UtcNow;
         if (course.Id == 0) await unitOfWork.CreateAsync(course, ct); else unitOfWork.Update(course);
         await unitOfWork.SaveChangesAsync(ct);
@@ -657,17 +667,36 @@ public sealed partial class EduService
 
     // ---------------------------------------------------------------- courses (student)
 
-    public async Task<ApiResponse<object>> StudentCoursesAsync(long userId, CancellationToken ct)
+    public const int OpenCoursesPageSize = 12;
+
+    /// <summary>The student's courses, plus a page of open courses they haven't joined (newest first, optionally searched).</summary>
+    public async Task<ApiResponse<object>> StudentCoursesAsync(long userId, int page, string? search, CancellationToken ct)
     {
         var (ctx, err) = await OpenAsync(userId, ct);
         if (err is not null) return err;
         if (Feature(ctx!.Config.Features.Courses, "Courses") is { } off) return off;
         var mine = await unitOfWork.Query<EduEnrollment>().Where(x => x.UserId == userId && !x.IsDeleted).Select(x => x.CourseId).ToListAsync(ct);
         var enrolled = await unitOfWork.Query<EduCourse>().Where(x => mine.Contains(x.Id) && !x.IsDeleted && !x.IsSuspended).ToListAsync(ct);
-        var listed = await unitOfWork.Query<EduCourse>().Where(x => x.IsListed && !x.IsDeleted && !x.IsSuspended && !mine.Contains(x.Id))
-            .Where(x => unitOfWork.Query<EduTutor>().Any(t => t.UserId == x.TutorUserId && t.Status == EduTutorStatus.Approved))
-            .OrderByDescending(x => x.Id).Take(60).ToListAsync(ct);
-        return Ok(new { enrolled = await CourseRowsAsync(enrolled, ct), listed = await CourseRowsAsync(listed, ct) });
+        var open = unitOfWork.Query<EduCourse>().Where(x => x.IsListed && !x.IsDeleted && !x.IsSuspended && !mine.Contains(x.Id) && x.TutorUserId != userId)
+            .Where(x => unitOfWork.Query<EduTutor>().Any(t => t.UserId == x.TutorUserId && t.Status == EduTutorStatus.Approved));
+        var q = (search ?? string.Empty).Trim();
+        if (q.Length > 0)
+        {
+            var like = $"%{q.Replace("%", "").Replace("_", "")}%";
+            open = open.Where(x => EF.Functions.ILike(x.Title, like) || (x.Description != null && EF.Functions.ILike(x.Description, like)));
+        }
+        var total = await open.CountAsync(ct);
+        var pages = Math.Max(1, (int)Math.Ceiling(total / (double)OpenCoursesPageSize));
+        page = Math.Clamp(page, 1, pages);
+        var listed = await open.OrderByDescending(x => x.Id).Skip((page - 1) * OpenCoursesPageSize).Take(OpenCoursesPageSize).ToListAsync(ct);
+        var fees = (await GetEarningsSettingsAsync(ct)).CourseFees;
+        return Ok(new
+        {
+            enrolled = await CourseRowsAsync(enrolled, ct),
+            listed = await CourseRowsAsync(listed, ct),
+            paging = new { page, pageSize = OpenCoursesPageSize, total, pages },
+            paidCourses = fees.Enabled,
+        });
     }
 
     public async Task<ApiResponse<object>> JoinCourseAsync(long userId, string? code, long? courseId, CancellationToken ct)
@@ -675,6 +704,24 @@ public sealed partial class EduService
         var (ctx, err) = await OpenAsync(userId, ct);
         if (err is not null) return err;
         if (Feature(ctx!.Config.Features.Courses, "Courses") is { } off) return off;
+        var (course, closed) = await FindJoinableCourseAsync(userId, code, courseId, ct);
+        if (closed is not null) return closed;
+        if (await CoursePriceAsync(course!, ct) is { } price)
+            return Fail(StatusCodes.Status402PaymentRequired, $"{course!.Title} costs NGN {price:N0}. Pay to join.", "PaymentRequired");
+        await EnsureStudentAsync(ctx, ct);
+        await EnrollAsync(course!, userId, ct);
+        return Ok(new { course!.Id, course.Title }, $"You've joined {course.Title}");
+    }
+
+    /// <summary>The price a student must pay, or null when the course is free (or paid courses are switched off).</summary>
+    private async Task<decimal?> CoursePriceAsync(EduCourse course, CancellationToken ct)
+    {
+        if (course.PriceNaira <= 0) return null;
+        return (await GetEarningsSettingsAsync(ct)).CourseFees.Enabled ? course.PriceNaira : null;
+    }
+
+    private async Task<(EduCourse? Course, ApiResponse<object>? Error)> FindJoinableCourseAsync(long userId, string? code, long? courseId, CancellationToken ct)
+    {
         EduCourse? course;
         if (courseId is { } id)
             course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == id && x.IsListed && !x.IsDeleted && !x.IsSuspended, ct);
@@ -683,13 +730,51 @@ public sealed partial class EduService
             var clean = (code ?? "").Trim().ToUpperInvariant();
             course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.JoinCode == clean && !x.IsDeleted && !x.IsSuspended, ct);
         }
-        if (course is null) return Fail(StatusCodes.Status404NotFound, "No open course matches that code", "NotFound");
-        if (course.TutorUserId == userId) return Bad("That's your own course");
+        if (course is null) return (null, Fail(StatusCodes.Status404NotFound, "No open course matches that code", "NotFound"));
+        if (course.TutorUserId == userId) return (null, Bad("That's your own course"));
         if (!await unitOfWork.Query<EduTutor>().AnyAsync(x => x.UserId == course.TutorUserId && x.Status == EduTutorStatus.Approved, ct))
-            return Fail(StatusCodes.Status409Conflict, "This course isn't open right now", "CourseClosed");
+            return (null, Fail(StatusCodes.Status409Conflict, "This course isn't open right now", "CourseClosed"));
+        if (await unitOfWork.Query<EduEnrollment>().AnyAsync(x => x.CourseId == course.Id && x.UserId == userId && !x.IsDeleted, ct))
+            return (null, Fail(StatusCodes.Status409Conflict, "You're already in this course", "AlreadyJoined"));
+        return (course, null);
+    }
+
+    /// <summary>Starts a Paystack checkout for a paid course. AutVent keeps its share; the tutor earns the rest.</summary>
+    public async Task<ApiResponse<object>> CourseCheckoutAsync(long userId, string? code, long? courseId, CancellationToken ct)
+    {
+        var (ctx, err) = await OpenAsync(userId, ct);
+        if (err is not null) return err;
+        if (Feature(ctx!.Config.Features.Courses, "Courses") is { } off) return off;
+        var (course, closed) = await FindJoinableCourseAsync(userId, code, courseId, ct);
+        if (closed is not null) return closed;
+        if (await CoursePriceAsync(course!, ct) is not { } price) return Bad("This course is free. Join it instead.");
+        if (!paystack.IsConfigured) return Fail(StatusCodes.Status503ServiceUnavailable, "Online payment isn't available right now", "PaystackOff");
         await EnsureStudentAsync(ctx, ct);
-        await EnrollAsync(course, userId, ct);
-        return Ok(new { course.Id, course.Title }, $"You've joined {course.Title}");
+
+        var payment = new EduPayment
+        {
+            UserId = userId, CourseId = course!.Id, PlanCode = "course", PlanName = course.Title.Length > 100 ? course.Title[..100] : course.Title,
+            Days = 0, Amount = price, Status = "Pending",
+            Reference = PaymentReferencePrefix + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(10)).ToLowerInvariant(),
+            IsActive = true, CreatedBy = userId.ToString(), DateCreated = DateTime.UtcNow,
+        };
+        await unitOfWork.CreateAsync(payment, ct);
+        await unitOfWork.SaveChangesAsync(ct);
+        try
+        {
+            var url = await paystack.InitializeTransactionAsync(ctx.User.EmailAddress, ToMinor(price), payment.Reference,
+                $"{EduBase()}/plans/return?reference={payment.Reference}",
+                new Dictionary<string, string> { ["purpose"] = "edu_course", ["course"] = course.Id.ToString(), ["payment_reference"] = payment.Reference }, ct);
+            return Ok(new { paymentUrl = url, reference = payment.Reference, amount = price }, "Continue to payment");
+        }
+        catch (Exception ex) when (ex is Infrastructure.Payments.PaystackApiException or HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Paystack checkout for Edu course payment {Reference} could not start.", payment.Reference);
+            payment.Status = "Failed";
+            unitOfWork.Update(payment);
+            await unitOfWork.SaveChangesAsync(ct);
+            return Fail(StatusCodes.Status502BadGateway, "We couldn't start the payment. Please try again.", "PaymentStartFailed");
+        }
     }
 
     public async Task<ApiResponse<object>> LeaveCourseAsync(long userId, long courseId, CancellationToken ct) => await LeaveAsync(courseId, userId, ct);
