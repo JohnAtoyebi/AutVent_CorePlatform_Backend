@@ -22,6 +22,12 @@ public sealed class InboundTransferResponse
     public string Status { get; init; } = string.Empty;
     public string? Note { get; init; }
     public DateTime? DateResolved { get; init; }
+    /// <summary>True for an AutVent Edu payment (reference avedu_…): AutVent's own revenue, never a workspace's money.</summary>
+    public bool IsEdu { get; init; }
+    /// <summary>Edu payments: the plan or course bought, who it's for, and the Edu payment's own status.</summary>
+    public string? EduItem { get; set; }
+    public string? EduStudent { get; set; }
+    public string? EduPaymentStatus { get; set; }
 }
 
 public sealed class InboundTransferListResponse
