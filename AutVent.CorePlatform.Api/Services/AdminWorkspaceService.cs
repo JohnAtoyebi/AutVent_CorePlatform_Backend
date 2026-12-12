@@ -57,6 +57,64 @@ public sealed class AdminWorkspaceService(
         return ApiResponse<IList<AdminWorkspaceStaffResponse>>.Ok(staff);
     }
 
+    /// <summary>
+    /// The workspace's people list (members, volunteers, ...). People who joined with a link set to
+    /// "people list only" are here but have no login, so they're not among the staff or the Users list.
+    /// </summary>
+    public async Task<ApiResponse<IList<AdminWorkspacePersonResponse>>> GetPeopleByBusinessIdAsync(long businessId, CancellationToken cancellationToken = default)
+    {
+        if (!accessContext.IsPlatformAdmin)
+        {
+            return ApiResponse<IList<AdminWorkspacePersonResponse>>.Failed(
+                StatusCodes.Status403Forbidden,
+                "Access denied",
+                [new ApiError("Forbidden", "Only platform admins can view workspace people", nameof(businessId))]);
+        }
+
+        var businessExists = await unitOfWork.Query<Business>()
+            .AnyAsync(b => b.Id == businessId && !b.IsDeleted, cancellationToken);
+        if (!businessExists)
+        {
+            return ApiResponse<IList<AdminWorkspacePersonResponse>>.Failed(
+                StatusCodes.Status404NotFound,
+                "Business not found",
+                [new ApiError("BusinessNotFound", "No business found for this id", nameof(businessId))]);
+        }
+
+        var users = unitOfWork.Query<User>().Where(u => !u.IsDeleted);
+        var rows = await unitOfWork.Query<OrgPerson>()
+            .Where(p => p.BusinessId == businessId && !p.IsDeleted)
+            .OrderBy(p => p.FullName)
+            .Select(p => new
+            {
+                p.Id,
+                p.FullName,
+                p.Email,
+                p.Phone,
+                p.Role,
+                p.Status,
+                p.MembershipStatus,
+                p.DateCreated,
+                HasLogin = p.Email != null && users.Any(u => u.EmailAddress.ToLower() == p.Email.ToLower())
+            })
+            .ToListAsync(cancellationToken);
+
+        IList<AdminWorkspacePersonResponse> people = rows.Select(p => new AdminWorkspacePersonResponse
+        {
+            Id = p.Id,
+            FullName = p.FullName,
+            Email = p.Email,
+            Phone = p.Phone,
+            Role = p.Role.ToString(),
+            Status = p.Status.ToString(),
+            MembershipStatus = p.MembershipStatus?.ToString(),
+            HasLogin = p.HasLogin,
+            AddedAt = p.DateCreated
+        }).ToList();
+
+        return ApiResponse<IList<AdminWorkspacePersonResponse>>.Ok(people);
+    }
+
     public async Task<ApiResponse<bool>> SetStaffStatusAsync(long businessId, long staffId, bool isActive, long actorUserId, CancellationToken cancellationToken = default)
     {
         if (!accessContext.IsPlatformAdmin)
