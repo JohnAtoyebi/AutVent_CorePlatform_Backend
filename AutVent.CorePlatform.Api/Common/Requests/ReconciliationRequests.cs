@@ -8,6 +8,9 @@ public sealed class InboundTransferQuery
     public InboundTransferStatus? Status { get; init; }
     public long? BusinessId { get; init; }
 
+    /// <summary>"edu" for AutVent Edu payments (plans and courses); anything else lists workspace money only.</summary>
+    public string? Kind { get; init; }
+
     /// <summary>Matches reference, account number, sender or workspace name.</summary>
     [MaxLength(100)]
     public string? Search { get; init; }

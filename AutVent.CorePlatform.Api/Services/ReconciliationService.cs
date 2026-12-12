@@ -44,6 +44,7 @@ public sealed class ReconciliationService(
     IDonationLinkService donationLinks,
     IJoinLinkService joinLinks,
     IOrgService orgService,
+    AutVent.CorePlatform.Api.Services.Edu.EduService eduService,
     IConfiguration configuration,
     ILogger<ReconciliationService> logger) : IReconciliationService
 {
@@ -58,9 +59,16 @@ public sealed class ReconciliationService(
 
     // ── Inflows ───────────────────────────────────────────────────────────────
 
+    /// <summary>AutVent Edu payments (plans and courses) are AutVent's revenue, not a workspace's money.</summary>
+    private const string EduPrefix = AutVent.CorePlatform.Api.Services.Edu.EduService.PaymentReferencePrefix;
+
+    private static bool IsEdu(string reference) => reference.StartsWith(EduPrefix, StringComparison.Ordinal);
+
     public async Task<ApiResponse<InboundTransferListResponse>> GetInflowsAsync(InboundTransferQuery query, CancellationToken cancellationToken = default)
     {
+        var edu = string.Equals(query.Kind, "edu", StringComparison.OrdinalIgnoreCase);
         var rows = unitOfWork.Query<InboundTransfer>().Where(x => !x.IsDeleted);
+        rows = edu ? rows.Where(x => x.Reference.StartsWith(EduPrefix)) : rows.Where(x => !x.Reference.StartsWith(EduPrefix));
 
         if (query.Status.HasValue) rows = rows.Where(x => x.Status == query.Status.Value);
         if (query.BusinessId.HasValue) rows = rows.Where(x => x.BusinessId == query.BusinessId.Value);
@@ -82,7 +90,9 @@ public sealed class ReconciliationService(
             .Select(g => new { Amount = g.Sum(x => x.Amount), Fees = g.Sum(x => x.Fee), Net = g.Sum(x => x.NetAmount) })
             .FirstOrDefaultAsync(cancellationToken);
 
-        var unmatched = unitOfWork.Query<InboundTransfer>().Where(x => !x.IsDeleted && x.Status == InboundTransferStatus.Unmatched);
+        // Edu payments never need matching to a workspace, so they never count as unmatched.
+        var unmatched = unitOfWork.Query<InboundTransfer>()
+            .Where(x => !x.IsDeleted && x.Status == InboundTransferStatus.Unmatched && !x.Reference.StartsWith(EduPrefix));
         var unmatchedCount = await unmatched.CountAsync(cancellationToken);
         var unmatchedAmount = unmatchedCount == 0 ? 0m : await unmatched.SumAsync(x => x.Amount, cancellationToken);
 
@@ -95,6 +105,7 @@ public sealed class ReconciliationService(
             .Take(size)
             .Select(InflowProjection)
             .ToListAsync(cancellationToken);
+        if (edu) await AddEduDetailsAsync(items, cancellationToken);
 
         return ApiResponse<InboundTransferListResponse>.Ok(new InboundTransferListResponse
         {
@@ -118,6 +129,8 @@ public sealed class ReconciliationService(
         if (transfer is null) return NotFound<InboundTransferResponse>("Transfer");
         if (transfer.Status != InboundTransferStatus.Unmatched)
             return Conflict<InboundTransferResponse>("NotUnmatched", "Only an unmatched transfer can be assigned.");
+        if (IsEdu(transfer.Reference))
+            return Conflict<InboundTransferResponse>("EduPayment", "This is an AutVent Edu payment, not a workspace's money. It can't be assigned to a workspace.");
 
         if (!InboundTypes.Contains(request.EntryType))
             return Invalid<InboundTransferResponse>("EntryType", "Choose Giving, Dues, Donation or Contribution.", "entryType");
@@ -172,6 +185,8 @@ public sealed class ReconciliationService(
         if (transfer is null) return NotFound<InboundTransferResponse>("Transfer");
         if (transfer.Status != InboundTransferStatus.Unmatched)
             return Conflict<InboundTransferResponse>("NotUnmatched", "Only an unmatched transfer can be set aside.");
+        if (IsEdu(transfer.Reference))
+            return Conflict<InboundTransferResponse>("EduPayment", "This is an AutVent Edu payment. It's listed under AutVent Edu and needs nothing doing.");
 
         transfer.Status = InboundTransferStatus.Ignored;
         transfer.Note = request.Note.Trim();
@@ -217,7 +232,13 @@ public sealed class ReconciliationService(
             return Conflict<InboundTransferResponse>("NotPaid", $"Paystack says this payment is '{transaction.Status}', not successful.");
 
         string how;
-        if (reference.StartsWith(DonationLinkService.ReferencePrefix, StringComparison.Ordinal))
+        if (IsEdu(reference))
+        {
+            var error = await RecordEduPaymentAsync(adminUserId, reference, transaction, cancellationToken);
+            if (error is not null) return error;
+            how = "AutVent Edu payment";
+        }
+        else if (reference.StartsWith(DonationLinkService.ReferencePrefix, StringComparison.Ordinal))
         {
             var error = await RecordDonationAsync(reference, transaction, cancellationToken);
             if (error is not null) return error;
@@ -289,9 +310,71 @@ public sealed class ReconciliationService(
             cancellationToken: cancellationToken);
 
         return ApiResponse<InboundTransferResponse>.Ok(inflow,
-            inflow.Status == nameof(InboundTransferStatus.Matched)
+            inflow.IsEdu
+                ? "AutVent Edu payment recorded. It's under the AutVent Edu tab."
+                : inflow.Status == nameof(InboundTransferStatus.Matched)
                 ? "Payment recorded"
                 : "Payment recorded as unmatched. Assign it to a workspace.");
+    }
+
+    /// <summary>
+    /// An AutVent Edu plan or course payment. Gives the student what they paid for if that never happened,
+    /// then keeps the payment as AutVent revenue: matched, with no workspace, so it never counts towards a payout.
+    /// </summary>
+    private async Task<ApiResponse<InboundTransferResponse>?> RecordEduPaymentAsync(
+        long adminUserId, string reference, PaystackTransaction transaction, CancellationToken cancellationToken)
+    {
+        var payment = await unitOfWork.Query<EduPayment>()
+            .FirstOrDefaultAsync(x => x.Reference == reference && !x.IsDeleted, cancellationToken);
+        if (payment is null) return NotFound<InboundTransferResponse>("AutVent Edu payment");
+        if (payment.Status != "Paid")
+        {
+            var (result, _) = await eduService.ConfirmPaymentAsync(reference, cancellationToken);
+            if (!result.Success)
+                return ApiResponse<InboundTransferResponse>.Failed(result.StatusCode, result.Message ?? "The Edu payment couldn't be confirmed.", result.Errors);
+        }
+
+        var amount = transaction.AmountMinor / 100m;
+        var fee = (transaction.FeesMinor ?? 0) / 100m;
+        await unitOfWork.CreateAsync(new InboundTransfer
+        {
+            Reference = reference,
+            AccountNumber = string.Empty,
+            Amount = amount,
+            Fee = fee,
+            NetAmount = amount - fee,
+            Currency = string.IsNullOrWhiteSpace(transaction.Currency) ? "NGN" : transaction.Currency.ToUpperInvariant(),
+            ReceivedAtUtc = transaction.PaidAtUtc ?? DateTime.UtcNow,
+            Channel = transaction.Channel,
+            SenderName = transaction.SenderName,
+            Status = InboundTransferStatus.Matched,
+            Note = $"AutVent Edu: {payment.PlanName}",
+            IsActive = true,
+            CreatedBy = adminUserId.ToString(),
+            DateCreated = DateTime.UtcNow,
+        }, cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>What each Edu payment on the page bought and for whom, from the Edu payment with the same reference.</summary>
+    private async Task AddEduDetailsAsync(List<InboundTransferResponse> items, CancellationToken cancellationToken)
+    {
+        var references = items.Select(x => x.Reference).ToList();
+        if (references.Count == 0) return;
+        var payments = await unitOfWork.Query<EduPayment>()
+            .Where(x => references.Contains(x.Reference) && !x.IsDeleted)
+            .Join(unitOfWork.Query<User>(), p => p.UserId, u => u.Id,
+                (p, u) => new { p.Reference, p.PlanName, p.Days, p.CourseId, p.Status, Student = u.FullName })
+            .ToListAsync(cancellationToken);
+        foreach (var item in items)
+        {
+            var p = payments.FirstOrDefault(x => x.Reference == item.Reference);
+            if (p is null) continue;
+            item.EduItem = p.CourseId is null ? $"{p.PlanName} plan ({p.Days} days)" : $"Course: {p.PlanName}";
+            item.EduStudent = p.Student;
+            item.EduPaymentStatus = p.Status;
+        }
     }
 
     private async Task<ApiResponse<InboundTransferResponse>?> RecordDonationAsync(
@@ -881,6 +964,7 @@ public sealed class ReconciliationService(
         Status = x.Status.ToString(),
         Note = x.Note,
         DateResolved = x.DateResolved,
+        IsEdu = x.Reference.StartsWith(EduPrefix),
     };
 
     private async Task<InboundTransferResponse> LoadInflowAsync(long id, CancellationToken cancellationToken) =>
