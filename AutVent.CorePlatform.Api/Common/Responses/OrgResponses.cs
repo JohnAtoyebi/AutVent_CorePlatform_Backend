@@ -233,9 +233,30 @@ public sealed class OrgTransactionSummaryResponse
     public decimal PaidOut { get; init; }
     /// <summary>Payouts sent and not yet confirmed by the bank.</summary>
     public decimal InFlight { get; init; }
-    /// <summary>Net minus payouts paid or on their way: what AutVent still holds for the workspace.</summary>
+    /// <summary>Withdrawals the workspace asked for that wait for AutVent's approval. Held until then.</summary>
+    public decimal PendingApproval { get; init; }
+    /// <summary>Net minus payouts paid, on their way or waiting for approval: what can be withdrawn now.</summary>
     public decimal Available { get; init; }
     public string Currency { get; init; } = "NGN";
+
+    /// <summary>AutVent's charge per withdrawal, taken out of the amount asked for.</summary>
+    public decimal WithdrawalFee { get; init; }
+    /// <summary>The smallest withdrawal the workspace can ask for.</summary>
+    public decimal WithdrawalMinimum { get; init; }
+    /// <summary>Only the workspace owner can ask for a withdrawal.</summary>
+    public bool CanWithdraw { get; init; }
+    /// <summary>The workspace's own bank accounts (not its AutVent account numbers), for the withdrawal form.</summary>
+    public IReadOnlyCollection<WithdrawalAccountResponse> WithdrawalAccounts { get; init; } = [];
+}
+
+public sealed class WithdrawalAccountResponse
+{
+    public long Id { get; init; }
+    public string BankName { get; init; } = string.Empty;
+    /// <summary>Last four digits only.</summary>
+    public string AccountNumber { get; init; } = string.Empty;
+    public string AccountName { get; init; } = string.Empty;
+    public bool IsDefault { get; init; }
 }
 
 public sealed class OrgTransactionResponse

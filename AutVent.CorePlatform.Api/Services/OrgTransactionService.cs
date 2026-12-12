@@ -10,17 +10,43 @@ namespace AutVent.CorePlatform.Api.Services;
 public interface IOrgTransactionService
 {
     Task<ApiResponse<OrgTransactionsResponse>> GetAsync(long userId, OrgTransactionQuery query, CancellationToken cancellationToken = default);
+
+    /// <summary>The workspace owner asks for a withdrawal; it waits for an AutVent admin to approve it.</summary>
+    Task<ApiResponse<PayoutResponse>> RequestWithdrawalAsync(long userId, RequestWithdrawalRequest request, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
 /// The workspace's own view of the money AutVent holds for it: payments received through Paystack
 /// (donation links, join fees, transfers into its virtual accounts) and payouts to its bank account.
-/// Read-only, and the same figures admin reconciliation uses.
+/// The same figures admin reconciliation uses. The owner can ask for a withdrawal, which an admin approves.
 /// </summary>
 public sealed class OrgTransactionService(
     IUnitOfWork unitOfWork,
-    IPermissionAccessService permissionAccess) : IOrgTransactionService
+    IPermissionAccessService permissionAccess,
+    IReconciliationService reconciliation) : IOrgTransactionService
 {
+    private const string VirtualAccountSortPrefix = "paystack-dva";
+
+    public async Task<ApiResponse<PayoutResponse>> RequestWithdrawalAsync(
+        long userId, RequestWithdrawalRequest request, CancellationToken cancellationToken = default)
+    {
+        var business = await permissionAccess.ResolveBusinessAsync(userId, cancellationToken);
+        if (business is null)
+        {
+            return ApiResponse<PayoutResponse>.Failed(StatusCodes.Status404NotFound, "Workspace not found",
+                [new ApiError("BusinessNotFound", "No workspace for this user", null)]);
+        }
+        if (!await IsOwnerAsync(userId, cancellationToken))
+        {
+            return ApiResponse<PayoutResponse>.Failed(StatusCodes.Status403Forbidden, "Only the workspace owner can ask for a withdrawal.",
+                [new ApiError("OwnerOnly", "Only the workspace owner can ask for a withdrawal.", null)]);
+        }
+        return await reconciliation.RequestWithdrawalAsync(userId, business.Id, request, cancellationToken);
+    }
+
+    private async Task<bool> IsOwnerAsync(long userId, CancellationToken cancellationToken) =>
+        string.Equals(await permissionAccess.GetRoleNameAsync(userId, cancellationToken), "Owner", StringComparison.Ordinal);
+
     public async Task<ApiResponse<OrgTransactionsResponse>> GetAsync(
         long userId, OrgTransactionQuery query, CancellationToken cancellationToken = default)
     {
@@ -51,7 +77,26 @@ public sealed class OrgTransactionService(
         var inFlight = await allOut
             .Where(x => x.Status == PayoutStatus.Processing || x.Status == PayoutStatus.AwaitingOtp)
             .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0;
+        var pendingApproval = await allOut
+            .Where(x => x.Status == PayoutStatus.PendingApproval)
+            .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0;
         var net = received?.Net ?? 0;
+
+        var withdrawalAccounts = (await unitOfWork.Query<BusinessBankAccount>()
+            .Where(x => x.BusinessId == businessId && !x.IsDeleted && x.IsActive &&
+                        (x.SortCode == null || !x.SortCode.ToLower().StartsWith(VirtualAccountSortPrefix)))
+            .OrderByDescending(x => x.IsDefault).ThenBy(x => x.Id)
+            .Select(x => new { x.Id, x.BankName, x.AccountNumber, x.AccountName, x.IsDefault })
+            .ToListAsync(cancellationToken))
+            .Select(x => new WithdrawalAccountResponse
+            {
+                Id = x.Id,
+                BankName = x.BankName,
+                AccountNumber = Mask(x.AccountNumber),
+                AccountName = x.AccountName,
+                IsDefault = x.IsDefault,
+            })
+            .ToList();
 
         var inflows = allIn;
         var payouts = allOut;
@@ -125,6 +170,7 @@ public sealed class OrgTransactionService(
                     x.AccountName,
                     x.Reference,
                     x.Amount,
+                    x.Fee,
                     x.Currency,
                     x.Status,
                     x.FailureReason,
@@ -155,15 +201,17 @@ public sealed class OrgTransactionService(
             {
                 Id = $"out-{x.Id}",
                 Direction = "out",
-                Source = "Payout",
-                Description = x.Status == PayoutStatus.Failed || x.Status == PayoutStatus.Reversed
+                Source = x.Fee > 0 ? "Withdrawal" : "Payout",
+                Description = x.Status == PayoutStatus.Rejected
+                    ? $"Not approved: {x.FailureReason}"
+                    : x.Status == PayoutStatus.Failed || x.Status == PayoutStatus.Reversed
                     ? x.FailureReason ?? x.Note
                     : x.Note,
                 Counterparty = $"{x.AccountName} · {x.BankName} {Mask(x.AccountNumber)}".Trim(),
                 Reference = x.Reference,
                 Amount = x.Amount,
-                Fee = 0,
-                Net = x.Amount,
+                Fee = x.Fee,
+                Net = x.Amount - x.Fee,
                 Currency = x.Currency,
                 Status = PayoutLabel(x.Status),
                 OccurredAtUtc = x.When,
@@ -183,8 +231,13 @@ public sealed class OrgTransactionService(
                 Net = net,
                 PaidOut = paidOut,
                 InFlight = inFlight,
-                Available = net - paidOut - inFlight,
+                PendingApproval = pendingApproval,
+                Available = net - paidOut - inFlight - pendingApproval,
                 Currency = "NGN",
+                WithdrawalFee = WorkspaceWithdrawalRules.Fee,
+                WithdrawalMinimum = WorkspaceWithdrawalRules.Minimum,
+                CanWithdraw = await IsOwnerAsync(userId, cancellationToken),
+                WithdrawalAccounts = withdrawalAccounts,
             },
             Transactions = new PagedResponse<OrgTransactionResponse>
             {
@@ -216,6 +269,8 @@ public sealed class OrgTransactionService(
         PayoutStatus.Processing or PayoutStatus.AwaitingOtp => "Processing",
         PayoutStatus.Failed => "Failed",
         PayoutStatus.Reversed => "Reversed",
+        PayoutStatus.PendingApproval => "Awaiting approval",
+        PayoutStatus.Rejected => "Not approved",
         _ => status.ToString(),
     };
 

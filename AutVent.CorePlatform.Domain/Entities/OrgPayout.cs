@@ -22,7 +22,11 @@ public class OrgPayout : BaseEntity
     /// <summary>The name the bank returned when we checked the account, not what the workspace typed.</summary>
     public string AccountName { get; set; } = string.Empty;
 
+    /// <summary>What leaves the workspace's balance. The bank account receives Amount − Fee.</summary>
     public decimal Amount { get; set; }
+
+    /// <summary>AutVent's charge for a withdrawal the workspace asked for, taken out of Amount. 0 for payouts an admin started.</summary>
+    public decimal Fee { get; set; }
     public string Currency { get; set; } = "NGN";
 
     /// <summary>Our reference, sent to Paystack. Unique; Paystack refuses a reused one.</summary>
@@ -36,5 +40,13 @@ public class OrgPayout : BaseEntity
     public string? Note { get; set; }
 
     public long RequestedByUserId { get; set; }
+
+    /// <summary>True when the workspace asked for it (a withdrawal request), false when an admin sent it directly.</summary>
+    public bool RequestedByWorkspace { get; set; }
+
+    /// <summary>The admin who approved or rejected a withdrawal request, and when.</summary>
+    public long? DecidedByUserId { get; set; }
+    public DateTime? DateDecided { get; set; }
+
     public DateTime? DateCompleted { get; set; }
 }

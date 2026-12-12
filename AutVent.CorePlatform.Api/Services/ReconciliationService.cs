@@ -29,8 +29,33 @@ public interface IReconciliationService
     Task<ApiResponse<PayoutResponse>> FinalizePayoutAsync(long adminUserId, long id, FinalizePayoutRequest request, CancellationToken cancellationToken = default);
     Task<ApiResponse<PayoutResponse>> RefreshPayoutAsync(long id, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The workspace asks for a withdrawal. Nothing is sent: it waits, with the amount held, until an admin
+    /// approves or rejects it. The caller has already checked the user may do this for the workspace.
+    /// </summary>
+    Task<ApiResponse<PayoutResponse>> RequestWithdrawalAsync(long userId, long businessId, RequestWithdrawalRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>An admin approves a withdrawal request: AutVent sends the amount less the fee by Paystack transfer.</summary>
+    Task<ApiResponse<PayoutResponse>> ApproveWithdrawalAsync(long adminUserId, long id, ApproveWithdrawalRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>An admin turns a withdrawal request down; the money is available again.</summary>
+    Task<ApiResponse<PayoutResponse>> RejectWithdrawalAsync(long adminUserId, long id, RejectWithdrawalRequest request, CancellationToken cancellationToken = default);
+
     /// <summary>A Paystack transfer.* event: ask Paystack for the real status and apply it.</summary>
     Task<ApiResponse<PayoutResponse>> SyncPayoutFromWebhookAsync(string reference, CancellationToken cancellationToken = default);
+}
+
+/// <summary>What a workspace's withdrawal costs and the least it can ask for, in naira.</summary>
+public static class WorkspaceWithdrawalRules
+{
+    /// <summary>AutVent's charge per withdrawal, taken out of the amount asked for (as AutVent Edu does).</summary>
+    public const decimal Fee = 200m;
+    public const decimal Minimum = 2000m;
+
+    /// <summary>Payouts whose amount is spoken for: waiting for approval, on their way, or paid.</summary>
+    /// <remarks>A List, not an array: in a database query, array.Contains binds to a span overload EF Core can't translate.</remarks>
+    public static readonly List<PayoutStatus> HeldStatuses =
+        [PayoutStatus.PendingApproval, PayoutStatus.Processing, PayoutStatus.AwaitingOtp, PayoutStatus.Paid];
 }
 
 /// <summary>
@@ -464,6 +489,8 @@ public sealed class ReconciliationService(
                 BusinessId = g.Key,
                 Paid = g.Where(x => x.Status == PayoutStatus.Paid).Sum(x => (decimal?)x.Amount) ?? 0,
                 InFlight = g.Where(x => x.Status == PayoutStatus.Processing || x.Status == PayoutStatus.AwaitingOtp).Sum(x => (decimal?)x.Amount) ?? 0,
+                Pending = g.Where(x => x.Status == PayoutStatus.PendingApproval).Sum(x => (decimal?)x.Amount) ?? 0,
+                PendingCount = g.Count(x => x.Status == PayoutStatus.PendingApproval),
                 Last = g.Max(x => (DateTime?)x.DateCreated),
             })
             .ToListAsync(cancellationToken);
@@ -501,6 +528,7 @@ public sealed class ReconciliationService(
             var net = inflow?.Net ?? 0;
             var paid = payout?.Paid ?? 0;
             var inFlight = payout?.InFlight ?? 0;
+            var pending = payout?.Pending ?? 0;
             return new WorkspaceBalanceResponse
             {
                 BusinessId = b.Id,
@@ -511,7 +539,9 @@ public sealed class ReconciliationService(
                 InflowNet = net,
                 PaidOut = paid,
                 InFlight = inFlight,
-                Available = net - paid - inFlight,
+                PendingApproval = pending,
+                PendingApprovalCount = payout?.PendingCount ?? 0,
+                Available = net - paid - inFlight - pending,
                 InflowCount = inflow?.Count ?? 0,
                 LastInflowAtUtc = inflow?.Last,
                 LastPayoutAtUtc = payout?.Last,
@@ -529,6 +559,8 @@ public sealed class ReconciliationService(
             TotalHeld = items.Sum(x => x.InflowNet - x.PaidOut),
             TotalAvailable = items.Sum(x => x.Available),
             TotalInFlight = items.Sum(x => x.InFlight),
+            TotalPendingApproval = items.Sum(x => x.PendingApproval),
+            TotalPendingApprovalCount = items.Sum(x => x.PendingApprovalCount),
             TotalPaidOut = items.Sum(x => x.PaidOut),
             LiveMode = paystack.IsConfigured && paystack.IsLiveMode,
             PayoutsEnabled = enabled,
@@ -542,20 +574,25 @@ public sealed class ReconciliationService(
         if (query.Status.HasValue) rows = rows.Where(x => x.Status == query.Status.Value);
         if (query.BusinessId.HasValue) rows = rows.Where(x => x.BusinessId == query.BusinessId.Value);
 
+        // Requests waiting for a decision come first, oldest first, so the queue reads in order.
         var page = Math.Max(1, query.PageNumber);
         var size = Math.Clamp(query.PageSize, 1, 200);
         var total = await rows.CountAsync(cancellationToken);
         var payoutRows = await rows
-            .OrderByDescending(x => x.DateCreated)
+            .OrderByDescending(x => x.Status == PayoutStatus.PendingApproval)
+            .ThenBy(x => x.Status == PayoutStatus.PendingApproval ? x.DateCreated : DateTime.MaxValue)
+            .ThenByDescending(x => x.DateCreated)
             .ThenByDescending(x => x.Id)
             .Skip((page - 1) * size)
             .Take(size)
             .Select(x => new { Payout = x, x.Business.BusinessName })
             .ToListAsync(cancellationToken);
 
-        var requesterIds = payoutRows.Select(x => x.Payout.RequestedByUserId).Distinct().ToList();
+        var userIds = payoutRows.Select(x => x.Payout.RequestedByUserId)
+            .Concat(payoutRows.Where(x => x.Payout.DecidedByUserId != null).Select(x => x.Payout.DecidedByUserId!.Value))
+            .Distinct().ToList();
         var emails = await unitOfWork.Query<User>()
-            .Where(x => requesterIds.Contains(x.Id))
+            .Where(x => userIds.Contains(x.Id))
             .Select(x => new { x.Id, x.EmailAddress })
             .ToDictionaryAsync(x => x.Id, x => x.EmailAddress, cancellationToken);
 
@@ -565,7 +602,8 @@ public sealed class ReconciliationService(
             PageSize = size,
             TotalCount = total,
             TotalPages = (int)Math.Ceiling(total / (double)size),
-            Items = payoutRows.Select(x => MapPayout(x.Payout, x.BusinessName, emails.GetValueOrDefault(x.Payout.RequestedByUserId))).ToList(),
+            Items = payoutRows.Select(x => MapPayout(x.Payout, x.BusinessName, emails.GetValueOrDefault(x.Payout.RequestedByUserId),
+                x.Payout.DecidedByUserId is long d ? emails.GetValueOrDefault(d) : null)).ToList(),
         });
     }
 
@@ -713,13 +751,33 @@ public sealed class ReconciliationService(
             PayoutLock.Release();
         }
 
+        await SendAsync(payout, business.BusinessName, adminUserId, cancellationToken);
+
+        await auditLogService.LogAsync(
+            adminUserId,
+            payout.Status == PayoutStatus.Failed ? AuditAction.PayoutFailed : AuditAction.PayoutRequested,
+            nameof(OrgPayout),
+            $"Payout {payout.Reference}: NGN {amount:N2} to {accountName} ({bankName} {Mask(payout.AccountNumber)}) for '{business.BusinessName}'. Status {payout.Status}.",
+            businessId: business.Id,
+            entityId: payout.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), SentMessage(payout));
+    }
+
+    /// <summary>
+    /// Asks Paystack to move Amount − Fee to the payout's recipient, then saves what Paystack said.
+    /// The payout must already be saved as Processing, so a crash or second click can't send it twice.
+    /// </summary>
+    private async Task SendAsync(OrgPayout payout, string businessName, long actorUserId, CancellationToken cancellationToken)
+    {
         try
         {
             var transfer = await paystack.InitiateTransferAsync(
-                (long)(amount * 100),
-                recipientCode,
+                (long)((payout.Amount - payout.Fee) * 100),
+                payout.RecipientCode!,
                 payout.Reference,
-                $"AutVent payout to {business.BusinessName}",
+                $"AutVent payout to {businessName}",
                 cancellationToken);
             payout.TransferCode = transfer.TransferCode;
             ApplyTransferStatus(payout, transfer);
@@ -738,27 +796,218 @@ public sealed class ReconciliationService(
             payout.FailureReason = "No answer from Paystack yet. Use Refresh to check.";
         }
 
-        payout.UpdatedBy = adminUserId.ToString();
+        payout.UpdatedBy = actorUserId.ToString();
         payout.DateUpdated = DateTime.UtcNow;
         await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    private static string SentMessage(OrgPayout payout) => payout.Status switch
+    {
+        PayoutStatus.Paid => "Payout sent",
+        PayoutStatus.AwaitingOtp => "Paystack sent an OTP to the Paystack account owner. Enter it to release the payout.",
+        PayoutStatus.Failed => $"Paystack refused the payout: {payout.FailureReason}",
+        _ => "Payout sent to Paystack. It will show as paid when the bank confirms.",
+    };
+
+    // ── Withdrawal requests from workspaces ─────────────────────────────────────
+
+    public async Task<ApiResponse<PayoutResponse>> RequestWithdrawalAsync(
+        long userId, long businessId, RequestWithdrawalRequest request, CancellationToken cancellationToken = default)
+    {
+        var amount = Math.Round(request.Amount, 2, MidpointRounding.ToZero);
+        if (amount < WorkspaceWithdrawalRules.Minimum)
+            return Invalid<PayoutResponse>("BelowMinimum",
+                $"The smallest withdrawal is NGN {WorkspaceWithdrawalRules.Minimum:N0}.", "amount");
+
+        var business = await unitOfWork.Query<Business>()
+            .FirstOrDefaultAsync(x => x.Id == businessId && !x.IsDeleted, cancellationToken);
+        if (business is null) return NotFound<PayoutResponse>("Workspace");
+
+        var account = await FindPayoutAccountAsync(business.Id, request.BankAccountId, cancellationToken);
+        if (account is null)
+            return Invalid<PayoutResponse>("NoBankAccount", "Choose one of your bank accounts.", "bankAccountId");
+
+        // Check the balance and save the request as one step, so two requests can't both spend it.
+        await PayoutLock.WaitAsync(cancellationToken);
+        OrgPayout payout;
+        try
+        {
+            var open = await unitOfWork.Query<OrgPayout>().AnyAsync(x =>
+                !x.IsDeleted && x.BusinessId == business.Id && x.Status == PayoutStatus.PendingApproval, cancellationToken);
+            if (open)
+                return Conflict<PayoutResponse>("AlreadyRequested",
+                    "You already have a withdrawal waiting for approval. You can ask again once AutVent has dealt with it.");
+
+            var available = await AvailableAsync(business.Id, cancellationToken);
+            if (amount > available)
+                return Invalid<PayoutResponse>("AmountTooHigh",
+                    available < WorkspaceWithdrawalRules.Minimum
+                        ? $"Your balance is NGN {Math.Max(0, available):N2}. You can withdraw once it reaches NGN {WorkspaceWithdrawalRules.Minimum:N0}."
+                        : $"You can withdraw up to NGN {available:N2}.",
+                    "amount");
+
+            payout = new OrgPayout
+            {
+                BusinessId = business.Id,
+                BankAccountId = account.Id,
+                BankName = account.BankName.Trim(),
+                // Filled in when an admin confirms the bank from Paystack's list.
+                BankCode = string.Empty,
+                AccountNumber = account.AccountNumber.Trim(),
+                AccountName = account.AccountName.Trim(),
+                Amount = amount,
+                Fee = WorkspaceWithdrawalRules.Fee,
+                Currency = "NGN",
+                Reference = NewReference(),
+                Status = PayoutStatus.PendingApproval,
+                Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
+                RequestedByUserId = userId,
+                RequestedByWorkspace = true,
+                IsActive = true,
+                CreatedBy = userId.ToString(),
+                DateCreated = DateTime.UtcNow,
+            };
+            await unitOfWork.CreateAsync(payout, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            PayoutLock.Release();
+        }
 
         await auditLogService.LogAsync(
-            adminUserId,
-            payout.Status == PayoutStatus.Failed ? AuditAction.PayoutFailed : AuditAction.PayoutRequested,
+            userId,
+            AuditAction.WithdrawalRequested,
             nameof(OrgPayout),
-            $"Payout {payout.Reference}: NGN {amount:N2} to {accountName} ({bankName} {Mask(payout.AccountNumber)}) for '{business.BusinessName}'. Status {payout.Status}.",
+            $"'{business.BusinessName}' asked to withdraw NGN {amount:N2} (NGN {payout.Amount - payout.Fee:N2} after the NGN {payout.Fee:N0} fee) to {payout.AccountName} ({payout.BankName} {Mask(payout.AccountNumber)}). Ref {payout.Reference}.",
             businessId: business.Id,
             entityId: payout.Id,
             cancellationToken: cancellationToken);
 
-        var message = payout.Status switch
+        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken),
+            $"Withdrawal requested. Once AutVent approves it, NGN {payout.Amount - payout.Fee:N2} will be sent to {payout.AccountName}.");
+    }
+
+    public async Task<ApiResponse<PayoutResponse>> ApproveWithdrawalAsync(
+        long adminUserId, long id, ApproveWithdrawalRequest request, CancellationToken cancellationToken = default)
+    {
+        var (enabled, reason) = PayoutsAvailability();
+        if (!enabled) return Unavailable<PayoutResponse>(reason!);
+
+        var payout = await unitOfWork.Query<OrgPayout>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
+        if (payout is null) return NotFound<PayoutResponse>("Withdrawal request");
+        if (payout.Status != PayoutStatus.PendingApproval)
+            return Conflict<PayoutResponse>("NotPending", "This withdrawal isn't waiting for approval any more.");
+
+        var business = await unitOfWork.Query<Business>().FirstAsync(x => x.Id == payout.BusinessId, cancellationToken);
+
+        // Check the account with the bank before anything is marked as approved.
+        var bankCode = request.BankCode.Trim();
+        string bankName;
+        string accountName;
+        string recipientCode;
+        try
         {
-            PayoutStatus.Paid => "Payout sent",
-            PayoutStatus.AwaitingOtp => "Paystack sent an OTP to the Paystack account owner. Enter it to release the payout.",
-            PayoutStatus.Failed => $"Paystack refused the payout: {payout.FailureReason}",
-            _ => "Payout sent to Paystack. It will show as paid when the bank confirms.",
-        };
-        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), message);
+            bankName = await BankNameAsync(bankCode, cancellationToken)
+                ?? throw new PaystackApiException("Choose a bank from the list.", 400);
+            accountName = await paystack.ResolveAccountNameAsync(payout.AccountNumber, bankCode, cancellationToken);
+            recipientCode = await paystack.CreateTransferRecipientAsync(accountName, payout.AccountNumber, bankCode, cancellationToken);
+        }
+        catch (PaystackApiException ex) when (ex.StatusCode == 403)
+        {
+            return Invalid<PayoutResponse>("TransfersUnavailable",
+                $"Paystack won't send transfers from this account yet. Check that Transfers are turned on in the Paystack dashboard. Paystack said: {ex.Message}",
+                "bankCode");
+        }
+        catch (PaystackApiException ex)
+        {
+            return Invalid<PayoutResponse>("AccountNotResolved", $"Paystack refused the account: {ex.Message}", "bankCode");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Withdrawal {Reference}: account check failed.", payout.Reference);
+            return Unavailable<PayoutResponse>("Couldn't reach Paystack. Nothing was sent; try again.");
+        }
+
+        // Marked as approved before calling Paystack, so a second click (or a second admin) can't send it twice.
+        await PayoutLock.WaitAsync(cancellationToken);
+        try
+        {
+            // Read the status fresh: another admin may have decided while we were checking the account.
+            var current = await unitOfWork.Query<OrgPayout>().AsNoTracking()
+                .Where(x => x.Id == payout.Id).Select(x => x.Status).FirstAsync(cancellationToken);
+            if (current != PayoutStatus.PendingApproval)
+                return Conflict<PayoutResponse>("NotPending", "Another admin has already dealt with this withdrawal.");
+
+            payout.BankCode = bankCode;
+            payout.BankName = bankName;
+            payout.AccountName = accountName;
+            payout.RecipientCode = recipientCode;
+            payout.Status = PayoutStatus.Processing;
+            payout.DecidedByUserId = adminUserId;
+            payout.DateDecided = DateTime.UtcNow;
+            payout.UpdatedBy = adminUserId.ToString();
+            payout.DateUpdated = DateTime.UtcNow;
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            PayoutLock.Release();
+        }
+
+        await SendAsync(payout, business.BusinessName, adminUserId, cancellationToken);
+
+        await auditLogService.LogAsync(
+            adminUserId,
+            payout.Status == PayoutStatus.Failed ? AuditAction.PayoutFailed : AuditAction.WithdrawalApproved,
+            nameof(OrgPayout),
+            $"Approved withdrawal {payout.Reference} for '{business.BusinessName}': NGN {payout.Amount - payout.Fee:N2} (NGN {payout.Amount:N2} less the NGN {payout.Fee:N0} fee) to {accountName} ({bankName} {Mask(payout.AccountNumber)}). Status {payout.Status}.",
+            businessId: business.Id,
+            entityId: payout.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), SentMessage(payout));
+    }
+
+    public async Task<ApiResponse<PayoutResponse>> RejectWithdrawalAsync(
+        long adminUserId, long id, RejectWithdrawalRequest request, CancellationToken cancellationToken = default)
+    {
+        var reason = request.Reason.Trim();
+        if (reason.Length < 3) return Invalid<PayoutResponse>("Reason", "Say why, so the workspace knows what to fix.", "reason");
+
+        await PayoutLock.WaitAsync(cancellationToken);
+        OrgPayout? payout;
+        try
+        {
+            payout = await unitOfWork.Query<OrgPayout>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
+            if (payout is null) return NotFound<PayoutResponse>("Withdrawal request");
+            if (payout.Status != PayoutStatus.PendingApproval)
+                return Conflict<PayoutResponse>("NotPending", "This withdrawal isn't waiting for approval any more.");
+
+            payout.Status = PayoutStatus.Rejected;
+            payout.FailureReason = reason;
+            payout.DecidedByUserId = adminUserId;
+            payout.DateDecided = DateTime.UtcNow;
+            payout.DateCompleted = DateTime.UtcNow;
+            payout.UpdatedBy = adminUserId.ToString();
+            payout.DateUpdated = DateTime.UtcNow;
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            PayoutLock.Release();
+        }
+
+        await auditLogService.LogAsync(
+            adminUserId,
+            AuditAction.WithdrawalRejected,
+            nameof(OrgPayout),
+            $"Rejected withdrawal {payout.Reference} (NGN {payout.Amount:N2}): {reason}",
+            businessId: payout.BusinessId,
+            entityId: payout.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), "Withdrawal rejected. The money is back in the workspace's balance.");
     }
 
     public async Task<ApiResponse<PayoutResponse>> FinalizePayoutAsync(
@@ -811,6 +1060,9 @@ public sealed class ReconciliationService(
     /// <summary>Asks Paystack (never the webhook body) what happened, then applies it.</summary>
     private async Task<ApiResponse<PayoutResponse>> SyncAsync(OrgPayout payout, CancellationToken cancellationToken)
     {
+        // Never sent to Paystack, so there's nothing to ask about.
+        if (payout.Status is PayoutStatus.PendingApproval or PayoutStatus.Rejected)
+            return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), "Not sent to Paystack");
         if (!paystack.IsConfigured) return Unavailable<PayoutResponse>("Paystack isn't set up on this server.");
 
         PaystackTransfer? transfer;
@@ -906,15 +1158,14 @@ public sealed class ReconciliationService(
         return (true, null);
     }
 
-    /// <summary>Net inflows minus payouts that hold money (sent or paid). Failed and reversed ones give it back.</summary>
+    /// <summary>Net inflows minus payouts that hold money (waiting for approval, sent or paid). Failed, reversed and rejected ones give it back.</summary>
     private async Task<decimal> AvailableAsync(long businessId, CancellationToken cancellationToken)
     {
         var net = await unitOfWork.Query<InboundTransfer>()
             .Where(x => !x.IsDeleted && x.BusinessId == businessId && x.Status == InboundTransferStatus.Matched)
             .SumAsync(x => (decimal?)x.NetAmount, cancellationToken) ?? 0;
         var held = await unitOfWork.Query<OrgPayout>()
-            .Where(x => !x.IsDeleted && x.BusinessId == businessId &&
-                        (x.Status == PayoutStatus.Processing || x.Status == PayoutStatus.AwaitingOtp || x.Status == PayoutStatus.Paid))
+            .Where(x => !x.IsDeleted && x.BusinessId == businessId && WorkspaceWithdrawalRules.HeldStatuses.Contains(x.Status))
             .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0;
         return net - held;
     }
@@ -976,14 +1227,16 @@ public sealed class ReconciliationService(
             .Where(x => x.Id == id)
             .Select(x => new { Payout = x, x.Business.BusinessName })
             .FirstAsync(cancellationToken);
-        var email = await unitOfWork.Query<User>()
-            .Where(x => x.Id == row.Payout.RequestedByUserId)
-            .Select(x => x.EmailAddress)
-            .FirstOrDefaultAsync(cancellationToken);
-        return MapPayout(row.Payout, row.BusinessName, email);
+        var ids = new[] { row.Payout.RequestedByUserId, row.Payout.DecidedByUserId ?? 0 };
+        var emails = await unitOfWork.Query<User>()
+            .Where(x => ids.Contains(x.Id))
+            .Select(x => new { x.Id, x.EmailAddress })
+            .ToDictionaryAsync(x => x.Id, x => x.EmailAddress, cancellationToken);
+        return MapPayout(row.Payout, row.BusinessName, emails.GetValueOrDefault(row.Payout.RequestedByUserId),
+            row.Payout.DecidedByUserId is long d ? emails.GetValueOrDefault(d) : null);
     }
 
-    private static PayoutResponse MapPayout(OrgPayout x, string businessName, string? requestedByEmail) => new()
+    private static PayoutResponse MapPayout(OrgPayout x, string businessName, string? requestedByEmail, string? decidedByEmail) => new()
     {
         Id = x.Id,
         BusinessId = x.BusinessId,
@@ -993,14 +1246,20 @@ public sealed class ReconciliationService(
         AccountNumber = x.AccountNumber,
         AccountName = x.AccountName,
         Amount = x.Amount,
+        Fee = x.Fee,
+        AmountToSend = x.Amount - x.Fee,
         Currency = x.Currency,
         Reference = x.Reference,
         TransferCode = x.TransferCode,
         Status = x.Status.ToString(),
         FailureReason = x.FailureReason,
         Note = x.Note,
+        BankAccountId = x.BankAccountId,
         RequestedByUserId = x.RequestedByUserId,
         RequestedByEmail = requestedByEmail,
+        RequestedByWorkspace = x.RequestedByWorkspace,
+        DecidedByEmail = decidedByEmail,
+        DateDecided = x.DateDecided,
         DateCreated = x.DateCreated,
         DateCompleted = x.DateCompleted,
     };

@@ -20,4 +20,13 @@ public sealed class OrgTransactionsController(IOrgTransactionService transaction
         var response = await transactions.GetAsync(CurrentUserId, query, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
+
+    /// <summary>Ask AutVent to pay some of the balance to one of the workspace's bank accounts. An admin approves it first.</summary>
+    [HttpPost("withdrawals")]
+    [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RequestWithdrawal([FromBody] RequestWithdrawalRequest request, CancellationToken cancellationToken)
+    {
+        var response = await transactions.RequestWithdrawalAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
 }
