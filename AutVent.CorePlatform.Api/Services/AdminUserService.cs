@@ -41,12 +41,99 @@ public sealed class AdminUserService(
         var suspendedUsers = await unitOfWork.Query<User>()
             .CountAsync(x => !x.IsDeleted && !x.IsActive && (x.IsEmailVerified || x.DateSuspended != null), cancellationToken);
 
+        var membersWithoutLogin = await MembersWithoutLogin().CountAsync(cancellationToken);
+
         return ApiResponse<UserOverviewResponse>.Ok(new UserOverviewResponse
         {
             TotalUsers = totalUsers,
             ActiveUsers = activeUsers,
             SuspendedUsers = suspendedUsers,
-            UnverifiedUsers = unverifiedUsers
+            UnverifiedUsers = unverifiedUsers,
+            MembersWithoutLogin = membersWithoutLogin
+        });
+    }
+
+    /// <summary>
+    /// People on a workspace's people list with no AutVent account: added by the workspace, imported,
+    /// or joined with a link set to "people list only". The Users list holds accounts only, so they
+    /// never show there.
+    /// </summary>
+    private IQueryable<OrgPerson> MembersWithoutLogin()
+    {
+        var users = unitOfWork.Query<User>().Where(u => !u.IsDeleted);
+        return unitOfWork.Query<OrgPerson>()
+            .Where(p => !p.IsDeleted && !p.Business.IsDeleted
+                        && (p.Email == null || !users.Any(u => u.EmailAddress.ToLower() == p.Email.ToLower())));
+    }
+
+    public async Task<ApiResponse<PagedResponse<AdminMemberWithoutLoginResponse>>> GetMembersWithoutLoginAsync(PagedQueryRequest request, CancellationToken cancellationToken = default)
+    {
+        if (!accessContext.IsPlatformAdmin)
+        {
+            return ApiResponse<PagedResponse<AdminMemberWithoutLoginResponse>>.Failed(
+                StatusCodes.Status403Forbidden,
+                "You do not have access to users",
+                [new ApiError("Forbidden", "Only platform admins can view users")]);
+        }
+
+        var pageNumber = Math.Max(1, request.PageNumber);
+        var pageSize = Math.Clamp(request.PageSize, 1, 100);
+        var query = MembersWithoutLogin();
+
+        if (!string.IsNullOrWhiteSpace(request.Search))
+        {
+            var search = request.Search.Trim().ToLower();
+            query = query.Where(p =>
+                p.FullName.ToLower().Contains(search) ||
+                (p.Email != null && p.Email.ToLower().Contains(search)) ||
+                (p.Phone != null && p.Phone.ToLower().Contains(search)) ||
+                p.Business.BusinessName.ToLower().Contains(search));
+        }
+
+        if (request.Filters is not null
+            && request.Filters.TryGetValue("businessId", out var businessFilter)
+            && long.TryParse(businessFilter, out var businessId))
+        {
+            query = query.Where(p => p.BusinessId == businessId);
+        }
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var rows = await query
+            .OrderByDescending(p => p.Id)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .Select(p => new
+            {
+                p.Id,
+                p.FullName,
+                p.Email,
+                p.Phone,
+                p.Role,
+                p.BusinessId,
+                p.Business.BusinessName,
+                p.Business.OrganizationType,
+                p.DateCreated
+            })
+            .ToListAsync(cancellationToken);
+
+        return ApiResponse<PagedResponse<AdminMemberWithoutLoginResponse>>.Ok(new PagedResponse<AdminMemberWithoutLoginResponse>
+        {
+            PageNumber = pageNumber,
+            PageSize = pageSize,
+            TotalCount = totalCount,
+            TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize),
+            Items = rows.Select(p => new AdminMemberWithoutLoginResponse
+            {
+                Id = p.Id,
+                FullName = p.FullName,
+                Email = p.Email,
+                Phone = p.Phone,
+                Role = p.Role.ToString(),
+                BusinessId = p.BusinessId,
+                BusinessName = p.BusinessName,
+                OrganizationType = p.OrganizationType.ToString(),
+                AddedAt = p.DateCreated
+            }).ToList()
         });
     }
 

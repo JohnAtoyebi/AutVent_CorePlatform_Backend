@@ -432,6 +432,17 @@ public sealed class AdminController(
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>People on workspaces' people lists who have no AutVent login (so they aren't in GET users).</summary>
+    [RequireAdminPermission("admin.users", "admin.support")]
+    [HttpGet("users/members-without-login")]
+    [ProducesResponseType(typeof(ApiResponse<PagedResponse<AdminMemberWithoutLoginResponse>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<PagedResponse<AdminMemberWithoutLoginResponse>>), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetMembersWithoutLogin([FromQuery] PagedQueryRequest request, CancellationToken cancellationToken)
+    {
+        var response = await adminUserService.GetMembersWithoutLoginAsync(request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [RequireAdminPermission("admin.users")]
     [HttpPatch("users/{id:long}/activate")]
     [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
@@ -1169,6 +1180,18 @@ public sealed class AdminController(
     public async Task<IActionResult> GetWorkspaceStaff(long businessId, CancellationToken cancellationToken)
     {
         var response = await adminWorkspaceService.GetStaffByBusinessIdAsync(businessId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>The workspace's people list, including people with no login (e.g. joined with a "people list only" link).</summary>
+    [RequireAdminPermission("admin.workspaces", "admin.support")]
+    [HttpGet("business/{businessId:long}/people")]
+    [ProducesResponseType(typeof(ApiResponse<IList<AdminWorkspacePersonResponse>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<IList<AdminWorkspacePersonResponse>>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<IList<AdminWorkspacePersonResponse>>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetWorkspacePeople(long businessId, CancellationToken cancellationToken)
+    {
+        var response = await adminWorkspaceService.GetPeopleByBusinessIdAsync(businessId, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

@@ -16,6 +16,35 @@ public sealed class AdminWorkspaceStaffResponse
     public DateTime? RestrictedUntil { get; init; }
 }
 
+/// <summary>Someone on a workspace's people list (members, volunteers and so on), with or without an AutVent login.</summary>
+public sealed class AdminWorkspacePersonResponse
+{
+    public long Id { get; init; }
+    public string FullName { get; init; } = string.Empty;
+    public string? Email { get; init; }
+    public string? Phone { get; init; }
+    public string Role { get; init; } = string.Empty;
+    public string Status { get; init; } = string.Empty;
+    public string? MembershipStatus { get; init; }
+    /// <summary>True when an AutVent account uses the same email. Join links set to "people list only" give none.</summary>
+    public bool HasLogin { get; init; }
+    public DateTime AddedAt { get; init; }
+}
+
+/// <summary>A person on some workspace's people list who has no AutVent login, for the admin Users page.</summary>
+public sealed class AdminMemberWithoutLoginResponse
+{
+    public long Id { get; init; }
+    public string FullName { get; init; } = string.Empty;
+    public string? Email { get; init; }
+    public string? Phone { get; init; }
+    public string Role { get; init; } = string.Empty;
+    public long BusinessId { get; init; }
+    public string BusinessName { get; init; } = string.Empty;
+    public string OrganizationType { get; init; } = string.Empty;
+    public DateTime AddedAt { get; init; }
+}
+
 public sealed class AdminOperatorResponse
 {
     public long Id { get; init; }
