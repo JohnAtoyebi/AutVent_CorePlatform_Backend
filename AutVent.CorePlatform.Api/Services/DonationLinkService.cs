@@ -218,7 +218,7 @@ public sealed class DonationLinkService(
         {
             return ApiResponse<DonateResponse>.Failed(StatusCodes.Status503ServiceUnavailable,
                 "Payments aren't available right now. Please try again later.",
-                [new ApiError("PaymentsUnavailable", "Paystack is not configured", null)]);
+                [new ApiError("PaymentsUnavailable", "Online payments aren't available right now", null)]);
         }
 
         var now = DateTime.UtcNow;
@@ -269,7 +269,7 @@ public sealed class DonationLinkService(
             logger.LogWarning(ex, "Paystack checkout for donation {DonationId} could not start.", donation.Id);
             return ApiResponse<DonateResponse>.Failed(StatusCodes.Status502BadGateway,
                 "We couldn't start the payment. Please try again.",
-                [new ApiError("PaymentStartFailed", "Paystack did not start the checkout", null)]);
+                [new ApiError("PaymentStartFailed", "We couldn't start the payment. Please try again.", null)]);
         }
 
         return ApiResponse<DonateResponse>.Ok(new DonateResponse

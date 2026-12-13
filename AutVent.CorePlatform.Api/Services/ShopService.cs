@@ -233,7 +233,7 @@ public sealed partial class ShopService(
         {
             return ApiResponse<ShopCheckoutResponse>.Failed(StatusCodes.Status503ServiceUnavailable,
                 "Payments aren't available right now. Please try again later.",
-                [new ApiError("PaymentsUnavailable", "Paystack is not configured", null)]);
+                [new ApiError("PaymentsUnavailable", "Online payments aren't available right now", null)]);
         }
 
         var fee = AutVentFee(total);
@@ -288,7 +288,7 @@ public sealed partial class ShopService(
             await unitOfWork.SaveChangesAsync(cancellationToken);
             return ApiResponse<ShopCheckoutResponse>.Failed(StatusCodes.Status502BadGateway,
                 "We couldn't start the payment. Please try again.",
-                [new ApiError("PaymentStartFailed", "Paystack did not start the checkout", null)]);
+                [new ApiError("PaymentStartFailed", "We couldn't start the payment. Please try again.", null)]);
         }
 
         return ApiResponse<ShopCheckoutResponse>.Ok(new ShopCheckoutResponse
@@ -1051,8 +1051,8 @@ public sealed partial class ShopService(
             [new ApiError("OrderNotFound", "No order with this id", "id")]);
 
     private static ApiResponse<T> PaystackDown<T>() =>
-        ApiResponse<T>.Failed(StatusCodes.Status502BadGateway, "We couldn't reach Paystack. Please try again in a moment.",
-            [new ApiError("PaystackUnavailable", "Paystack call failed", null)]);
+        ApiResponse<T>.Failed(StatusCodes.Status502BadGateway, "We couldn't reach our payment partner. Please try again in a moment.",
+            [new ApiError("PaystackUnavailable", "Payment service unavailable", null)]);
 
     private async Task SafelyAsync(Func<Task> action)
     {

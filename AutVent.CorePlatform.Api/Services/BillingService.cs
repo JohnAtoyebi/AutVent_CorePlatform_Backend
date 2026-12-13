@@ -159,7 +159,7 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
         {
             logger.LogWarning(ex, "Paystack verify failed for {Reference}.", transaction.TransactionReference);
             return (ApiResponse<BillingTransactionResponse>.Failed(
-                StatusCodes.Status502BadGateway, "We couldn't reach Paystack to confirm your payment. Refresh in a minute; if you were charged, it will show up."), true);
+                StatusCodes.Status502BadGateway, "We couldn't confirm your payment yet. Refresh in a minute; if you were charged, it will show up."), true);
         }
 
         var expectedMinor = (long)Math.Round(transaction.Amount * 100m, MidpointRounding.AwayFromZero);
@@ -195,7 +195,7 @@ public sealed class BillingService(IUnitOfWork unitOfWork, IAuditLogService audi
                 "failed" => string.IsNullOrWhiteSpace(result?.GatewayResponse)
                     ? "Your payment was declined. You haven't been charged or upgraded."
                     : $"Your payment was declined ({result.GatewayResponse.Trim().TrimEnd('.')}). You haven't been charged or upgraded.",
-                _ => "Paystack says this payment didn't go through. You haven't been upgraded.",
+                _ => "This payment didn't go through. You haven't been upgraded.",
             };
             return (ApiResponse<BillingTransactionResponse>.Failed(StatusCodes.Status402PaymentRequired, message), false);
         }

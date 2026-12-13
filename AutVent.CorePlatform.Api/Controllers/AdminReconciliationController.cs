@@ -103,6 +103,23 @@ public sealed class AdminReconciliationController(IReconciliationService reconci
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>Call off a payout Paystack never sent and give the money back to the workspace's balance.</summary>
+    [HttpPost("payouts/{id:long}/cancel")]
+    [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CancelPayout(long id, [FromBody] CancelPayoutRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.CancelPayoutAsync(CurrentUserId, id, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("payouts/{id:long}/resend-otp")]
+    [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ResendPayoutOtp(long id, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.ResendPayoutOtpAsync(CurrentUserId, id, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpPost("payouts/{id:long}/finalize")]
     [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> FinalizePayout(long id, [FromBody] FinalizePayoutRequest request, CancellationToken cancellationToken)

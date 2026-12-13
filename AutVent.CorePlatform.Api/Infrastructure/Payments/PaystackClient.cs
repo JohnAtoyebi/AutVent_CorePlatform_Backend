@@ -77,6 +77,9 @@ public interface IPaystackClient
     /// <summary>POST /transfer/finalize_transfer with the OTP Paystack sent.</summary>
     Task<PaystackTransfer> FinalizeTransferAsync(string transferCode, string otp, CancellationToken cancellationToken = default);
 
+    /// <summary>POST /transfer/resend_otp: Paystack sends the transfer's OTP to the account owner again.</summary>
+    Task ResendTransferOtpAsync(string transferCode, CancellationToken cancellationToken = default);
+
     /// <summary>GET /transfer/verify/{reference}. Null when Paystack has no such transfer.</summary>
     Task<PaystackTransfer?> VerifyTransferAsync(string reference, CancellationToken cancellationToken = default);
 }
@@ -265,6 +268,15 @@ public sealed class PaystackClient(IHttpClientFactory httpClientFactory, Microso
             otp,
         }, cancellationToken);
         return ReadTransfer(doc.RootElement.GetProperty("data"));
+    }
+
+    public async Task ResendTransferOtpAsync(string transferCode, CancellationToken cancellationToken = default)
+    {
+        using var _ = await SendAsync(HttpMethod.Post, "/transfer/resend_otp", new
+        {
+            transfer_code = transferCode,
+            reason = "transfer",
+        }, cancellationToken);
     }
 
     public async Task<PaystackTransfer?> VerifyTransferAsync(string reference, CancellationToken cancellationToken = default)
