@@ -355,21 +355,30 @@ public sealed class AdminOperatorService(
             .Select(p => p.Id)
             .ToListAsync(cancellationToken);
 
+        // Removed rows stay in the table, and (UserId, PermissionId) is unique, so a section
+        // ticked again must bring its old row back rather than insert a second one.
         var existing = await unitOfWork.Query<UserPermission>()
-            .Where(up => up.UserId == userId && !up.IsDeleted)
+            .Where(up => up.UserId == userId)
             .ToListAsync(cancellationToken);
+
+        var wanted = validIds.ToHashSet();
+        var now = DateTime.UtcNow;
 
         foreach (var row in existing)
         {
-            row.IsDeleted = true;
-            row.IsActive = false;
-            row.DateDeleted = DateTime.UtcNow;
+            var keep = wanted.Remove(row.PermissionId);
+            if (keep && row.IsActive && !row.IsDeleted) continue;
+            if (!keep && row.IsDeleted) continue;
+
+            row.IsActive = keep;
+            row.IsDeleted = !keep;
+            row.DateDeleted = keep ? null : now;
             row.UpdatedBy = actor;
-            row.DateUpdated = DateTime.UtcNow;
+            row.DateUpdated = now;
             unitOfWork.Update(row);
         }
 
-        foreach (var permissionId in validIds.Distinct())
+        foreach (var permissionId in wanted)
         {
             await unitOfWork.CreateAsync(new UserPermission
             {
