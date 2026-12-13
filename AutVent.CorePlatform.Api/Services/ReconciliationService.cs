@@ -43,14 +43,23 @@ public interface IReconciliationService
 
     /// <summary>A Paystack transfer.* event: ask Paystack for the real status and apply it.</summary>
     Task<ApiResponse<PayoutResponse>> SyncPayoutFromWebhookAsync(string reference, CancellationToken cancellationToken = default);
+
+    /// <summary>The charge per workspace withdrawal and the smallest one, as the admin last set them.</summary>
+    Task<WithdrawalSettingsResponse> GetWithdrawalSettingsAsync(CancellationToken cancellationToken = default);
+    Task<ApiResponse<WithdrawalSettingsResponse>> SaveWithdrawalSettingsAsync(long adminUserId, SaveWithdrawalSettingsRequest request, CancellationToken cancellationToken = default);
 }
 
 /// <summary>What a workspace's withdrawal costs and the least it can ask for, in naira.</summary>
 public static class WorkspaceWithdrawalRules
 {
-    /// <summary>AutVent's charge per withdrawal, taken out of the amount asked for (as AutVent Edu does).</summary>
-    public const decimal Fee = 200m;
-    public const decimal Minimum = 2000m;
+    /// <summary>Used until an admin saves their own (PlatformSetting "workspace-withdrawals").</summary>
+    public const decimal DefaultFee = 200m;
+    public const decimal DefaultMinimum = 2000m;
+    public const string SettingsKey = "workspace-withdrawals";
+    /// <summary>The least that must reach the bank after the fee.</summary>
+    public const decimal LeastToSend = 100m;
+    public const decimal MaxFee = 100_000m;
+    public const decimal MaxMinimum = 10_000_000m;
 
     /// <summary>Payouts whose amount is spoken for: waiting for approval, on their way, or paid.</summary>
     /// <remarks>A List, not an array: in a database query, array.Contains binds to a span overload EF Core can't translate.</remarks>
@@ -814,10 +823,11 @@ public sealed class ReconciliationService(
     public async Task<ApiResponse<PayoutResponse>> RequestWithdrawalAsync(
         long userId, long businessId, RequestWithdrawalRequest request, CancellationToken cancellationToken = default)
     {
+        var rules = await GetWithdrawalSettingsAsync(cancellationToken);
         var amount = Math.Round(request.Amount, 2, MidpointRounding.ToZero);
-        if (amount < WorkspaceWithdrawalRules.Minimum)
+        if (amount < rules.Minimum)
             return Invalid<PayoutResponse>("BelowMinimum",
-                $"The smallest withdrawal is NGN {WorkspaceWithdrawalRules.Minimum:N0}.", "amount");
+                $"The smallest withdrawal is NGN {rules.Minimum:N0}.", "amount");
 
         var business = await unitOfWork.Query<Business>()
             .FirstOrDefaultAsync(x => x.Id == businessId && !x.IsDeleted, cancellationToken);
@@ -841,8 +851,8 @@ public sealed class ReconciliationService(
             var available = await AvailableAsync(business.Id, cancellationToken);
             if (amount > available)
                 return Invalid<PayoutResponse>("AmountTooHigh",
-                    available < WorkspaceWithdrawalRules.Minimum
-                        ? $"Your balance is NGN {Math.Max(0, available):N2}. You can withdraw once it reaches NGN {WorkspaceWithdrawalRules.Minimum:N0}."
+                    available < rules.Minimum
+                        ? $"Your balance is NGN {Math.Max(0, available):N2}. You can withdraw once it reaches NGN {rules.Minimum:N0}."
                         : $"You can withdraw up to NGN {available:N2}.",
                     "amount");
 
@@ -856,7 +866,8 @@ public sealed class ReconciliationService(
                 AccountNumber = account.AccountNumber.Trim(),
                 AccountName = account.AccountName.Trim(),
                 Amount = amount,
-                Fee = WorkspaceWithdrawalRules.Fee,
+                // Kept on the request, so changing the charge later never changes one already asked for.
+                Fee = rules.Fee,
                 Currency = "NGN",
                 Reference = NewReference(),
                 Status = PayoutStatus.PendingApproval,
@@ -968,6 +979,71 @@ public sealed class ReconciliationService(
 
         return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), SentMessage(payout));
     }
+
+    public async Task<WithdrawalSettingsResponse> GetWithdrawalSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        var row = await unitOfWork.Query<PlatformSetting>().AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Key == WorkspaceWithdrawalRules.SettingsKey && !x.IsDeleted, cancellationToken);
+        WithdrawalSettingsResponse? saved = null;
+        if (row is not null)
+        {
+            try { saved = System.Text.Json.JsonSerializer.Deserialize<WithdrawalSettingsResponse>(row.ValueJson, SettingsJson); }
+            catch (System.Text.Json.JsonException ex) { logger.LogWarning(ex, "Workspace withdrawal settings could not be read; using the defaults."); }
+        }
+        if (saved is null || saved.Fee < 0 || saved.Minimum - saved.Fee < WorkspaceWithdrawalRules.LeastToSend)
+            return new WithdrawalSettingsResponse { Fee = WorkspaceWithdrawalRules.DefaultFee, Minimum = WorkspaceWithdrawalRules.DefaultMinimum };
+        return saved;
+    }
+
+    public async Task<ApiResponse<WithdrawalSettingsResponse>> SaveWithdrawalSettingsAsync(
+        long adminUserId, SaveWithdrawalSettingsRequest request, CancellationToken cancellationToken = default)
+    {
+        var fee = Math.Round(request.Fee, 2);
+        var minimum = Math.Round(request.Minimum, 2);
+        if (fee < 0 || fee > WorkspaceWithdrawalRules.MaxFee)
+            return Invalid<WithdrawalSettingsResponse>("Fee", $"The charge must be between NGN 0 and NGN {WorkspaceWithdrawalRules.MaxFee:N0}.", "fee");
+        if (minimum > WorkspaceWithdrawalRules.MaxMinimum)
+            return Invalid<WithdrawalSettingsResponse>("Minimum", $"The smallest withdrawal can be at most NGN {WorkspaceWithdrawalRules.MaxMinimum:N0}.", "minimum");
+        if (minimum - fee < WorkspaceWithdrawalRules.LeastToSend)
+            return Invalid<WithdrawalSettingsResponse>("Minimum",
+                $"The smallest withdrawal must be at least NGN {WorkspaceWithdrawalRules.LeastToSend:N0} more than the charge, so something always reaches the bank. With a NGN {fee:N0} charge, that's NGN {fee + WorkspaceWithdrawalRules.LeastToSend:N0} or more.",
+                "minimum");
+
+        var before = await GetWithdrawalSettingsAsync(cancellationToken);
+        var actor = adminUserId.ToString();
+        var settings = new WithdrawalSettingsResponse { Fee = fee, Minimum = minimum, UpdatedAt = DateTime.UtcNow, UpdatedBy = actor };
+        var json = System.Text.Json.JsonSerializer.Serialize(settings, SettingsJson);
+
+        var row = await unitOfWork.Query<PlatformSetting>()
+            .FirstOrDefaultAsync(x => x.Key == WorkspaceWithdrawalRules.SettingsKey, cancellationToken);
+        if (row is null)
+        {
+            await unitOfWork.CreateAsync(new PlatformSetting
+            {
+                Key = WorkspaceWithdrawalRules.SettingsKey, ValueJson = json, IsActive = true, CreatedBy = actor, DateCreated = DateTime.UtcNow
+            }, cancellationToken);
+        }
+        else
+        {
+            row.ValueJson = json;
+            row.IsDeleted = false;
+            row.DateUpdated = DateTime.UtcNow;
+            row.UpdatedBy = actor;
+            unitOfWork.Update(row);
+        }
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await auditLogService.LogAsync(
+            adminUserId,
+            AuditAction.WithdrawalSettingsChanged,
+            nameof(PlatformSetting),
+            $"Workspace withdrawals: charge NGN {before.Fee:N2} -> NGN {fee:N2}, smallest NGN {before.Minimum:N2} -> NGN {minimum:N2}",
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<WithdrawalSettingsResponse>.Ok(settings, "Saved. New withdrawal requests use these from now on.");
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions SettingsJson = new(System.Text.Json.JsonSerializerDefaults.Web);
 
     public async Task<ApiResponse<PayoutResponse>> RejectWithdrawalAsync(
         long adminUserId, long id, RejectWithdrawalRequest request, CancellationToken cancellationToken = default)

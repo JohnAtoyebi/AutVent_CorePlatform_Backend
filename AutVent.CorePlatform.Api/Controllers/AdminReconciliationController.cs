@@ -54,6 +54,23 @@ public sealed class AdminReconciliationController(IReconciliationService reconci
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>What a workspace withdrawal costs and the smallest one allowed.</summary>
+    [HttpGet("withdrawal-settings")]
+    [ProducesResponseType(typeof(ApiResponse<WithdrawalSettingsResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetWithdrawalSettings(CancellationToken cancellationToken)
+    {
+        var settings = await reconciliationService.GetWithdrawalSettingsAsync(cancellationToken);
+        return Ok(ApiResponse<WithdrawalSettingsResponse>.Ok(settings));
+    }
+
+    [HttpPut("withdrawal-settings")]
+    [ProducesResponseType(typeof(ApiResponse<WithdrawalSettingsResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SaveWithdrawalSettings([FromBody] SaveWithdrawalSettingsRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.SaveWithdrawalSettingsAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpGet("payouts")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<PayoutResponse>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetPayouts([FromQuery] PayoutQuery query, CancellationToken cancellationToken)

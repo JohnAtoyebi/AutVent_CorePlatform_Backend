@@ -157,3 +157,11 @@ public sealed class ResolvedPayoutAccountResponse
     /// <summary>The name the workspace typed in its settings.</summary>
     public string SavedAccountName { get; init; } = string.Empty;
 }
+
+public sealed class WithdrawalSettingsResponse
+{
+    public decimal Fee { get; init; }
+    public decimal Minimum { get; init; }
+    public DateTime? UpdatedAt { get; init; }
+    public string? UpdatedBy { get; init; }
+}

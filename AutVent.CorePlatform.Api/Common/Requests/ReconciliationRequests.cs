@@ -131,3 +131,10 @@ public sealed class PayoutWebhookRequest
     [Required, MaxLength(100)]
     public string Reference { get; init; } = string.Empty;
 }
+
+/// <summary>What AutVent charges per workspace withdrawal and the smallest one, in naira.</summary>
+public sealed class SaveWithdrawalSettingsRequest
+{
+    public decimal Fee { get; init; }
+    public decimal Minimum { get; init; }
+}
