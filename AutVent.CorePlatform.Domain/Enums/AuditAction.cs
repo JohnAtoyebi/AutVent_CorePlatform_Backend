@@ -52,5 +52,8 @@ public enum AuditAction
     WorkspaceRestrictionLifted = 47,
     MemberRestricted = 48,
     MemberRestrictionLifted = 49,
+    WithdrawalRequested = 50,
+    WithdrawalApproved = 51,
+    WithdrawalRejected = 52,
 }
 

@@ -517,6 +517,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.AccountNumber).HasMaxLength(30).IsRequired();
             entity.Property(x => x.AccountName).HasMaxLength(200).IsRequired();
             entity.Property(x => x.Amount).HasColumnType("decimal(18,2)");
+            entity.Property(x => x.Fee).HasColumnType("decimal(18,2)");
             entity.Property(x => x.Currency).HasMaxLength(10).IsRequired();
             entity.Property(x => x.Reference).HasMaxLength(60).IsRequired();
             entity.Property(x => x.RecipientCode).HasMaxLength(60);

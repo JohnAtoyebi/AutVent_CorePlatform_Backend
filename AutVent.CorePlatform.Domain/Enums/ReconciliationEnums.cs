@@ -27,4 +27,10 @@ public enum PayoutStatus
 
     /// <summary>Paid, then the bank sent it back. The money is available again.</summary>
     Reversed = 5,
+
+    /// <summary>The workspace asked for it; nothing is sent until an AutVent admin approves it. The amount is held.</summary>
+    PendingApproval = 6,
+
+    /// <summary>An AutVent admin turned the workspace's request down. Nothing moved; the money is available again.</summary>
+    Rejected = 7,
 }

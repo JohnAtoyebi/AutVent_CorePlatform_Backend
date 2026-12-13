@@ -71,7 +71,11 @@ public sealed class WorkspaceBalanceResponse
     /// <summary>Sent to Paystack but not confirmed yet (processing or waiting for an OTP).</summary>
     public decimal InFlight { get; init; }
 
-    /// <summary>InflowNet − PaidOut − InFlight: what can still be paid out.</summary>
+    /// <summary>Withdrawals the workspace asked for that wait for an admin. Held, so it can't be paid twice.</summary>
+    public decimal PendingApproval { get; init; }
+    public int PendingApprovalCount { get; init; }
+
+    /// <summary>InflowNet − PaidOut − InFlight − PendingApproval: what can still be paid out.</summary>
     public decimal Available { get; init; }
 
     public int InflowCount { get; init; }
@@ -88,6 +92,8 @@ public sealed class WorkspaceBalanceListResponse
     public decimal TotalHeld { get; init; }
     public decimal TotalAvailable { get; init; }
     public decimal TotalInFlight { get; init; }
+    public decimal TotalPendingApproval { get; init; }
+    public int TotalPendingApprovalCount { get; init; }
     public decimal TotalPaidOut { get; init; }
 
     /// <summary>The Paystack key is sk_live_: payouts move real money.</summary>
@@ -107,15 +113,28 @@ public sealed class PayoutResponse
     public string BankCode { get; init; } = string.Empty;
     public string AccountNumber { get; init; } = string.Empty;
     public string AccountName { get; init; } = string.Empty;
+    /// <summary>What leaves the workspace's balance.</summary>
     public decimal Amount { get; init; }
+
+    /// <summary>AutVent's withdrawal charge, taken out of Amount.</summary>
+    public decimal Fee { get; init; }
+
+    /// <summary>Amount − Fee: what the bank account receives.</summary>
+    public decimal AmountToSend { get; init; }
     public string Currency { get; init; } = "NGN";
     public string Reference { get; init; } = string.Empty;
     public string? TransferCode { get; init; }
     public string Status { get; init; } = string.Empty;
+
+    /// <summary>Why it failed or was reversed, or the admin's reason for rejecting a request.</summary>
     public string? FailureReason { get; init; }
     public string? Note { get; init; }
+    public long? BankAccountId { get; init; }
     public long RequestedByUserId { get; init; }
     public string? RequestedByEmail { get; init; }
+    public bool RequestedByWorkspace { get; init; }
+    public string? DecidedByEmail { get; init; }
+    public DateTime? DateDecided { get; init; }
     public DateTime DateCreated { get; init; }
     public DateTime? DateCompleted { get; init; }
 }

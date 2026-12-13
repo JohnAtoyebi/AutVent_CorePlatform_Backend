@@ -92,6 +92,33 @@ public sealed class CreatePayoutRequest
     public string? Note { get; init; }
 }
 
+/// <summary>An admin approves a workspace's withdrawal request: confirm its bank from Paystack's list, then it's sent.</summary>
+public sealed class ApproveWithdrawalRequest
+{
+    [Required, MaxLength(20)]
+    public string BankCode { get; init; } = string.Empty;
+}
+
+/// <summary>An admin turns a withdrawal request down. The workspace sees the reason.</summary>
+public sealed class RejectWithdrawalRequest
+{
+    [Required, MinLength(3), MaxLength(500)]
+    public string Reason { get; init; } = string.Empty;
+}
+
+/// <summary>The workspace asks AutVent to pay some of its balance to one of its own bank accounts.</summary>
+public sealed class RequestWithdrawalRequest
+{
+    [Range(1, long.MaxValue)]
+    public long BankAccountId { get; init; }
+
+    [Range(1, 100_000_000)]
+    public decimal Amount { get; init; }
+
+    [MaxLength(500)]
+    public string? Note { get; init; }
+}
+
 public sealed class FinalizePayoutRequest
 {
     [Required, MaxLength(10)]
