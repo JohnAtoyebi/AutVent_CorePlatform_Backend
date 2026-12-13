@@ -123,7 +123,7 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPost("courses/{id:long}/suspend")] public async Task<IActionResult> SuspendCourse(long id, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendCourseAsync(id, r, ct));
     [HttpPost("certificates/{code}/revoke")] public async Task<IActionResult> Revoke(string code, CancellationToken ct) => R(await edu.RevokeCertificateAsync(CurrentUserId, code, true, ct));
 
-    [HttpGet("users")] public async Task<IActionResult> Users([FromQuery] string? search, [FromQuery] string? country, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.UsersAsync(search, country, page, pageSize, ct));
+    [HttpGet("users")] public async Task<IActionResult> Users([FromQuery] string? search, [FromQuery] string? country, [FromQuery] string? plan, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.UsersAsync(search, country, page, pageSize, ct, plan));
     [HttpPut("users/{userId:long}/plan")] public async Task<IActionResult> Plan(long userId, [FromBody] GrantEduPlanRequest r, CancellationToken ct) => R(await admin.GrantPlanAsync(CurrentUserId, userId, r, ct));
     [HttpPost("users/{userId:long}/suspend")] public async Task<IActionResult> Suspend(long userId, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendUserAsync(userId, r, ct));
     [HttpGet("payments")] public async Task<IActionResult> Payments([FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.PaymentsAsync(page, pageSize, ct));

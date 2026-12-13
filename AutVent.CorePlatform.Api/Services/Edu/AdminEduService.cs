@@ -399,18 +399,28 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
 
     public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, CancellationToken ct) => await UsersAsync(search, country, 1, 0, ct);
 
-    public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, int page, int pageSize, CancellationToken ct)
+    /// <param name="plan">active (plan running), expired (had a plan that ran out), none (no plan); anything else shows everyone.</param>
+    public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, int page, int pageSize, CancellationToken ct, string? plan = null)
     {
         (page, pageSize) = Paging(page, pageSize);
+        var now = DateTime.UtcNow;
         var profiles = unitOfWork.Query<EduProfile>().Where(x => !x.IsDeleted);
         var countries = await profiles.GroupBy(x => x.Country).Select(g => new { code = g.Key, count = g.Count() }).OrderByDescending(x => x.count).ToListAsync(ct);
         if (EduService.CountryCode(country) is { } cc) profiles = profiles.Where(x => x.Country == cc);
         var q = profiles
-            .Join(unitOfWork.Query<User>(), p => p.UserId, u => u.Id, (p, u) => new { p, u.EmailAddress, u.FullName });
+            .Join(unitOfWork.Query<User>(), p => p.UserId, u => u.Id, (p, u) => new { p, u.EmailAddress, u.FullName, u.PhoneNumber });
         if (!string.IsNullOrWhiteSpace(search))
         {
             var s = search.Trim().ToLower();
-            q = q.Where(x => x.FullName.ToLower().Contains(s) || x.EmailAddress.ToLower().Contains(s));
+            q = q.Where(x => x.FullName.ToLower().Contains(s) || x.EmailAddress.ToLower().Contains(s)
+                || (x.PhoneNumber != null && x.PhoneNumber.Contains(s)));
+        }
+        // An expired plan keeps its code and end date; removing a plan clears both.
+        switch (plan?.Trim().ToLowerInvariant())
+        {
+            case "active": q = q.Where(x => x.p.PlanCode != null && x.p.PlanExpiresAtUtc > now); break;
+            case "expired": q = q.Where(x => x.p.PlanCode != null && x.p.PlanExpiresAtUtc != null && x.p.PlanExpiresAtUtc <= now); break;
+            case "none": q = q.Where(x => x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null); break;
         }
         var total = await q.CountAsync(ct);
         var rows = await q.OrderByDescending(x => x.p.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
@@ -423,7 +433,6 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                 .Join(unitOfWork.Query<User>(), l => l.StudentUserId, u => u.Id, (l, u) => new { l.ParentUserId, userId = u.Id, name = u.FullName })
                 .OrderBy(x => x.name).ToListAsync(ct))
             .ToLookup(x => x.ParentUserId, x => new { x.userId, x.name });
-        var now = DateTime.UtcNow;
         return Ok(new
         {
             countries,
@@ -433,8 +442,11 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                 sittings.TryGetValue(x.p.UserId, out var st);
                 return new
                 {
-                    x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.Country, x.p.IsStudent, x.p.IsParent, tutor = tutors.GetValueOrDefault(x.p.UserId),
+                    x.p.UserId, name = x.FullName, email = x.EmailAddress,
+                    phone = string.IsNullOrWhiteSpace(x.PhoneNumber) ? null : x.PhoneNumber, x.p.Country, x.p.IsStudent, x.p.IsParent, tutor = tutors.GetValueOrDefault(x.p.UserId),
                     plan = x.p.PlanCode != null && x.p.PlanExpiresAtUtc > now ? x.p.PlanCode : null, x.p.PlanExpiresAtUtc,
+                    // The plan that ran out (its end date is planExpiresAtUtc); null if the plan is running or there never was one.
+                    expiredPlan = x.p.PlanCode != null && x.p.PlanExpiresAtUtc <= now ? x.p.PlanCode : null,
                     x.p.IsSuspended, x.p.SuspendedReason, joined = x.p.DateCreated,
                     sittings = st?.n ?? 0, percent = st is null || st.total == 0 ? 0 : (int)Math.Round(100.0 * st.score / st.total), lastActive = st?.last,
                     children = children[x.p.UserId].ToList(),
