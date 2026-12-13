@@ -33,4 +33,7 @@ public enum PayoutStatus
 
     /// <summary>An AutVent admin turned the workspace's request down. Nothing moved; the money is available again.</summary>
     Rejected = 7,
+
+    /// <summary>An admin called it off after Paystack confirmed no money left (e.g. its OTP was never entered). The amount is available again.</summary>
+    Cancelled = 8,
 }
