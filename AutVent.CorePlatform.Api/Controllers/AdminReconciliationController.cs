@@ -94,6 +94,24 @@ public sealed class AdminReconciliationController(IReconciliationService reconci
         return StatusCode(response.StatusCode, response);
     }
 
+    /// <summary>Approve a workspace's withdrawal request and send it (the amount less the fee).</summary>
+    [HttpPost("payouts/{id:long}/approve")]
+    [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ApproveWithdrawal(long id, [FromBody] ApproveWithdrawalRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.ApproveWithdrawalAsync(CurrentUserId, id, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>Turn a workspace's withdrawal request down, with a reason the workspace sees.</summary>
+    [HttpPost("payouts/{id:long}/reject")]
+    [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RejectWithdrawal(long id, [FromBody] RejectWithdrawalRequest request, CancellationToken cancellationToken)
+    {
+        var response = await reconciliationService.RejectWithdrawalAsync(CurrentUserId, id, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpPost("payouts/{id:long}/refresh")]
     [ProducesResponseType(typeof(ApiResponse<PayoutResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> RefreshPayout(long id, CancellationToken cancellationToken)

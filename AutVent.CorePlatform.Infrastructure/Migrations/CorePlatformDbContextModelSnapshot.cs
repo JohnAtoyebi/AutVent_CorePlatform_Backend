@@ -3307,15 +3307,24 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("DateCreated")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("DateDecided")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("DateDeleted")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime?>("DateUpdated")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<long?>("DecidedByUserId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("FailureReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<decimal>("Fee")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
@@ -3338,6 +3347,9 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
 
                     b.Property<long>("RequestedByUserId")
                         .HasColumnType("bigint");
+
+                    b.Property<bool>("RequestedByWorkspace")
+                        .HasColumnType("boolean");
 
                     b.Property<int>("Status")
                         .HasColumnType("integer");
