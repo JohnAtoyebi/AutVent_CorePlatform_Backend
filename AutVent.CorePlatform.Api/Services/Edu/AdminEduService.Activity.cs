@@ -16,6 +16,8 @@ public sealed partial class AdminEduService
     {
         ["people"] = ["signup", "parent", "tutor"],
         ["sittings"] = ["sitting"],
+        // Only sittings in progress right now: the people behind the "Taking a test now" count.
+        ["live"] = ["sitting"],
         ["payments"] = ["payment"],
         ["courses"] = ["question", "enrol", "certificate"],
     };
@@ -25,7 +27,7 @@ public sealed partial class AdminEduService
 
     public sealed record FeedEvent(string Id, DateTime At, string Kind, long? UserId, string Name, string Title, string? Detail, string Tone);
 
-    /// <param name="group">people, sittings, payments, courses; anything else shows everything.</param>
+    /// <param name="group">people, sittings, live (taking a test now), payments, courses; anything else shows everything.</param>
     /// <param name="before">Cursor: only events strictly older than this (for "Load older").</param>
     /// <param name="after">Only events newer than this (for polling new events).</param>
     public async Task<ApiResponse<object>> ActivityAsync(string? group, long? userId, DateTime? before, DateTime? after, int take, CancellationToken ct)
@@ -49,8 +51,17 @@ public sealed partial class AdminEduService
 
         if (Want("sitting"))
         {
-            var rows = await unitOfWork.Query<EduSession>()
-                .Where(x => !x.IsDeleted && (x.SubmittedAtUtc ?? x.StartedAtUtc) < hi && (x.SubmittedAtUtc ?? x.StartedAtUtc) > lo && (userId == null || x.UserId == userId))
+            var sittingQuery = unitOfWork.Query<EduSession>()
+                .Where(x => !x.IsDeleted && (x.SubmittedAtUtc ?? x.StartedAtUtc) < hi && (x.SubmittedAtUtc ?? x.StartedAtUtc) > lo && (userId == null || x.UserId == userId));
+            if (string.Equals(group, "live", StringComparison.OrdinalIgnoreCase))
+            {
+                // Same rule as today.takingNow below, so the list matches the count.
+                var liveNow = DateTime.UtcNow;
+                var liveIdleCutoff = liveNow.Add(-IdleAfter);
+                sittingQuery = sittingQuery.Where(x => x.Status == "InProgress"
+                    && (x.DeadlineUtc == null ? (x.DateUpdated ?? x.StartedAtUtc) > liveIdleCutoff : x.DeadlineUtc > liveNow));
+            }
+            var rows = await sittingQuery
                 .OrderByDescending(x => x.SubmittedAtUtc ?? x.StartedAtUtc).Take(take)
                 .Select(x => new { x.Id, x.UserId, x.Mode, x.Title, x.Status, x.Score, x.QuestionCount, x.StartedAtUtc, x.SubmittedAtUtc, x.DeadlineUtc, x.TimeRanOut, x.DateUpdated })
                 .ToListAsync(ct);
