@@ -132,6 +132,20 @@ public sealed class AdminOperatorService(
                 [new ApiError("DuplicateEmail", "Email address already exists", nameof(request.EmailAddress))]);
         }
 
+        // Users.PhoneNumber is unique; without this check a reused number surfaces as a 500.
+        // Numbers are stored in mixed formats (0814…, +234814…), so match every common form.
+        var phoneForms = PhoneLookupForms(request.PhoneNumber);
+        var phoneExists = phoneForms.Length > 0 && await unitOfWork.Query<User>()
+            .AnyAsync(u => phoneForms.Contains(u.PhoneNumber), cancellationToken);
+
+        if (phoneExists)
+        {
+            return ApiResponse<AdminOperatorResponse>.Failed(
+                StatusCodes.Status409Conflict,
+                "This phone number is already used by another account",
+                [new ApiError("DuplicatePhone", "This phone number is already used by another account", nameof(request.PhoneNumber))]);
+        }
+
         var role = await ResolveBackOfficeRoleAsync(request.RoleId, cancellationToken);
         if (role is null)
         {
@@ -450,6 +464,26 @@ public sealed class AdminOperatorService(
             .Distinct()
             .OrderBy(n => n)
             .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The stored forms a Nigerian number may take: the value as sent, plus +234…, 234…, 0… and
+    /// the bare 10-digit subscriber number.
+    /// </summary>
+    private static string[] PhoneLookupForms(string? raw)
+    {
+        var trimmed = raw?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0) return [];
+
+        var digits = new string(trimmed.Where(char.IsDigit).ToArray());
+        if (digits.StartsWith("234")) digits = digits[3..];
+        digits = digits.TrimStart('0');
+
+        if (digits.Length == 0) return [trimmed];
+
+        return new[] { trimmed, $"+234{digits}", $"234{digits}", $"0{digits}", digits }
+            .Distinct()
+            .ToArray();
     }
 
     private static string GenerateTemporaryPassword()
