@@ -638,7 +638,7 @@ public sealed partial class EduService
     /// </summary>
     internal static string? EarnerReason(EduWithdrawal w) => w.Status switch
     {
-        EduWithdrawalStatus.Rejected => w.FailureReason,
+        EduWithdrawalStatus.Rejected => AutVent.CorePlatform.Api.Common.CustomerText.WithoutProvider(w.FailureReason),
         EduWithdrawalStatus.Failed => "This payout couldn't be completed. The full amount is back in your balance, and you can request it again.",
         EduWithdrawalStatus.Reversed => "Your bank sent this payout back. The full amount is back in your balance. Check your bank details, then request it again.",
         _ => null,

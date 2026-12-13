@@ -412,7 +412,7 @@ public sealed class JoinLinkService(
         {
             return ApiResponse<JoinWithLinkResponse>.Failed(StatusCodes.Status503ServiceUnavailable,
                 "Payments aren't available right now. Please try again later.",
-                [new ApiError("PaymentsUnavailable", "Paystack is not configured", null)]);
+                [new ApiError("PaymentsUnavailable", "Online payments aren't available right now", null)]);
         }
 
         joinRequest.PaymentReference = ReferencePrefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(10)).ToLowerInvariant();
@@ -445,7 +445,7 @@ public sealed class JoinLinkService(
             logger.LogWarning(ex, "Paystack checkout for join request {JoinRequestId} could not start.", joinRequest.Id);
             return ApiResponse<JoinWithLinkResponse>.Failed(StatusCodes.Status502BadGateway,
                 "We couldn't start the payment. Please try again.",
-                [new ApiError("PaymentStartFailed", "Paystack did not start the checkout", null)]);
+                [new ApiError("PaymentStartFailed", "We couldn't start the payment. Please try again.", null)]);
         }
 
         return ApiResponse<JoinWithLinkResponse>.Ok(new JoinWithLinkResponse
@@ -895,7 +895,7 @@ public sealed class JoinLinkService(
         if (expires > DateTime.UtcNow.AddYears(1).AddDays(1))
             return Invalid<T>("ExpiresAtUtc", "A link can stay open for up to a year.");
         if (request.FeeAmount is > 0 and < 100)
-            return Invalid<T>("FeeAmount", "The smallest fee Paystack takes is ₦100.");
+            return Invalid<T>("FeeAmount", "The smallest fee is ₦100.");
         if (request.FeeAmount is > 0 && !FeeTypes.Contains(request.FeeEntryType))
             return Invalid<T>("FeeEntryType", "Record the fee as dues, a contribution, a donation or giving.");
         if (!Enum.IsDefined(request.PersonRole))

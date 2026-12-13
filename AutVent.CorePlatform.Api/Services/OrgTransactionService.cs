@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Domain.Entities;
@@ -203,7 +204,7 @@ public sealed class OrgTransactionService(
                 Id = $"in-{x.Id}",
                 Direction = "in",
                 Source = InflowSource(x.AccountNumber, x.Reference, x.Note),
-                Description = x.Note,
+                Description = CustomerText.WithoutProvider(x.Note),
                 Counterparty = x.SenderName,
                 Channel = x.Channel,
                 Reference = x.Reference,
@@ -274,7 +275,7 @@ public sealed class OrgTransactionService(
         if (reference.StartsWith(DonationLinkService.ReferencePrefix, StringComparison.Ordinal))
             return note?.StartsWith("Dues link:", StringComparison.Ordinal) == true ? "Dues link" : "Donation link";
         if (reference.StartsWith(JoinLinkService.ReferencePrefix, StringComparison.Ordinal)) return "Join fee";
-        return "Paystack payment";
+        return "Online payment";
     }
 
     /// <summary>
@@ -283,7 +284,8 @@ public sealed class OrgTransactionService(
     /// </summary>
     private static string? CustomerDescription(PayoutStatus status, string? failureReason, string? note) => status switch
     {
-        PayoutStatus.Rejected => $"Not approved: {failureReason}",
+        PayoutStatus.Rejected => $"Not approved: {CustomerText.WithoutProvider(failureReason)}",
+        PayoutStatus.Cancelled => $"Cancelled by AutVent: {CustomerText.WithoutProvider(failureReason)} The full amount is back in your balance.",
         PayoutStatus.Failed => "We couldn't send this payout. The full amount is back in your balance and our team is looking into it.",
         PayoutStatus.Reversed => "Your bank sent this payout back. The full amount is back in your balance; check your bank details, and our team will be in touch.",
         PayoutStatus.Processing or PayoutStatus.AwaitingOtp => "On its way to your bank. We'll update this when the bank confirms.",
@@ -298,6 +300,7 @@ public sealed class OrgTransactionService(
         PayoutStatus.Reversed => "Returned by bank",
         PayoutStatus.PendingApproval => "Awaiting approval",
         PayoutStatus.Rejected => "Not approved",
+        PayoutStatus.Cancelled => "Cancelled",
         _ => status.ToString(),
     };
 

@@ -100,6 +100,13 @@ public sealed class ApproveWithdrawalRequest
 }
 
 /// <summary>An admin turns a withdrawal request down. The workspace sees the reason.</summary>
+/// <summary>Why an admin called off a payout Paystack never sent. The workspace sees it.</summary>
+public sealed class CancelPayoutRequest
+{
+    [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.MinLength(3), System.ComponentModel.DataAnnotations.MaxLength(500)]
+    public string Reason { get; init; } = string.Empty;
+}
+
 public sealed class RejectWithdrawalRequest
 {
     [Required, MinLength(3), MaxLength(500)]

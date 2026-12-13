@@ -27,6 +27,13 @@ public interface IReconciliationService
     Task<ApiResponse<ResolvedPayoutAccountResponse>> ResolvePayoutAccountAsync(ResolvePayoutAccountRequest request, CancellationToken cancellationToken = default);
     Task<ApiResponse<PayoutResponse>> CreatePayoutAsync(long adminUserId, CreatePayoutRequest request, CancellationToken cancellationToken = default);
     Task<ApiResponse<PayoutResponse>> FinalizePayoutAsync(long adminUserId, long id, FinalizePayoutRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Ask Paystack to send a payout's OTP again, e.g. when it expired or never arrived.</summary>
+    Task<ApiResponse<PayoutResponse>> ResendPayoutOtpAsync(long adminUserId, long id, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Call off a payout that Paystack never sent (still waiting for its OTP, or Paystack has no record of it) and give
+    /// the amount back to the workspace's balance. Refused while Paystack may still be sending it, or once it's paid.
+    /// </summary>
+    Task<ApiResponse<PayoutResponse>> CancelPayoutAsync(long adminUserId, long id, CancelPayoutRequest request, CancellationToken cancellationToken = default);
     Task<ApiResponse<PayoutResponse>> RefreshPayoutAsync(long id, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -320,7 +327,7 @@ public sealed class ReconciliationService(
                 Channel = transaction.Channel,
                 SenderName = transaction.SenderName,
                 Status = InboundTransferStatus.Unmatched,
-                Note = "Recorded by AutVent support from the Paystack reference",
+                Note = "Recorded by AutVent support",
                 IsActive = true,
                 CreatedBy = adminUserId.ToString(),
                 DateCreated = DateTime.UtcNow,
@@ -1116,6 +1123,118 @@ public sealed class ReconciliationService(
         return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), "OTP accepted");
     }
 
+    public async Task<ApiResponse<PayoutResponse>> ResendPayoutOtpAsync(long adminUserId, long id, CancellationToken cancellationToken = default)
+    {
+        var payout = await unitOfWork.Query<OrgPayout>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
+        if (payout is null) return NotFound<PayoutResponse>("Payout");
+        if (payout.Status != PayoutStatus.AwaitingOtp || string.IsNullOrWhiteSpace(payout.TransferCode))
+            return Conflict<PayoutResponse>("NoOtpNeeded", "This payout isn't waiting for an OTP.");
+
+        try
+        {
+            await paystack.ResendTransferOtpAsync(payout.TransferCode, cancellationToken);
+        }
+        catch (PaystackApiException ex)
+        {
+            return Invalid<PayoutResponse>("OtpNotResent", $"Paystack didn't send a new OTP: {ex.Message}", "otp");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Payout {Reference}: OTP resend got no answer.", payout.Reference);
+            return Unavailable<PayoutResponse>("Couldn't reach Paystack. Try again.");
+        }
+
+        logger.LogInformation("Payout {Reference}: admin {AdminUserId} asked Paystack to resend the OTP.", payout.Reference, adminUserId);
+        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken),
+            "Paystack is sending a new OTP to the Paystack account owner.");
+    }
+
+    public async Task<ApiResponse<PayoutResponse>> CancelPayoutAsync(
+        long adminUserId, long id, CancelPayoutRequest request, CancellationToken cancellationToken = default)
+    {
+        var reason = request.Reason.Trim();
+        if (reason.Length < 3) return Invalid<PayoutResponse>("Reason", "Say why, so the workspace knows what happened.", "reason");
+
+        var payout = await unitOfWork.Query<OrgPayout>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
+        if (payout is null) return NotFound<PayoutResponse>("Payout");
+        if (payout.Status == PayoutStatus.PendingApproval)
+            return Conflict<PayoutResponse>("UseReject", "This request hasn't been approved yet: use Reject instead.");
+        if (payout.Status is not (PayoutStatus.Processing or PayoutStatus.AwaitingOtp))
+            return Conflict<PayoutResponse>("NotInFlight", payout.Status is PayoutStatus.Paid
+                ? "This payout is paid: the money has left Paystack and can't be called back from here."
+                : "This payout isn't on its way, so its amount is already back in the workspace's balance.");
+        if (!paystack.IsConfigured) return Unavailable<PayoutResponse>("Paystack isn't set up on this server.");
+
+        // Only Paystack can say whether money left, so ask it first, every time.
+        PaystackTransfer? transfer;
+        try
+        {
+            transfer = await paystack.VerifyTransferAsync(payout.Reference, cancellationToken);
+        }
+        catch (Exception ex) when (ex is PaystackApiException or HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Payout {Reference}: verify before cancel failed.", payout.Reference);
+            return Unavailable<PayoutResponse>("Couldn't reach Paystack to check this payout, so nothing was changed. Try again.");
+        }
+
+        if (transfer is null && payout.TransferCode is not null)
+            return Unavailable<PayoutResponse>("Paystack has this transfer but couldn't find it just now, so nothing was changed. Try again shortly.");
+
+        if (transfer is not null && transfer.Status != "otp")
+        {
+            var before = payout.Status;
+            payout.TransferCode ??= transfer.TransferCode;
+            ApplyTransferStatus(payout, transfer);
+            if (payout.Status != before)
+            {
+                payout.UpdatedBy = adminUserId.ToString();
+                payout.DateUpdated = DateTime.UtcNow;
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                await LogOutcomeAsync(payout, adminUserId, cancellationToken);
+            }
+            return payout.Status switch
+            {
+                PayoutStatus.Failed or PayoutStatus.Reversed => ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken),
+                    $"Paystack had already marked it {transfer.Status}, so the money is back in the workspace's balance. Nothing else to do."),
+                PayoutStatus.Paid => Conflict<PayoutResponse>("AlreadyPaid", "Paystack says this payout was paid, so it can't be cancelled."),
+                _ => Conflict<PayoutResponse>("StillSending",
+                    $"Paystack is still sending this payout (status \"{transfer.Status}\"), so the money may still reach the bank. Wait for Paystack to finish: if it fails, the money comes back to the workspace on its own."),
+            };
+        }
+
+        // Paystack is holding it for an OTP that was never entered, or never got it at all: no money moved.
+        await PayoutLock.WaitAsync(cancellationToken);
+        try
+        {
+            var current = await unitOfWork.Query<OrgPayout>().AsNoTracking()
+                .Where(x => x.Id == payout.Id).Select(x => x.Status).FirstAsync(cancellationToken);
+            if (current is not (PayoutStatus.Processing or PayoutStatus.AwaitingOtp))
+                return Conflict<PayoutResponse>("Changed", "This payout changed while we were checking it. Refresh and look again.");
+            payout.Status = PayoutStatus.Cancelled;
+            payout.FailureReason = reason;
+            payout.DateCompleted = DateTime.UtcNow;
+            payout.UpdatedBy = adminUserId.ToString();
+            payout.DateUpdated = DateTime.UtcNow;
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            PayoutLock.Release();
+        }
+
+        await auditLogService.LogAsync(
+            adminUserId,
+            AuditAction.PayoutCancelled,
+            nameof(OrgPayout),
+            $"Cancelled payout {payout.Reference} (NGN {payout.Amount:N2}); Paystack {(transfer is null ? "had no record of it" : "was still waiting for its OTP")}. Reason: {reason}",
+            businessId: payout.BusinessId,
+            entityId: payout.Id,
+            cancellationToken: cancellationToken);
+
+        return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken),
+            $"Cancelled. {payout.Amount:N2} is back in the workspace's balance.");
+    }
+
     public async Task<ApiResponse<PayoutResponse>> RefreshPayoutAsync(long id, CancellationToken cancellationToken = default)
     {
         var payout = await unitOfWork.Query<OrgPayout>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
@@ -1165,6 +1284,16 @@ public sealed class ReconciliationService(
                 await LogOutcomeAsync(payout, null, cancellationToken);
             }
             return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), "Paystack has no transfer with this reference");
+        }
+
+        // Cancelled while Paystack held it for an OTP. Paystack can't cancel that, so if someone still finished it
+        // (e.g. in the Paystack dashboard) the money did leave: record that, and only that.
+        if (payout.Status == PayoutStatus.Cancelled)
+        {
+            if (transfer.Status != "success")
+                return ApiResponse<PayoutResponse>.Ok(await LoadPayoutAsync(payout.Id, cancellationToken), "Cancelled; Paystack didn't send it");
+            logger.LogWarning("Payout {Reference} was cancelled in AutVent but Paystack says it was paid. Marking it paid.", payout.Reference);
+            payout.FailureReason = null;
         }
 
         var before = payout.Status;

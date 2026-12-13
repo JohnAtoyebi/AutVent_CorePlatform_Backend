@@ -1253,7 +1253,7 @@ public sealed class OrgService(
             UnitId = bankAccount.UnitId,
             EventId = bankAccount.EventId,
             Reference = reference ?? $"Paystack {accountNumber}",
-            Notes = NormalizeOptional(request.Notes) ?? "Inbound transfer via Paystack virtual account",
+            Notes = NormalizeOptional(request.Notes) ?? "Bank transfer to your account number",
             Status = OrgLedgerEntryStatus.Recorded,
             IsActive = true,
             CreatedBy = SystemActor,
@@ -1403,8 +1403,8 @@ public sealed class OrgService(
         if (!await PaystackEntryIds(businessId).AnyAsync(id => id == entryId, cancellationToken)) return null;
         return ApiResponse<T>.Failed(
             StatusCodes.Status409Conflict,
-            $"This payment was confirmed by Paystack and can't be {action}",
-            [new ApiError("PaystackPaymentLocked", $"Payments received through Paystack can't be {action}.", "id")]);
+            $"This payment was received online and can't be {action}",
+            [new ApiError("PaystackPaymentLocked", $"Payments received online can't be {action}.", "id")]);
     }
 
     public Task<ApiResponse<PagedResponse<OrgProjectResponse>>> ListProjectsAsync(
@@ -2099,8 +2099,8 @@ public sealed class OrgService(
         EventTitle = x.Event?.Title,
         UnitId = x.UnitId,
         UnitName = x.Unit?.Name,
-        Reference = x.Reference,
-        Notes = x.Notes,
+        Reference = x.Reference is { } r && r.StartsWith("Paystack ", StringComparison.OrdinalIgnoreCase) ? "Transfer " + r[9..] : x.Reference,
+        Notes = CustomerText.WithoutProvider(x.Notes),
         Status = x.Status,
         DateCreated = x.DateCreated
     };
