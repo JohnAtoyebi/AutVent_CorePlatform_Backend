@@ -406,11 +406,12 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var countries = await profiles.GroupBy(x => x.Country).Select(g => new { code = g.Key, count = g.Count() }).OrderByDescending(x => x.count).ToListAsync(ct);
         if (EduService.CountryCode(country) is { } cc) profiles = profiles.Where(x => x.Country == cc);
         var q = profiles
-            .Join(unitOfWork.Query<User>(), p => p.UserId, u => u.Id, (p, u) => new { p, u.EmailAddress, u.FullName });
+            .Join(unitOfWork.Query<User>(), p => p.UserId, u => u.Id, (p, u) => new { p, u.EmailAddress, u.FullName, u.PhoneNumber });
         if (!string.IsNullOrWhiteSpace(search))
         {
             var s = search.Trim().ToLower();
-            q = q.Where(x => x.FullName.ToLower().Contains(s) || x.EmailAddress.ToLower().Contains(s));
+            q = q.Where(x => x.FullName.ToLower().Contains(s) || x.EmailAddress.ToLower().Contains(s)
+                || (x.PhoneNumber != null && x.PhoneNumber.Contains(s)));
         }
         var total = await q.CountAsync(ct);
         var rows = await q.OrderByDescending(x => x.p.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
@@ -433,7 +434,8 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                 sittings.TryGetValue(x.p.UserId, out var st);
                 return new
                 {
-                    x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.Country, x.p.IsStudent, x.p.IsParent, tutor = tutors.GetValueOrDefault(x.p.UserId),
+                    x.p.UserId, name = x.FullName, email = x.EmailAddress,
+                    phone = string.IsNullOrWhiteSpace(x.PhoneNumber) ? null : x.PhoneNumber, x.p.Country, x.p.IsStudent, x.p.IsParent, tutor = tutors.GetValueOrDefault(x.p.UserId),
                     plan = x.p.PlanCode != null && x.p.PlanExpiresAtUtc > now ? x.p.PlanCode : null, x.p.PlanExpiresAtUtc,
                     x.p.IsSuspended, x.p.SuspendedReason, joined = x.p.DateCreated,
                     sittings = st?.n ?? 0, percent = st is null || st.total == 0 ? 0 : (int)Math.Round(100.0 * st.score / st.total), lastActive = st?.last,
