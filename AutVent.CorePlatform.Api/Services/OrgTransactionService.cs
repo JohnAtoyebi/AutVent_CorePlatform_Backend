@@ -12,7 +12,7 @@ public interface IOrgTransactionService
     Task<ApiResponse<OrgTransactionsResponse>> GetAsync(long userId, OrgTransactionQuery query, CancellationToken cancellationToken = default);
 
     /// <summary>The workspace owner asks for a withdrawal; it waits for an AutVent admin to approve it.</summary>
-    Task<ApiResponse<PayoutResponse>> RequestWithdrawalAsync(long userId, RequestWithdrawalRequest request, CancellationToken cancellationToken = default);
+    Task<ApiResponse<WorkspaceWithdrawalResponse>> RequestWithdrawalAsync(long userId, RequestWithdrawalRequest request, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -27,21 +27,38 @@ public sealed class OrgTransactionService(
 {
     private const string VirtualAccountSortPrefix = "paystack-dva";
 
-    public async Task<ApiResponse<PayoutResponse>> RequestWithdrawalAsync(
+    public async Task<ApiResponse<WorkspaceWithdrawalResponse>> RequestWithdrawalAsync(
         long userId, RequestWithdrawalRequest request, CancellationToken cancellationToken = default)
     {
         var business = await permissionAccess.ResolveBusinessAsync(userId, cancellationToken);
         if (business is null)
         {
-            return ApiResponse<PayoutResponse>.Failed(StatusCodes.Status404NotFound, "Workspace not found",
+            return ApiResponse<WorkspaceWithdrawalResponse>.Failed(StatusCodes.Status404NotFound, "Workspace not found",
                 [new ApiError("BusinessNotFound", "No workspace for this user", null)]);
         }
         if (!await IsOwnerAsync(userId, cancellationToken))
         {
-            return ApiResponse<PayoutResponse>.Failed(StatusCodes.Status403Forbidden, "Only the workspace owner can ask for a withdrawal.",
+            return ApiResponse<WorkspaceWithdrawalResponse>.Failed(StatusCodes.Status403Forbidden, "Only the workspace owner can ask for a withdrawal.",
                 [new ApiError("OwnerOnly", "Only the workspace owner can ask for a withdrawal.", null)]);
         }
-        return await reconciliation.RequestWithdrawalAsync(userId, business.Id, request, cancellationToken);
+        // Only what the workspace needs: no transfer codes, staff emails or failure text.
+        var result = await reconciliation.RequestWithdrawalAsync(userId, business.Id, request, cancellationToken);
+        if (!result.Success || result.Data is null)
+            return ApiResponse<WorkspaceWithdrawalResponse>.Failed(result.StatusCode, result.Message, result.Errors);
+        var p = result.Data;
+        return ApiResponse<WorkspaceWithdrawalResponse>.Ok(new WorkspaceWithdrawalResponse
+        {
+            Id = p.Id,
+            Reference = p.Reference,
+            Amount = p.Amount,
+            Fee = p.Fee,
+            AmountToSend = p.AmountToSend,
+            Status = PayoutLabel(Enum.Parse<PayoutStatus>(p.Status)),
+            BankName = p.BankName,
+            AccountNumber = Mask(p.AccountNumber),
+            AccountName = p.AccountName,
+            DateCreated = p.DateCreated,
+        }, result.Message);
     }
 
     private async Task<bool> IsOwnerAsync(long userId, CancellationToken cancellationToken) =>
@@ -202,11 +219,7 @@ public sealed class OrgTransactionService(
                 Id = $"out-{x.Id}",
                 Direction = "out",
                 Source = x.Fee > 0 ? "Withdrawal" : "Payout",
-                Description = x.Status == PayoutStatus.Rejected
-                    ? $"Not approved: {x.FailureReason}"
-                    : x.Status == PayoutStatus.Failed || x.Status == PayoutStatus.Reversed
-                    ? x.FailureReason ?? x.Note
-                    : x.Note,
+                Description = CustomerDescription(x.Status, x.FailureReason, x.Note),
                 Counterparty = $"{x.AccountName} · {x.BankName} {Mask(x.AccountNumber)}".Trim(),
                 Reference = x.Reference,
                 Amount = x.Amount,
@@ -263,12 +276,25 @@ public sealed class OrgTransactionService(
         return "Paystack payment";
     }
 
+    /// <summary>
+    /// What the workspace is told about a payout. Paystack's wording and server settings are for AutVent's admins
+    /// (Reconciliation → Payouts and the logs), never the workspace. A rejection reason is written for them, so it shows.
+    /// </summary>
+    private static string? CustomerDescription(PayoutStatus status, string? failureReason, string? note) => status switch
+    {
+        PayoutStatus.Rejected => $"Not approved: {failureReason}",
+        PayoutStatus.Failed => "We couldn't send this payout. The full amount is back in your balance and our team is looking into it.",
+        PayoutStatus.Reversed => "Your bank sent this payout back. The full amount is back in your balance; check your bank details, and our team will be in touch.",
+        PayoutStatus.Processing or PayoutStatus.AwaitingOtp => "On its way to your bank. We'll update this when the bank confirms.",
+        _ => note,
+    };
+
     private static string PayoutLabel(PayoutStatus status) => status switch
     {
         PayoutStatus.Paid => "Paid out",
         PayoutStatus.Processing or PayoutStatus.AwaitingOtp => "Processing",
-        PayoutStatus.Failed => "Failed",
-        PayoutStatus.Reversed => "Reversed",
+        PayoutStatus.Failed => "Not sent",
+        PayoutStatus.Reversed => "Returned by bank",
         PayoutStatus.PendingApproval => "Awaiting approval",
         PayoutStatus.Rejected => "Not approved",
         _ => status.ToString(),

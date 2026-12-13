@@ -249,6 +249,23 @@ public sealed class OrgTransactionSummaryResponse
     public IReadOnlyCollection<WithdrawalAccountResponse> WithdrawalAccounts { get; init; } = [];
 }
 
+/// <summary>A withdrawal as the workspace sees it: no Paystack codes, staff details or technical failure text.</summary>
+public sealed class WorkspaceWithdrawalResponse
+{
+    public long Id { get; init; }
+    public string Reference { get; init; } = string.Empty;
+    public decimal Amount { get; init; }
+    public decimal Fee { get; init; }
+    public decimal AmountToSend { get; init; }
+    /// <summary>The workspace's wording, e.g. "Awaiting approval".</summary>
+    public string Status { get; init; } = string.Empty;
+    public string BankName { get; init; } = string.Empty;
+    /// <summary>Last four digits only.</summary>
+    public string AccountNumber { get; init; } = string.Empty;
+    public string AccountName { get; init; } = string.Empty;
+    public DateTime DateCreated { get; init; }
+}
+
 public sealed class WithdrawalAccountResponse
 {
     public long Id { get; init; }
