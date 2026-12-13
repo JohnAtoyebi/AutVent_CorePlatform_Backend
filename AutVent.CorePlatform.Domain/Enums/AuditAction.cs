@@ -55,5 +55,6 @@ public enum AuditAction
     WithdrawalRequested = 50,
     WithdrawalApproved = 51,
     WithdrawalRejected = 52,
+    WithdrawalSettingsChanged = 53,
 }
 

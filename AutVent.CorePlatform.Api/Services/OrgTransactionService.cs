@@ -235,6 +235,7 @@ public sealed class OrgTransactionService(
             .ToList();
 
         var total = inCount + outCount;
+        var rules = await reconciliation.GetWithdrawalSettingsAsync(cancellationToken);
         return ApiResponse<OrgTransactionsResponse>.Ok(new OrgTransactionsResponse
         {
             Summary = new OrgTransactionSummaryResponse
@@ -247,8 +248,8 @@ public sealed class OrgTransactionService(
                 PendingApproval = pendingApproval,
                 Available = net - paidOut - inFlight - pendingApproval,
                 Currency = "NGN",
-                WithdrawalFee = WorkspaceWithdrawalRules.Fee,
-                WithdrawalMinimum = WorkspaceWithdrawalRules.Minimum,
+                WithdrawalFee = rules.Fee,
+                WithdrawalMinimum = rules.Minimum,
                 CanWithdraw = await IsOwnerAsync(userId, cancellationToken),
                 WithdrawalAccounts = withdrawalAccounts,
             },
