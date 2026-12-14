@@ -1,4 +1,5 @@
 using AutVent.CorePlatform.Api.Common;
+using AutVent.CorePlatform.Api.Infrastructure;
 using AutVent.CorePlatform.Api.Services;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
@@ -55,8 +56,18 @@ public sealed class OrgEmailScheduler(
     public async Task RunOnceAsync(CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var emails = scope.ServiceProvider.GetRequiredService<IOrgEmailService>();
+        var context = scope.ServiceProvider.GetRequiredService<CorePlatformDbContext>();
+
+        // With more than one instance of the API, only one runs each tick: no double emails or dues.
+        var ran = await SchedulerLock.TryRunAsync(context, SchedulerLock.OrgEmails,
+            () => RunLockedAsync(scope.ServiceProvider, cancellationToken), cancellationToken);
+        if (!ran) logger.LogInformation("Organization email run skipped: another instance is running it.");
+    }
+
+    private async Task RunLockedAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<IUnitOfWork>();
+        var emails = services.GetRequiredService<IOrgEmailService>();
 
         var businesses = await db.Query<Business>()
             .Where(b => !b.IsDeleted && b.IsActive && b.DateSuspended == null && OrgTypes.Contains(b.OrganizationType))
@@ -142,11 +153,43 @@ public sealed class OrgEmailScheduler(
         var now = DateTime.UtcNow;
         foreach (var business in businesses)
         {
-            foreach (var schedule in OrgDuesSchedule.ParseAll(business.DuesScheduleJson))
+            var schedules = OrgDuesSchedule.ParseAll(business.DuesScheduleJson);
+            if (!schedules.Any(s => s.Enabled)) continue;
+
+            // Only as many run as the plan allows (e.g. after a downgrade); the rest stop, not deleted.
+            var limits = await PlanLimits.ForBusinessAsync(db, business.Id, ct);
+            var running = OrgDuesSchedule.RunningIds(schedules, limits.MaxRecurringDues);
+            await TrackPlanStopsAsync(db, business, schedules, running, now, ct);
+
+            foreach (var schedule in schedules.Where(s => running.Contains(s.Id)))
             {
                 await RaiseScheduleAsync(db, business, schedule, now, ct);
             }
         }
+    }
+
+    /// <summary>
+    /// Marks schedules the plan has stopped, and restarts ones it lets run again from now, so a period
+    /// that fell due while a schedule was stopped is never billed.
+    /// </summary>
+    private static async Task TrackPlanStopsAsync(
+        IUnitOfWork db, Business business, List<OrgDuesSchedule> schedules, HashSet<string> running, DateTime now, CancellationToken ct)
+    {
+        var changed = false;
+        foreach (var schedule in schedules.Where(s => s.Enabled))
+        {
+            var stopped = !running.Contains(schedule.Id);
+            if (stopped == schedule.StoppedByPlan) continue;
+            schedule.StoppedByPlan = stopped;
+            if (!stopped) schedule.StartedOnUtc = now;
+            changed = true;
+        }
+        if (!changed) return;
+
+        business.DuesScheduleJson = OrgDuesSchedule.ToJson(schedules);
+        business.DateUpdated = now;
+        db.Update(business);
+        await db.SaveChangesAsync(ct);
     }
 
     private static async Task RaiseScheduleAsync(IUnitOfWork db, Business business, OrgDuesSchedule schedule, DateTime now, CancellationToken ct)
