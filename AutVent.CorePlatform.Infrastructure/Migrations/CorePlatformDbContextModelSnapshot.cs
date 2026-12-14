@@ -242,6 +242,9 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("DateUpdated")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("DuesScheduleJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("Email")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
@@ -7339,6 +7342,9 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer");
 
                     b.Property<int?>("MaxProducts")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MaxRecurringDues")
                         .HasColumnType("integer");
 
                     b.Property<int?>("MaxStaff")

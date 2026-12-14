@@ -60,6 +60,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
                 MaxProducts = x.MaxProducts,
                 MaxPeople = x.MaxPeople,
                 MaxVirtualAccounts = x.MaxVirtualAccounts,
+                MaxRecurringDues = x.MaxRecurringDues,
                 IsActive = x.IsActive
             })
             .ToListAsync(cancellationToken);
@@ -93,6 +94,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
                 MaxProducts = x.MaxProducts,
                 MaxPeople = x.MaxPeople,
                 MaxVirtualAccounts = x.MaxVirtualAccounts,
+                MaxRecurringDues = x.MaxRecurringDues,
                 IsActive = x.IsActive
             })
             .FirstOrDefaultAsync(cancellationToken);
@@ -136,6 +138,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
             MaxProducts = request.MaxProducts,
             MaxPeople = request.MaxPeople,
             MaxVirtualAccounts = request.MaxVirtualAccounts,
+            MaxRecurringDues = request.MaxRecurringDues,
             IsActive = request.IsActive,
             CreatedBy = actorUserId.ToString(),
             DateCreated = now
@@ -188,6 +191,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
         entity.MaxProducts = request.MaxProducts;
         entity.MaxPeople = request.MaxPeople;
         entity.MaxVirtualAccounts = request.MaxVirtualAccounts;
+        entity.MaxRecurringDues = request.MaxRecurringDues;
         entity.IsActive = request.IsActive;
         entity.UpdatedBy = actorUserId.ToString();
         entity.DateUpdated = DateTime.UtcNow;
@@ -290,6 +294,7 @@ public sealed class SubscriptionPlanService(IUnitOfWork unitOfWork) : ISubscript
         MaxProducts = x.MaxProducts,
         MaxPeople = x.MaxPeople,
         MaxVirtualAccounts = x.MaxVirtualAccounts,
+        MaxRecurringDues = x.MaxRecurringDues,
         IsActive = x.IsActive
     };
 }

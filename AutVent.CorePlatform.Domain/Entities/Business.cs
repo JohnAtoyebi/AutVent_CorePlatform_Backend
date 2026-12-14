@@ -34,6 +34,8 @@ public class Business : BaseEntity
     public DateTime? RestrictedUntil { get; set; }
     /// <summary>JSON of which automatic emails go to members (welcome, receipts...); null means defaults.</summary>
     public string? MemberEmailSettingsJson { get; set; }
+    /// <summary>JSON of the recurring dues schedule (amount, weekly/monthly/yearly); null means none.</summary>
+    public string? DuesScheduleJson { get; set; }
     public virtual ICollection<Store> Stores { get; set; } = [];
 
     // ── AutShop (public online shop at shop.autvent.com/{ShopSlug}) ──

@@ -26,6 +26,9 @@ public interface IOrgEmailService
 
     Task DuesReminderAsync(Business business, OrgLedgerEntry entry, CancellationToken cancellationToken = default);
 
+    /// <summary>One reminder for all a member owes; <paramref name="reminding"/> are the entries due a reminder now.</summary>
+    Task DuesReminderAsync(Business business, IReadOnlyList<OrgLedgerEntry> reminding, CancellationToken cancellationToken = default);
+
     Task EventNoticeAsync(Business business, OrgEvent orgEvent, bool isReminder, CancellationToken cancellationToken = default);
 
     /// <summary>Tells everyone on the event's list about a change (time, meeting link).</summary>
@@ -36,7 +39,8 @@ public interface IOrgEmailService
     Task<int> AnnouncementAsync(Business business, OrgAnnouncement announcement, CancellationToken cancellationToken = default);
 
     /// <summary>Receipt to someone who gave through a donation link. They needn't be on the people list.</summary>
-    Task DonationReceiptAsync(Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle, CancellationToken cancellationToken = default, string kind = "donation");
+    /// <param name="amountPaid">When one payment covered several entries: the whole amount, paid now.</param>
+    Task DonationReceiptAsync(Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle, CancellationToken cancellationToken = default, string kind = "donation", decimal? amountPaid = null);
 
     /// <summary>Tells a person they've been added to a programme (or another group), with their role in it.</summary>
     Task ProgrammeAssignedAsync(Business business, OrgUnit unit, OrgPerson person, string? roleLabel, CancellationToken cancellationToken = default);
@@ -48,7 +52,8 @@ public sealed class OrgEmailService(
     IUnitOfWork unitOfWork,
     IOrgEmailQueue queue,
     IOptions<EmailOptions> emailOptions,
-    IOptions<AppOptions> appOptions) : IOrgEmailService
+    IOptions<AppOptions> appOptions,
+    IConfiguration configuration) : IOrgEmailService
 {
     private const string SystemActor = "system";
     private static readonly CultureInfo Ng = CultureInfo.GetCultureInfo("en-NG");
@@ -103,7 +108,7 @@ public sealed class OrgEmailService(
 
     public async Task DonationReceiptAsync(
         Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle,
-        CancellationToken cancellationToken = default, string kind = "donation")
+        CancellationToken cancellationToken = default, string kind = "donation", decimal? amountPaid = null)
     {
         if (string.IsNullOrWhiteSpace(donorEmail)) return;
         if (await AlreadySentAsync(business.Id, "payment-receipt", entry.Id, cancellationToken)) return;
@@ -121,32 +126,129 @@ public sealed class OrgEmailService(
             {
                 ["paymentLabel"] = Encode($"{char.ToUpperInvariant(kind[0])}{kind[1..]}: {linkTitle}"),
                 ["paymentLabelLower"] = Encode(kind),
-                ["amount"] = Encode(FormatMoney(entry.Amount, entry.Currency)),
-                ["paidOn"] = Encode(FormatDate(entry.OccurredAtUtc)),
+                ["amount"] = Encode(FormatMoney(amountPaid ?? entry.Amount, entry.Currency)),
+                ["paidOn"] = Encode(FormatDate(amountPaid is null ? entry.OccurredAtUtc : DateTime.UtcNow)),
                 ["reference"] = Encode(string.IsNullOrWhiteSpace(entry.Reference) ? "-" : entry.Reference!)
             },
             cancellationToken);
     }
 
-    public async Task DuesReminderAsync(Business business, OrgLedgerEntry entry, CancellationToken cancellationToken = default)
+    public Task DuesReminderAsync(Business business, OrgLedgerEntry entry, CancellationToken cancellationToken = default) =>
+        DuesReminderAsync(business, [entry], cancellationToken);
+
+    /// <summary>
+    /// One reminder for everything a member owes of one kind (dues or contributions): the total, each
+    /// period, and their own pay link. <paramref name="reminding"/> are the entries whose turn it is;
+    /// each is logged, so every entry still gets at most its own number of reminders.
+    /// </summary>
+    public async Task DuesReminderAsync(Business business, IReadOnlyList<OrgLedgerEntry> reminding, CancellationToken cancellationToken = default)
     {
         if (!IsOrgWorkspace(business) || !OrgEmailSettings.Parse(business.MemberEmailSettingsJson).DuesReminders) return;
-        if (entry.Status != OrgLedgerEntryStatus.Pending || !IsDuesLike(entry.EntryType) || entry.PersonId is null) return;
+        var first = reminding.FirstOrDefault(e => e.Status == OrgLedgerEntryStatus.Pending && IsDuesLike(e.EntryType) && e.PersonId is not null);
+        if (first is null) return;
 
-        var person = await FindPersonAsync(entry.PersonId.Value, cancellationToken);
+        var person = await FindPersonAsync(first.PersonId!.Value, cancellationToken);
         if (person is null || !HasEmail(person)) return;
 
-        var label = PaymentLabel(business, entry.EntryType);
-        await SendAsync(business, person, "dues-reminder", entry.Id, Templates.OrgDuesReminder,
+        var owed = await unitOfWork.Query<OrgLedgerEntry>()
+            .Where(e => e.BusinessId == business.Id && !e.IsDeleted && e.Status == OrgLedgerEntryStatus.Pending
+                        && e.PersonId == person.Id && e.EntryType == first.EntryType && e.Currency == first.Currency)
+            .OrderBy(e => e.OccurredAtUtc).ThenBy(e => e.Id)
+            .ToListAsync(cancellationToken);
+        if (owed.Count == 0) return;
+
+        var label = PaymentLabel(business, first.EntryType);
+        var total = FormatMoney(DuesOwed.Total(owed), first.Currency);
+        var payLink = await MemberPayLinkAsync(business, first, person.Id, cancellationToken);
+        var bankNote = await PaymentNoteAsync(business, cancellationToken);
+
+        // The template renders paymentNote unescaped: what's owed, a pay button, then the bank transfer option.
+        var breakdown = owed.Count == 1
+            ? string.Empty
+            : $"That's {owed.Count} periods: " +
+              Encode(string.Join(", ", owed.Select(e => $"{DuesOwed.Label(e)} ({FormatMoney(e.Amount, e.Currency)})"))) +
+              ".<br /><br />";
+        var partNote = owed.Count == 1
+            ? string.Empty
+            : Encode($"Can't pay it all now? You can pay part of it, from {FormatMoney(DuesOwed.Minimum(owed), first.Currency)}: " +
+                     "it clears your oldest dues first. ");
+        var paymentNote = breakdown + (payLink is null
+            ? Encode(bankNote)
+            : $"<a href=\"{Encode(payLink)}\" style=\"display:inline-block;background:#1f5eff;color:#ffffff;" +
+              "text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px\">" +
+              $"Pay {Encode(total)} online</a><br /><br />" +
+              partNote +
+              Encode("The secure Paystack page marks your dues paid as soon as it goes through. ") +
+              Encode(bankNote.StartsWith("You can pay by bank transfer", StringComparison.Ordinal)
+                  ? bankNote.Replace("You can pay by bank transfer", "If you'd rather pay by bank transfer, send it", StringComparison.Ordinal)
+                    + " and let us know, so we can mark it paid."
+                  : "Any questions? Just reply to this email."));
+
+        // Log every entry whose turn it was; SendAsync logs the first and saves.
+        var turns = reminding.Where(e => e.Id != first.Id && owed.Any(o => o.Id == e.Id)).ToList();
+        foreach (var other in turns)
+        {
+            await LogAsync(business.Id, "dues-reminder", other.Id, person.Id, person.Email!.Trim(), cancellationToken);
+        }
+
+        await SendAsync(business, person, "dues-reminder", first.Id, Templates.OrgDuesReminder,
             $"Reminder: your {label.ToLowerInvariant()} to {business.BusinessName}",
             new Dictionary<string, object>
             {
                 ["duesLabelLower"] = Encode(label.ToLowerInvariant()),
-                ["amount"] = Encode(FormatMoney(entry.Amount, entry.Currency)),
-                ["dueSince"] = Encode(FormatDate(entry.OccurredAtUtc)),
-                ["paymentNote"] = Encode(await PaymentNoteAsync(business, cancellationToken))
+                ["amount"] = Encode(total),
+                ["dueSince"] = Encode(FormatDate(owed[0].OccurredAtUtc)),
+                ["paymentNote"] = paymentNote,
+                ["payLink"] = Encode(payLink ?? "")
             },
             cancellationToken);
+    }
+
+    /// <summary>
+    /// This member's own link to pay this entry online: the organization's dues (or contributions)
+    /// payment page, with a signed token that ties the payment to the entry. When the organization
+    /// has no open link of that kind yet, one is made for it. Null when links can't be built here.
+    /// </summary>
+    private async Task<string?> MemberPayLinkAsync(Business business, OrgLedgerEntry entry, long personId, CancellationToken cancellationToken)
+    {
+        var frontend = (appOptions.Value.FrontendBaseUrl ?? "").TrimEnd('/');
+        var key = configuration["Jwt:Key"];
+        if (frontend.Length == 0 || string.IsNullOrWhiteSpace(key)) return null;
+        if (entry.EntryType is not (OrgLedgerEntryType.Dues or OrgLedgerEntryType.Contribution)) return null;
+
+        var now = DateTime.UtcNow;
+        var links = await unitOfWork.Query<OrgDonationLink>()
+            .Where(l => l.BusinessId == business.Id && !l.IsDeleted && l.IsActive && l.EntryType == entry.EntryType
+                        && (l.ExpiresAtUtc == null || l.ExpiresAtUtc > now))
+            .OrderBy(l => l.UnitId == null ? 0 : 1)
+            .ThenBy(l => l.FixedAmount == null || l.FixedAmount == entry.Amount ? 0 : 1)
+            .ThenByDescending(l => l.Id)
+            .Select(l => new { l.Token, l.UnitId })
+            .ToListAsync(cancellationToken);
+        var token = links.FirstOrDefault(l => l.UnitId == null)?.Token ?? links.FirstOrDefault()?.Token;
+
+        if (token is null)
+        {
+            var isDues = entry.EntryType == OrgLedgerEntryType.Dues;
+            token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+            await unitOfWork.CreateAsync(new OrgDonationLink
+            {
+                BusinessId = business.Id,
+                CreatedByUserId = business.UserId,
+                Token = token,
+                Title = isDues ? "Membership dues" : "Contributions",
+                Description = isDues
+                    ? $"Pay your dues to {business.BusinessName}."
+                    : $"Pay your contribution to {business.BusinessName}.",
+                EntryType = entry.EntryType,
+                Currency = entry.Currency,
+                IsActive = true,
+                CreatedBy = SystemActor,
+                DateCreated = now
+            }, cancellationToken);
+        }
+
+        return $"{frontend}/donate/{Uri.EscapeDataString(token)}?due={Uri.EscapeDataString(DuesPayToken.Create(personId, key))}";
     }
 
     public async Task EventNoticeAsync(Business business, OrgEvent orgEvent, bool isReminder, CancellationToken cancellationToken = default)

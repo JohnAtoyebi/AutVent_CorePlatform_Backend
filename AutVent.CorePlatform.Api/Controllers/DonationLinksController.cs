@@ -67,9 +67,9 @@ public sealed class DonateController(IDonationLinkService donationLinks) : Contr
 {
     [HttpGet("{token}")]
     [ProducesResponseType(typeof(ApiResponse<PublicDonationLinkResponse>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> Get(string token, CancellationToken cancellationToken)
+    public async Task<IActionResult> Get(string token, [FromQuery] string? due, CancellationToken cancellationToken)
     {
-        var response = await donationLinks.GetPublicAsync(token, cancellationToken);
+        var response = await donationLinks.GetPublicAsync(token, due, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

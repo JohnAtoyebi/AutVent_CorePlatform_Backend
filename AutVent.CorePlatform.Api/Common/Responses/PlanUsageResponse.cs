@@ -11,4 +11,6 @@ public sealed class PlanUsageResponse
     public int People { get; init; }
     public int? MaxVirtualAccounts { get; init; }
     public int VirtualAccounts { get; init; }
+    public int? MaxRecurringDues { get; init; }
+    public int RecurringDues { get; init; }
 }

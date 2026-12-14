@@ -15,4 +15,6 @@ public class SubscriptionPlanDefinition : BaseEntity
     public int? MaxPeople { get; set; }
     /// <summary>Cap on Paystack virtual accounts (giving, dues, donations, contributions). Null = unlimited.</summary>
     public int? MaxVirtualAccounts { get; set; }
+    /// <summary>Cap on switched-on recurring dues schedules per workspace. Null = unlimited.</summary>
+    public int? MaxRecurringDues { get; set; }
 }

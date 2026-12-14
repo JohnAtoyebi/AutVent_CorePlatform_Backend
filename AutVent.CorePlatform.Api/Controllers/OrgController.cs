@@ -278,6 +278,38 @@ public sealed class OrgController(IOrgService orgService) : ApiControllerBase
         return StatusCode(response.StatusCode, response);
     }
 
+    [HttpGet("dues-schedules")]
+    [ProducesResponseType(typeof(ApiResponse<OrgDuesSchedulesResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetDuesSchedules(CancellationToken cancellationToken)
+    {
+        var response = await orgService.GetDuesSchedulesAsync(CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("dues-schedules")]
+    [ProducesResponseType(typeof(ApiResponse<OrgDuesSchedulesResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AddDuesSchedule([FromBody] OrgDuesSchedule request, CancellationToken cancellationToken)
+    {
+        var response = await orgService.SaveDuesScheduleAsync(CurrentUserId, null, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPut("dues-schedules/{id}")]
+    [ProducesResponseType(typeof(ApiResponse<OrgDuesSchedulesResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateDuesSchedule(string id, [FromBody] OrgDuesSchedule request, CancellationToken cancellationToken)
+    {
+        var response = await orgService.SaveDuesScheduleAsync(CurrentUserId, id, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpDelete("dues-schedules/{id}")]
+    [ProducesResponseType(typeof(ApiResponse<OrgDuesSchedulesResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> DeleteDuesSchedule(string id, CancellationToken cancellationToken)
+    {
+        var response = await orgService.DeleteDuesScheduleAsync(CurrentUserId, id, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpGet("metrics")]
     [ProducesResponseType(typeof(ApiResponse<OrgMetricsResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Metrics(CancellationToken cancellationToken)
