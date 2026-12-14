@@ -65,6 +65,13 @@ public sealed class OrgDuesSchedule
     /// </summary>
     public DateTime? StartedOnUtc { get; set; }
 
+    /// <summary>
+    /// Set by the scheduler while this schedule is switched on but over the plan's limit (after a
+    /// downgrade), so it isn't billing. When it runs again it starts from that moment: periods that
+    /// fell due while it was stopped are never billed.
+    /// </summary>
+    public bool StoppedByPlan { get; set; }
+
     /// <summary>All of an organization's schedules, in the order they were added.</summary>
     public static List<OrgDuesSchedule> ParseAll(string? json)
     {
@@ -94,6 +101,13 @@ public sealed class OrgDuesSchedule
 
     public static string? ToJson(IReadOnlyList<OrgDuesSchedule> schedules) =>
         schedules.Count == 0 ? null : JsonSerializer.Serialize(schedules, Json);
+
+    /// <summary>
+    /// The schedules that actually run: switched on, in the order they were added, up to the plan's
+    /// limit (null = all). After a downgrade the newest ones stop until the owner pauses others or upgrades.
+    /// </summary>
+    public static HashSet<string> RunningIds(IEnumerable<OrgDuesSchedule> schedules, int? maxEnabled) =>
+        schedules.Where(s => s.Enabled).Take(maxEnabled ?? int.MaxValue).Select(s => s.Id).ToHashSet();
 
     /// <summary>A new schedule id, not already used by <paramref name="existing"/>.</summary>
     public static string NewId(IEnumerable<OrgDuesSchedule> existing)
@@ -223,7 +237,8 @@ public sealed record OrgDuesScheduleResponse(
     int DayOfWeek,
     int DayOfMonth,
     int Month,
-    DateTime? NextDueUtc);
+    DateTime? NextDueUtc,
+    bool OverPlanLimit);
 
 /// <summary>
 /// An organization's dues schedules, how many active members they apply to, and how many its plan
