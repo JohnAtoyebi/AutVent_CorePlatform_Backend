@@ -31,6 +31,13 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var bySubject = await unitOfWork.Query<EduQuestion>().Where(x => !x.IsDeleted && x.CourseId == null && x.Status == EduQuestionStatus.Approved)
             .GroupBy(x => x.SubjectId).Select(g => new { subjectId = g.Key, n = g.Count() }).ToListAsync(ct);
         var subjectNames = await unitOfWork.Query<EduSubject>().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        // Free trials (see UsersAsync): for students without a paid plan, running or ended.
+        var trialOn = config.FreeTrialDays > 0 && config.PaidPlansEnabled;
+        var trialCutoff = now.AddDays(-config.FreeTrialDays);
+        var trialSwitchedOnBeforeCutoff = config.FreeTrialStartedAt is null || config.FreeTrialStartedAt <= trialCutoff;
+        var noPaidPlan = profiles.Where(x => x.IsStudent && (x.PlanCode == null || x.PlanExpiresAtUtc == null));
+        var trialsEnded = trialOn && trialSwitchedOnBeforeCutoff ? await noPaidPlan.CountAsync(x => x.DateCreated <= trialCutoff, ct) : 0;
+        var onTrial = trialOn ? await noPaidPlan.CountAsync(ct) - trialsEnded : 0;
         return Ok(new
         {
             config,
@@ -40,6 +47,8 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                 parents = await profiles.CountAsync(x => x.IsParent, ct),
                 suspended = await profiles.CountAsync(x => x.IsSuspended, ct),
                 paidStudents = await profiles.CountAsync(x => x.PlanCode != null && x.PlanExpiresAtUtc > now, ct),
+                expiredPlans = await profiles.CountAsync(x => x.PlanCode != null && x.PlanExpiresAtUtc != null && x.PlanExpiresAtUtc <= now, ct),
+                onTrial, trialsEnded,
                 tutors = new
                 {
                     applied = tutors.GetValueOrDefault(EduTutorStatus.Applied), approved = tutors.GetValueOrDefault(EduTutorStatus.Approved),
@@ -399,7 +408,10 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
 
     public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, CancellationToken ct) => await UsersAsync(search, country, 1, 0, ct);
 
-    /// <param name="plan">active (plan running), expired (had a plan that ran out), none (no plan); anything else shows everyone.</param>
+    /// <param name="plan">
+    /// active (paid plan running), trial (no paid plan, free trial still running), expired (a paid plan that ran out, or a
+    /// free trial that ended), none (no paid plan); anything else shows everyone.
+    /// </param>
     public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, int page, int pageSize, CancellationToken ct, string? plan = null)
     {
         (page, pageSize) = Paging(page, pageSize);
@@ -409,6 +421,13 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         if (EduService.CountryCode(country) is { } cc) profiles = profiles.Where(x => x.Country == cc);
         var q = profiles
             .Join(unitOfWork.Query<User>(), p => p.UserId, u => u.Id, (p, u) => new { p, u.EmailAddress, u.FullName, u.PhoneNumber });
+
+        // The free trial (EduService.FreeTrialEndsAt): runs FreeTrialDays from joining, or from when it was switched on
+        // if later, and only while paid plans are on. It has ended for anyone whose start is on or before the cutoff.
+        var config = await edu.GetConfigAsync(ct);
+        var trialOn = config.FreeTrialDays > 0 && config.PaidPlansEnabled;
+        var trialCutoff = now.AddDays(-config.FreeTrialDays);
+        var trialSwitchedOnBeforeCutoff = config.FreeTrialStartedAt is null || config.FreeTrialStartedAt <= trialCutoff;
         if (!string.IsNullOrWhiteSpace(search))
         {
             var s = search.Trim().ToLower();
@@ -419,7 +438,17 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         switch (plan?.Trim().ToLowerInvariant())
         {
             case "active": q = q.Where(x => x.p.PlanCode != null && x.p.PlanExpiresAtUtc > now); break;
-            case "expired": q = q.Where(x => x.p.PlanCode != null && x.p.PlanExpiresAtUtc != null && x.p.PlanExpiresAtUtc <= now); break;
+            case "expired":
+                q = q.Where(x => (x.p.PlanCode != null && x.p.PlanExpiresAtUtc != null && x.p.PlanExpiresAtUtc <= now)
+                    || (trialOn && (x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null)
+                        && trialSwitchedOnBeforeCutoff && x.p.DateCreated <= trialCutoff));
+                break;
+            case "trial":
+                q = trialOn
+                    ? q.Where(x => (x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null)
+                        && !(trialSwitchedOnBeforeCutoff && x.p.DateCreated <= trialCutoff))
+                    : q.Where(x => false);
+                break;
             case "none": q = q.Where(x => x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null); break;
         }
         var total = await q.CountAsync(ct);
@@ -440,6 +469,8 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             users = rows.Select(x =>
             {
                 sittings.TryGetValue(x.p.UserId, out var st);
+                // Only for someone with no paid plan, running or run out: their access is the free trial's.
+                var trialEnds = trialOn && (x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null) ? EduService.FreeTrialEndsAt(config, x.p) : null;
                 return new
                 {
                     x.p.UserId, name = x.FullName, email = x.EmailAddress,
@@ -447,6 +478,8 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                     plan = x.p.PlanCode != null && x.p.PlanExpiresAtUtc > now ? x.p.PlanCode : null, x.p.PlanExpiresAtUtc,
                     // The plan that ran out (its end date is planExpiresAtUtc); null if the plan is running or there never was one.
                     expiredPlan = x.p.PlanCode != null && x.p.PlanExpiresAtUtc <= now ? x.p.PlanCode : null,
+                    // The free trial, for someone without a paid plan: when it ends or ended. Null when there's no trial.
+                    trialEndsAtUtc = trialEnds, trialEnded = trialEnds <= now,
                     x.p.IsSuspended, x.p.SuspendedReason, joined = x.p.DateCreated,
                     sittings = st?.n ?? 0, percent = st is null || st.total == 0 ? 0 : (int)Math.Round(100.0 * st.score / st.total), lastActive = st?.last,
                     children = children[x.p.UserId].ToList(),
