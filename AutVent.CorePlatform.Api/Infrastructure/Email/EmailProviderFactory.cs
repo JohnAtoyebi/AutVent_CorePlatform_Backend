@@ -11,12 +11,16 @@ namespace AutVent.CorePlatform.Api.Infrastructure.Email;
 public sealed class EmailProviderFactory(
     IServiceProvider serviceProvider,
     IOptions<EmailOptions> options,
-    IEmailDeliveryRecorder recorder) : IEmailProvider
+    IEmailDeliveryRecorder recorder,
+    IEmailJobGate gate) : IEmailProvider
 {
     private readonly EmailOptions _options = options.Value;
 
     public async Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
     {
+        // An automatic email whose job an admin paused is kept for them to release or discard.
+        if (await gate.HoldIfPausedAsync(message, cancellationToken)) return;
+
         var provider = ResolveProvider();
         var outcome = await provider.DeliverAsync(message, cancellationToken);
         await recorder.RecordAsync(message, outcome);

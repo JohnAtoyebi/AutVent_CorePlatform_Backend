@@ -55,6 +55,8 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<OrgAnnouncement> OrgAnnouncements => Set<OrgAnnouncement>();
     public DbSet<OrgEmailLog> OrgEmailLogs => Set<OrgEmailLog>();
     public DbSet<EmailDelivery> EmailDeliveries => Set<EmailDelivery>();
+    public DbSet<EmailJobPause> EmailJobPauses => Set<EmailJobPause>();
+    public DbSet<HeldEmail> HeldEmails => Set<HeldEmail>();
     public DbSet<TrialCoupon> TrialCoupons => Set<TrialCoupon>();
     public DbSet<TrialCouponRedemption> TrialCouponRedemptions => Set<TrialCouponRedemption>();
     public DbSet<StaffInvite> StaffInvites => Set<StaffInvite>();
@@ -1038,6 +1040,27 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.RecipientPersonIds).HasMaxLength(4000);
             entity.HasIndex(x => new { x.BusinessId, x.PublishedAtUtc });
             entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<EmailJobPause>(entity =>
+        {
+            entity.Property(x => x.JobKey).HasMaxLength(60).IsRequired();
+            entity.Property(x => x.Reason).HasMaxLength(500);
+            entity.HasIndex(x => x.JobKey).IsUnique();
+        });
+
+        modelBuilder.Entity<HeldEmail>(entity =>
+        {
+            entity.Property(x => x.JobKey).HasMaxLength(60).IsRequired();
+            entity.Property(x => x.Kind).HasMaxLength(60).IsRequired();
+            entity.Property(x => x.ToEmail).HasMaxLength(256).IsRequired();
+            entity.Property(x => x.Subject).HasMaxLength(300).IsRequired();
+            entity.Property(x => x.TemplateAlias).HasMaxLength(100);
+            entity.Property(x => x.FromName).HasMaxLength(200);
+            entity.Property(x => x.ReplyTo).HasMaxLength(256);
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
+            entity.HasIndex(x => new { x.Status, x.HeldAtUtc });
+            entity.HasIndex(x => x.JobKey);
         });
 
         modelBuilder.Entity<OrgEmailLog>(entity =>

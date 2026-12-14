@@ -26,6 +26,12 @@ public static class DependencyInjection
         services.AddScoped<AutVent.CorePlatform.Api.Infrastructure.Payments.IPaystackClient, AutVent.CorePlatform.Api.Infrastructure.Payments.PaystackClient>();
         services.AddTransient<ResendEmailProvider>();
         services.AddScoped<IEmailProvider, EmailProviderFactory>();
+        services.AddSingleton<IEmailJobGate, EmailJobGate>();
+        services.AddMemoryCache();
+        services.AddHttpClient(nameof(EmailPreviewRenderer));
+        services.AddSingleton<EmailPreviewRenderer>();
+        services.AddSingleton<EmailDryRun>();
+        services.AddScoped<IEmailJobsService, EmailJobsService>();
         services.AddSingleton<IEmailDeliveryRecorder, EmailDeliveryRecorder>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddScoped<IOnboardingService, OnboardingService>();
