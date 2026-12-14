@@ -52,6 +52,31 @@ public sealed class PublicDonationLinkResponse
 
     /// <summary>Donation or Dues: the page says "Give" or "Pay dues".</summary>
     public OrgLedgerEntryType EntryType { get; init; }
+
+    /// <summary>Opened from a member's reminder: the dues being paid, and who they're for.</summary>
+    public PublicDueResponse? Due { get; init; }
+}
+
+public sealed class PublicDueResponse
+{
+    /// <summary>Everything they owe, oldest first.</summary>
+    public IReadOnlyList<PublicDueItem> Items { get; init; } = [];
+    public decimal Total { get; init; }
+
+    /// <summary>The least they may pay: their oldest period in full. Equal to Total when only one is owed.</summary>
+    public decimal Minimum { get; init; }
+    public string Currency { get; init; } = "NGN";
+    public string FullName { get; init; } = string.Empty;
+    public string? EmailAddress { get; init; }
+
+    /// <summary>Nothing owed any more: the page says so instead of taking a payment.</summary>
+    public bool Settled { get; init; }
+}
+
+public sealed class PublicDueItem
+{
+    public string Label { get; init; } = string.Empty;
+    public decimal Amount { get; init; }
 }
 
 public sealed class DonateResponse

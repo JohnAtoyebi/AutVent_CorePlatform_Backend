@@ -47,4 +47,8 @@ public sealed class DonateRequest
     public string? Message { get; init; }
 
     public bool Anonymous { get; init; }
+
+    /// <summary>From a dues reminder's pay link: pays that member's pending entry, at its amount.</summary>
+    [MaxLength(80)]
+    public string? Due { get; init; }
 }

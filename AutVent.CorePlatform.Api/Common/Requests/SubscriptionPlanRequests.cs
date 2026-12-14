@@ -36,5 +36,8 @@ public sealed class UpsertSubscriptionPlanRequest
     [Range(0, int.MaxValue)]
     public int? MaxVirtualAccounts { get; init; }
 
+    [Range(0, int.MaxValue)]
+    public int? MaxRecurringDues { get; init; }
+
     public bool IsActive { get; init; } = true;
 }

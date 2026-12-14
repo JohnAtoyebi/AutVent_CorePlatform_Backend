@@ -6,9 +6,9 @@ using Microsoft.EntityFrameworkCore;
 namespace AutVent.CorePlatform.Api.Services;
 
 /// <summary>What a workspace's plan allows. Null means unlimited.</summary>
-public sealed record PlanLimits(string Plan, string PlanName, int? MaxStaff, int? MaxPeople, int? MaxVirtualAccounts)
+public sealed record PlanLimits(string Plan, string PlanName, int? MaxStaff, int? MaxPeople, int? MaxVirtualAccounts, int? MaxRecurringDues)
 {
-    public static readonly PlanLimits Unlimited = new("", "", null, null, null);
+    public static readonly PlanLimits Unlimited = new("", "", null, null, null, null);
 
     /// <summary>After a paid plan ends, its limits hold this long so a late renewal doesn't cut anyone off.</summary>
     public static readonly TimeSpan GracePeriod = TimeSpan.FromDays(3);
@@ -38,6 +38,7 @@ public sealed record PlanLimits(string Plan, string PlanName, int? MaxStaff, int
                     x.SubscriptionPlan.MaxStaff,
                     x.SubscriptionPlan.MaxPeople,
                     x.SubscriptionPlan.MaxVirtualAccounts,
+                    x.SubscriptionPlan.MaxRecurringDues,
                 },
             })
             .FirstOrDefaultAsync(cancellationToken);
@@ -54,14 +55,14 @@ public sealed record PlanLimits(string Plan, string PlanName, int? MaxStaff, int
 
             if (!ended || string.Equals(plan.Plan, starterKey, StringComparison.OrdinalIgnoreCase))
             {
-                return new PlanLimits(plan.Plan, plan.Name, plan.MaxStaff, plan.MaxPeople, plan.MaxVirtualAccounts);
+                return new PlanLimits(plan.Plan, plan.Name, plan.MaxStaff, plan.MaxPeople, plan.MaxVirtualAccounts, plan.MaxRecurringDues);
             }
         }
 
         // No plan, or a paid one that has run out: Starter's limits.
         var starter = await unitOfWork.Query<SubscriptionPlanDefinition>()
             .Where(x => x.Plan == starterKey && !x.IsDeleted)
-            .Select(x => new PlanLimits(x.Plan, x.Name, x.MaxStaff, x.MaxPeople, x.MaxVirtualAccounts))
+            .Select(x => new PlanLimits(x.Plan, x.Name, x.MaxStaff, x.MaxPeople, x.MaxVirtualAccounts, x.MaxRecurringDues))
             .FirstOrDefaultAsync(cancellationToken);
         return starter ?? Unlimited;
     }
@@ -103,6 +104,9 @@ public sealed record PlanLimits(string Plan, string PlanName, int? MaxStaff, int
 
     public static string PeopleLimitMessage(int max) =>
         $"Your plan allows up to {max:N0} {(max == 1 ? "person" : "people")}. Upgrade your plan to add more.";
+
+    public static string RecurringDuesLimitMessage(int max) =>
+        $"Your plan allows {max:N0} recurring dues {(max == 1 ? "schedule" : "schedules")} switched on at a time. Upgrade your plan for more, or pause one first.";
 
     public static string VirtualAccountLimitMessage(int max) =>
         $"Your plan allows {max:N0} virtual {(max == 1 ? "account" : "accounts")}. Upgrade your plan to add more.";

@@ -21,7 +21,8 @@ public interface IDonationLinkService
     Task<ApiResponse<DonationLinkResponse>> SetActiveAsync(long userId, long id, bool active, CancellationToken cancellationToken = default);
     Task<ApiResponse<IReadOnlyCollection<DonationResponse>>> ListDonationsAsync(long userId, long id, CancellationToken cancellationToken = default);
 
-    Task<ApiResponse<PublicDonationLinkResponse>> GetPublicAsync(string token, CancellationToken cancellationToken = default);
+    /// <param name="due">The signed token from a member's dues reminder, if they came from one.</param>
+    Task<ApiResponse<PublicDonationLinkResponse>> GetPublicAsync(string token, string? due = null, CancellationToken cancellationToken = default);
     Task<ApiResponse<DonateResponse>> DonateAsync(string token, DonateRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>Checks Paystack and, once paid, records the donation. Safe to call repeatedly.</summary>
@@ -41,6 +42,7 @@ public sealed class DonationLinkService(
     IOrgEmailService orgEmails,
     IPaystackClient paystack,
     IOptions<AppOptions> appOptions,
+    IConfiguration configuration,
     ILogger<DonationLinkService> logger) : IDonationLinkService
 {
     private const string SystemActor = "system";
@@ -175,10 +177,26 @@ public sealed class DonationLinkService(
 
     // ── Public page ────────────────────────────────────────────────────────────
 
-    public async Task<ApiResponse<PublicDonationLinkResponse>> GetPublicAsync(string token, CancellationToken cancellationToken = default)
+    public async Task<ApiResponse<PublicDonationLinkResponse>> GetPublicAsync(string token, string? due = null, CancellationToken cancellationToken = default)
     {
         var link = await FindOpenAsync(token, cancellationToken);
         if (link is null) return LinkClosed<PublicDonationLinkResponse>();
+
+        PublicDueResponse? dueInfo = null;
+        if (!string.IsNullOrWhiteSpace(due) && await FindMemberDuesAsync(link, due, cancellationToken) is { } member)
+        {
+            var owed = member.Owed;
+            dueInfo = new PublicDueResponse
+            {
+                Items = owed.Select(e => new PublicDueItem { Label = DuesOwed.Label(e), Amount = e.Amount }).ToList(),
+                Total = DuesOwed.Total(owed),
+                Minimum = DuesOwed.Minimum(owed),
+                Currency = owed.FirstOrDefault()?.Currency ?? link.Currency,
+                FullName = member.Person.FullName,
+                EmailAddress = member.Person.Email,
+                Settled = owed.Count == 0
+            };
+        }
 
         var totals = link.GoalAmount is > 0
             ? (await TotalsAsync([link.Id], cancellationToken)).GetValueOrDefault(link.Id)
@@ -196,8 +214,101 @@ public sealed class DonationLinkService(
             DonationCount = link.GoalAmount is > 0 ? totals.Count : null,
             Currency = link.Currency,
             ExpiresAtUtc = link.ExpiresAtUtc,
-            EntryType = link.EntryType
+            EntryType = link.EntryType,
+            Due = dueInfo
         });
+    }
+
+    /// <summary>
+    /// The member a reminder's pay link names (signed by us, on this link's organization) and what they
+    /// owe of this link's kind (dues or contributions), oldest first. Null when the token isn't valid here.
+    /// </summary>
+    private async Task<(OrgPerson Person, List<OrgLedgerEntry> Owed)?> FindMemberDuesAsync(
+        OrgDonationLink link, string due, CancellationToken cancellationToken)
+    {
+        var key = configuration["Jwt:Key"];
+        if (key is null || DuesPayToken.Read(due, key) is not { } personId) return null;
+        if (link.EntryType is not (OrgLedgerEntryType.Dues or OrgLedgerEntryType.Contribution)) return null;
+
+        var person = await unitOfWork.Query<OrgPerson>()
+            .FirstOrDefaultAsync(p => p.Id == personId && p.BusinessId == link.BusinessId && !p.IsDeleted, cancellationToken);
+        if (person is null) return null;
+
+        var owed = await OwedAsync(link.BusinessId, person.Id, link.EntryType, cancellationToken);
+        return (person, owed);
+    }
+
+    private Task<List<OrgLedgerEntry>> OwedAsync(long businessId, long personId, OrgLedgerEntryType type, CancellationToken cancellationToken) =>
+        unitOfWork.Query<OrgLedgerEntry>()
+            .Where(e => e.BusinessId == businessId && !e.IsDeleted && e.Status == OrgLedgerEntryStatus.Pending
+                        && e.PersonId == personId && e.EntryType == type)
+            .OrderBy(e => e.OccurredAtUtc).ThenBy(e => e.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// A member's payment against what they owe: clears their oldest entries in full first. What's
+    /// left over that doesn't cover the next one is recorded as a part payment of it, and that
+    /// entry stays owed for the rest. Returns the first entry the payment recorded, and the periods it covered.
+    /// </summary>
+    private async Task<(OrgLedgerEntry? First, string? Covered, decimal Left)> SettleOldestFirstAsync(
+        long businessId, long personId, OrgLedgerEntryType type, string currency, decimal amount,
+        string reference, string paidWith, long? unitId, DateTime now, CancellationToken cancellationToken)
+    {
+        var owed = (await OwedAsync(businessId, personId, type, cancellationToken))
+            .Where(e => string.Equals(e.Currency, currency, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var left = amount;
+        OrgLedgerEntry? first = null;
+        var covered = new List<string>();
+        foreach (var due in owed)
+        {
+            if (left <= 0) break;
+            var label = DuesOwed.Label(due);
+            if (left >= due.Amount)
+            {
+                due.Status = OrgLedgerEntryStatus.Recorded;
+                // A schedule's period reference stays, so the scheduler never raises the period again.
+                if (!OrgDuesSchedule.IsScheduleReference(due.Reference)) due.Reference = reference;
+                due.UnitId ??= unitId;
+                due.Notes = string.IsNullOrWhiteSpace(due.Notes) ? $"Paid with {paidWith}" : $"{due.Notes} · Paid with {paidWith}";
+                due.DateUpdated = now;
+                due.UpdatedBy = SystemActor;
+                unitOfWork.Update(due);
+                left -= due.Amount;
+                first ??= due;
+                covered.Add(label);
+                continue;
+            }
+
+            // Part of this period: record what was paid against it, and leave the rest owed.
+            var part = new OrgLedgerEntry
+            {
+                BusinessId = businessId,
+                EntryType = type,
+                Amount = left,
+                Currency = due.Currency,
+                OccurredAtUtc = due.OccurredAtUtc,
+                PersonId = personId,
+                UnitId = due.UnitId ?? unitId,
+                Reference = OrgDuesSchedule.IsScheduleReference(due.Reference) ? due.Reference : reference,
+                Notes = $"{(DuesOwed.BaseNote(due) is { Length: > 0 } note ? note : label)} (part payment) · Paid with {paidWith}",
+                Status = OrgLedgerEntryStatus.Recorded,
+                IsActive = true,
+                CreatedBy = SystemActor,
+                DateCreated = now
+            };
+            await unitOfWork.CreateAsync(part, cancellationToken);
+            due.Amount -= left;
+            due.DateUpdated = now;
+            due.UpdatedBy = SystemActor;
+            unitOfWork.Update(due);
+            first ??= part;
+            covered.Add($"part of {label}");
+            left = 0;
+        }
+
+        return (first, covered.Count == 0 ? null : string.Join(", ", covered), left);
     }
 
     public async Task<ApiResponse<DonateResponse>> DonateAsync(string token, DonateRequest request, CancellationToken cancellationToken = default)
@@ -205,8 +316,39 @@ public sealed class DonationLinkService(
         var link = await FindOpenAsync(token, cancellationToken);
         if (link is null) return LinkClosed<DonateResponse>();
 
-        var amount = link.FixedAmount ?? request.Amount ?? 0m;
-        amount = Math.Round(amount, 2);
+        // From a member's reminder: pays what they owe (all of it, or from their oldest period up),
+        // whatever email they type.
+        OrgPerson? member = null;
+        List<OrgLedgerEntry>? owed = null;
+        if (!string.IsNullOrWhiteSpace(request.Due))
+        {
+            var found = await FindMemberDuesAsync(link, request.Due, cancellationToken);
+            if (found is null || found.Value.Owed.Count == 0)
+            {
+                return ApiResponse<DonateResponse>.Failed(StatusCodes.Status409Conflict,
+                    "There's nothing to pay: your dues are settled, or the link in your reminder no longer works.",
+                    [new ApiError("DueSettled", "There's nothing to pay: your dues are settled, or the link in your reminder no longer works.", null)]);
+            }
+            (member, owed) = found.Value;
+        }
+
+        decimal amount;
+        if (owed is not null)
+        {
+            var total = DuesOwed.Total(owed);
+            var minimum = DuesOwed.Minimum(owed);
+            // Owing one period, the amount is fixed; owing several, they choose from one period to all of it.
+            amount = owed.Count == 1 ? total : Math.Round(request.Amount ?? total, 2);
+            if (amount < minimum || amount > total)
+            {
+                return Invalid<DonateResponse>("Amount",
+                    $"Pay between {Money(minimum, owed[0].Currency)} (your oldest dues) and {Money(total, owed[0].Currency)} (everything you owe).");
+            }
+        }
+        else
+        {
+            amount = Math.Round(link.FixedAmount ?? request.Amount ?? 0m, 2);
+        }
         if (amount < MinimumAmount) return Invalid<DonateResponse>("Amount", $"The smallest gift we can take is {Money(MinimumAmount, link.Currency)}.");
         if (amount > MaximumAmount) return Invalid<DonateResponse>("Amount", "That's more than we can take in one payment. Please split it.");
 
@@ -232,9 +374,12 @@ public sealed class DonationLinkService(
             Message = string.IsNullOrWhiteSpace(request.Message) ? null : request.Message.Trim(),
             Anonymous = request.Anonymous,
             Amount = amount,
-            Currency = link.Currency,
+            Currency = owed?.FirstOrDefault()?.Currency ?? link.Currency,
             PaymentReference = ReferencePrefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(10)).ToLowerInvariant(),
             Status = OrgDonationStatus.AwaitingPayment,
+            // Set before payment only for a reminder's link: confirming then settles this member's dues,
+            // oldest first, even if they typed another email. (LedgerEntryId waits for payment: it locks entries.)
+            PersonId = member?.Id,
             IsActive = true,
             CreatedBy = SystemActor,
             DateCreated = now
@@ -327,8 +472,16 @@ public sealed class DonationLinkService(
             var now = DateTime.UtcNow;
             var amount = paidMinor / 100m;
 
-            // Link the gift to someone already on the people list, so it shows on their record.
-            var person = await unitOfWork.Query<OrgPerson>()
+            // Only a reminder's pay link names the member before payment.
+            var fromReminder = donation.PersonId is not null;
+
+            // Link the gift to someone already on the people list, so it shows on their record:
+            // the member a reminder's pay link named, otherwise whoever has the donor's email.
+            var person = donation.PersonId is { } namedId
+                ? await unitOfWork.Query<OrgPerson>()
+                    .FirstOrDefaultAsync(x => x.Id == namedId && x.BusinessId == business.Id && !x.IsDeleted, cancellationToken)
+                : null;
+            person ??= await unitOfWork.Query<OrgPerson>()
                 .Where(x => x.BusinessId == business.Id && !x.IsDeleted && x.Email != null && x.Email.ToLower() == donation.DonorEmail)
                 .OrderBy(x => x.Id)
                 .FirstOrDefaultAsync(cancellationToken);
@@ -352,9 +505,40 @@ public sealed class DonationLinkService(
                 ? $"{link.Title}: {donorLabel}"
                 : $"{link.Title}: {donorLabel}. \"{donation.Message}\"";
 
+            // From a reminder: clear what they owe, oldest first, splitting a period they part-pay.
+            OrgLedgerEntry? entry = null;
+            string? covered = null;
+            if (fromReminder && isMemberPayment && person is not null)
+            {
+                var settled = await SettleOldestFirstAsync(business.Id, person.Id, type, donation.Currency, amount,
+                    clean, notes, unitId, now, cancellationToken);
+                entry = settled.First;
+                covered = settled.Covered;
+                if (settled.Left > 0 && entry is not null)
+                {
+                    // They paid more than is owed now (the owner marked something paid meanwhile): keep the rest on record.
+                    await unitOfWork.CreateAsync(new OrgLedgerEntry
+                    {
+                        BusinessId = business.Id,
+                        EntryType = type,
+                        Amount = settled.Left,
+                        Currency = donation.Currency,
+                        OccurredAtUtc = now,
+                        PersonId = person.Id,
+                        UnitId = unitId,
+                        Reference = clean,
+                        Notes = $"{notes} (more than was owed)",
+                        Status = OrgLedgerEntryStatus.Recorded,
+                        IsActive = true,
+                        CreatedBy = SystemActor,
+                        DateCreated = now
+                    }, cancellationToken);
+                }
+            }
+
             // Dues or a contribution they already owe (recorded as pending, same amount): mark that
             // one paid instead of adding a second record.
-            var entry = isMemberPayment && person is not null
+            entry ??= isMemberPayment && person is not null
                 ? await unitOfWork.Query<OrgLedgerEntry>()
                     .Where(x => x.BusinessId == business.Id && !x.IsDeleted && x.PersonId == person.Id
                         && x.EntryType == type && x.Status == OrgLedgerEntryStatus.Pending
@@ -362,17 +546,17 @@ public sealed class DonationLinkService(
                     .OrderBy(x => x.OccurredAtUtc)
                     .FirstOrDefaultAsync(cancellationToken)
                 : null;
-            if (entry is not null)
+            if (covered is null && entry is not null)
             {
                 entry.Status = OrgLedgerEntryStatus.Recorded;
-                entry.Reference = clean;
+                if (!OrgDuesSchedule.IsScheduleReference(entry.Reference)) entry.Reference = clean;
                 entry.UnitId ??= unitId;
                 entry.Notes = string.IsNullOrWhiteSpace(entry.Notes) ? $"Paid with {notes}" : $"{entry.Notes} · Paid with {notes}";
                 entry.DateUpdated = now;
                 entry.UpdatedBy = SystemActor;
                 unitOfWork.Update(entry);
             }
-            else
+            else if (entry is null)
             {
                 entry = new OrgLedgerEntry
                 {
@@ -406,8 +590,9 @@ public sealed class DonationLinkService(
             unitOfWork.Update(donation);
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
-            await SafelyAsync(() => orgEmails.DonationReceiptAsync(business, entry, donation.DonorName, donation.DonorEmail, link.Title,
-                cancellationToken, kind));
+            await SafelyAsync(() => orgEmails.DonationReceiptAsync(business, entry, donation.DonorName, donation.DonorEmail,
+                covered is null ? link.Title : $"{link.Title} ({covered})",
+                cancellationToken, kind, covered is null ? null : amount, clean));
 
             var money = Money(amount, donation.Currency);
             var what = type switch

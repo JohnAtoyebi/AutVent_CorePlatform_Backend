@@ -13,5 +13,6 @@ public sealed class SubscriptionPlanResponse
     public int? MaxProducts { get; init; }
     public int? MaxPeople { get; init; }
     public int? MaxVirtualAccounts { get; init; }
+    public int? MaxRecurringDues { get; init; }
     public bool IsActive { get; init; }
 }
