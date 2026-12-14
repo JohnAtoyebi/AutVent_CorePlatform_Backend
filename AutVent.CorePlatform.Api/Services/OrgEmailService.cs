@@ -40,7 +40,8 @@ public interface IOrgEmailService
 
     /// <summary>Receipt to someone who gave through a donation link. They needn't be on the people list.</summary>
     /// <param name="amountPaid">When one payment covered several entries: the whole amount, paid now.</param>
-    Task DonationReceiptAsync(Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle, CancellationToken cancellationToken = default, string kind = "donation", decimal? amountPaid = null);
+    /// <param name="paymentReference">The payment's own reference, when the entry kept its dues period reference.</param>
+    Task DonationReceiptAsync(Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle, CancellationToken cancellationToken = default, string kind = "donation", decimal? amountPaid = null, string? paymentReference = null);
 
     /// <summary>Tells a person they've been added to a programme (or another group), with their role in it.</summary>
     Task ProgrammeAssignedAsync(Business business, OrgUnit unit, OrgPerson person, string? roleLabel, CancellationToken cancellationToken = default);
@@ -108,7 +109,7 @@ public sealed class OrgEmailService(
 
     public async Task DonationReceiptAsync(
         Business business, OrgLedgerEntry entry, string donorName, string donorEmail, string linkTitle,
-        CancellationToken cancellationToken = default, string kind = "donation", decimal? amountPaid = null)
+        CancellationToken cancellationToken = default, string kind = "donation", decimal? amountPaid = null, string? paymentReference = null)
     {
         if (string.IsNullOrWhiteSpace(donorEmail)) return;
         if (await AlreadySentAsync(business.Id, "payment-receipt", entry.Id, cancellationToken)) return;
@@ -128,7 +129,7 @@ public sealed class OrgEmailService(
                 ["paymentLabelLower"] = Encode(kind),
                 ["amount"] = Encode(FormatMoney(amountPaid ?? entry.Amount, entry.Currency)),
                 ["paidOn"] = Encode(FormatDate(amountPaid is null ? entry.OccurredAtUtc : DateTime.UtcNow)),
-                ["reference"] = Encode(string.IsNullOrWhiteSpace(entry.Reference) ? "-" : entry.Reference!)
+                ["reference"] = Encode(paymentReference ?? (string.IsNullOrWhiteSpace(entry.Reference) ? "-" : entry.Reference!))
             },
             cancellationToken);
     }
