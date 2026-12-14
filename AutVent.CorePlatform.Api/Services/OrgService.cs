@@ -1751,6 +1751,8 @@ public sealed class OrgService(
         // Dues only count from the day they're switched on (or re-timed), so nobody is billed for past periods.
         var now = DateTime.UtcNow;
         request.Id = previous?.Id ?? OrgDuesSchedule.NewId(schedules);
+        // Only the scheduler clears this, restarting from the moment the plan lets the schedule run again.
+        request.StoppedByPlan = request.Enabled && (previous?.StoppedByPlan ?? false);
         request.StartedOnUtc = request.Enabled && previous is { Enabled: true } && !request.TimingDiffersFrom(previous)
             ? previous.StartedOnUtc ?? OrgDuesSchedule.StartOfWatDayUtc(now)
             : request.Enabled ? OrgDuesSchedule.StartOfWatDayUtc(now) : null;
@@ -1805,11 +1807,13 @@ public sealed class OrgService(
                              && p.Status == OrgRecordStatus.Active && p.MembershipStatus != OrgMembershipStatus.Pending,
                 cancellationToken);
         var limits = await PlanLimits.ForBusinessAsync(unitOfWork, businessId, cancellationToken);
+        var running = OrgDuesSchedule.RunningIds(schedules, limits.MaxRecurringDues);
         var now = DateTime.UtcNow;
         return new OrgDuesSchedulesResponse(
             schedules.Select(s => new OrgDuesScheduleResponse(
                 s.Id, s.Name, s.Enabled, s.Amount, s.Currency, s.Frequency, s.DayOfWeek, s.DayOfMonth, s.Month,
-                s.Enabled ? s.NextDueUtc(now) : null)).ToList(),
+                running.Contains(s.Id) ? s.NextDueUtc(now) : null,
+                s.Enabled && !running.Contains(s.Id))).ToList(),
             activeMembers,
             limits.MaxRecurringDues,
             limits.PlanName);

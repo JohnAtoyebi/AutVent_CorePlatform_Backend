@@ -1,3 +1,6 @@
+using AutVent.CorePlatform.Api.Infrastructure;
+using AutVent.CorePlatform.Infrastructure.Persistence;
+
 namespace AutVent.CorePlatform.Api.Services.Edu;
 
 /// <summary>Every 15 minutes, sends any parents' weekly summaries that are due (Monday from 8am WAT).</summary>
@@ -16,8 +19,12 @@ public sealed class EduEmailScheduler(IServiceScopeFactory scopeFactory, ILogger
             {
                 using var scope = scopeFactory.CreateScope();
                 var edu = scope.ServiceProvider.GetRequiredService<EduService>();
-                // Batches of 200; keep going while a batch was full of sends.
-                while (await edu.SendWeeklySummariesAsync(DateTime.UtcNow, stoppingToken) >= 200) { }
+                var context = scope.ServiceProvider.GetRequiredService<CorePlatformDbContext>();
+                // One instance at a time; batches of 200, going on while a batch was full of sends.
+                await SchedulerLock.TryRunAsync(context, SchedulerLock.EduEmails, async () =>
+                {
+                    while (await edu.SendWeeklySummariesAsync(DateTime.UtcNow, stoppingToken) >= 200) { }
+                }, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
