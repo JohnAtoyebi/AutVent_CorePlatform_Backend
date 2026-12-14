@@ -21,6 +21,11 @@ public sealed class EmailMessage
     /// <summary>The workspace it is sent for, when there is one. Never sent to the provider.</summary>
     public long? BusinessId { get; init; }
 
+    /// <summary>
+    /// Sends even while its job is paused: set only when an admin releases a held email. Never sent to the provider.
+    /// </summary>
+    public bool SkipPauseCheck { get; init; }
+
     /// <summary>Sent instead when this one can't be, e.g. its template isn't published. For emails someone is stuck without, like codes.</summary>
     public EmailMessage? Fallback { get; init; }
 }

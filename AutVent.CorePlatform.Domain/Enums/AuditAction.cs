@@ -57,5 +57,10 @@ public enum AuditAction
     WithdrawalRejected = 52,
     WithdrawalSettingsChanged = 53,
     PayoutCancelled = 54,
+    EmailJobPaused = 55,
+    EmailJobResumed = 56,
+    HeldEmailsReleased = 57,
+    HeldEmailsDiscarded = 58,
+    ScheduledEmailCancelled = 59,
 }
 

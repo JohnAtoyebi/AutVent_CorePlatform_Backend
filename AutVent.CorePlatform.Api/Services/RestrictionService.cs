@@ -286,6 +286,16 @@ public sealed class RestrictionService(
             suspended ? "workspace-suspended" : "workspace-locked", business.Id, cancellationToken);
     }
 
+    /// <summary>The "your workspace is back to normal" email to the owner.</summary>
+    public static EmailMessage LiftedNotice(
+        string toEmail, string fullName, Business business, string? loginUrl, IOptions<EmailOptions> emailOptions) =>
+        EmailTemplates.AutVentNotice(
+            toEmail, fullName,
+            $"{business.BusinessName} is back to normal",
+            "Your workspace is back to normal",
+            [$"AutVent lifted the restriction on {business.BusinessName}. You and your team can use it as before."],
+            "Open AutVent", loginUrl, "workspace-restriction-lifted", business.Id, emailOptions);
+
     public async Task NotifyWorkspaceLiftedAsync(Business business, CancellationToken cancellationToken = default)
     {
         var owner = await unitOfWork.Query<User>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == business.UserId, cancellationToken);
@@ -293,11 +303,18 @@ public sealed class RestrictionService(
 
         await NotifyAsync(owner.Id, business.Id, "Your workspace is back to normal",
             $"AutVent lifted the restriction on {business.BusinessName}.", "/dashboard", cancellationToken);
-        await EmailAsync(owner.EmailAddress, owner.FullName,
-            $"{business.BusinessName} is back to normal",
-            "Your workspace is back to normal",
-            [$"AutVent lifted the restriction on {business.BusinessName}. You and your team can use it as before."],
-            "workspace-restriction-lifted", business.Id, cancellationToken);
+        if (string.IsNullOrWhiteSpace(owner.EmailAddress)) return;
+        try
+        {
+            await emailProvider.SendAsync(
+                LiftedNotice(owner.EmailAddress.Trim(), owner.FullName, business, appOptions.Value.AutVentLoginUrl, emailOptions),
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not send {Kind} email for business {BusinessId}", "workspace-restriction-lifted", business.Id);
+            if (emailOptions.Value.FailOnError) throw;
+        }
     }
 
     public async Task<int> LiftExpiredAsync(CancellationToken cancellationToken = default)
