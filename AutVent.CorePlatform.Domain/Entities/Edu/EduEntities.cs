@@ -123,9 +123,54 @@ public class EduProfile : BaseEntity
     public bool EmailChildResults { get; set; } = true;
     /// <summary>Parents: a summary of each child's week, on Mondays.</summary>
     public bool EmailWeeklySummary { get; set; } = true;
+    /// <summary>News and invitations AutVent sends to everyone on Edu (seminars, classes): see EduBroadcast.</summary>
+    public bool EmailNews { get; set; } = true;
     /// <summary>Secret in each email's "stop these emails" link, so it works without signing in.</summary>
     public string? EmailToken { get; set; }
     public DateTime? WeeklySummarySentAtUtc { get; set; }
+}
+
+public static class EduBroadcastStatus
+{
+    /// <summary>Waiting for its send time.</summary>
+    public const string Scheduled = "Scheduled";
+    /// <summary>Being handed to the email queue right now.</summary>
+    public const string Sending = "Sending";
+    public const string Sent = "Sent";
+    public const string Cancelled = "Cancelled";
+}
+
+/// <summary>
+/// An email AutVent's admin sends to people on Edu, e.g. an invitation to a seminar or a class.
+/// Goes to the audience chosen, minus anyone suspended or who turned off news and invitations.
+/// </summary>
+public class EduBroadcast : BaseEntity
+{
+    public string Subject { get; set; } = string.Empty;
+    /// <summary>Small line above the heading, e.g. "Free seminar".</summary>
+    public string Eyebrow { get; set; } = string.Empty;
+    public string Heading { get; set; } = string.Empty;
+    /// <summary>Plain text; blank lines start new paragraphs.</summary>
+    public string Message { get; set; } = string.Empty;
+    /// <summary>When the seminar or class happens, if it's for one.</summary>
+    public DateTime? EventAtUtc { get; set; }
+    /// <summary>Where: a venue, or "Online".</summary>
+    public string? Location { get; set; }
+    public string? ButtonLabel { get; set; }
+    public string? ButtonLink { get; set; }
+
+    /// <summary>everyone, students, parents or tutors.</summary>
+    public string Audience { get; set; } = "everyone";
+    /// <summary>ISO country code, or null for every country.</summary>
+    public string? Country { get; set; }
+    /// <summary>Students only: paid (on a paid plan), free (not on one), or null for both.</summary>
+    public string? Plan { get; set; }
+
+    public string Status { get; set; } = EduBroadcastStatus.Scheduled;
+    public DateTime SendAtUtc { get; set; }
+    public DateTime? SentAtUtc { get; set; }
+    public int Recipients { get; set; }
+    public string CreatedByName { get; set; } = string.Empty;
 }
 
 public static class EduTutorStatus

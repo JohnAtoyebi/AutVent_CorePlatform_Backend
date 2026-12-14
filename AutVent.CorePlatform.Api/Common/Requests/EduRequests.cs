@@ -242,6 +242,8 @@ public sealed class SaveEduEmailSettingsRequest
     public bool? Results { get; init; }
     public bool? ChildResults { get; init; }
     public bool? WeeklySummary { get; init; }
+    /// <summary>News and invitations from AutVent (broadcasts).</summary>
+    public bool? News { get; init; }
 }
 
 /// <summary>From the link in an email: no sign-in, the token says whose emails.</summary>
@@ -251,4 +253,21 @@ public sealed class SetEduEmailByTokenRequest
     /// <summary>results, child or weekly.</summary>
     public string? Kind { get; init; }
     public bool? On { get; init; }
+}
+
+/// <summary>An Edu broadcast from AutVent's admin (see EduBroadcast). SendAtUtc null or past means now.</summary>
+public sealed class EduBroadcastRequest
+{
+    public string? Subject { get; init; }
+    public string? Eyebrow { get; init; }
+    public string? Heading { get; init; }
+    public string? Message { get; init; }
+    public DateTime? EventAtUtc { get; init; }
+    public string? Location { get; init; }
+    public string? ButtonLabel { get; init; }
+    public string? ButtonLink { get; init; }
+    public string? Audience { get; init; }
+    public string? Country { get; init; }
+    public string? Plan { get; init; }
+    public DateTime? SendAtUtc { get; init; }
 }
