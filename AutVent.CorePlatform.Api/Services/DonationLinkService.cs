@@ -592,7 +592,7 @@ public sealed class DonationLinkService(
 
             await SafelyAsync(() => orgEmails.DonationReceiptAsync(business, entry, donation.DonorName, donation.DonorEmail,
                 covered is null ? link.Title : $"{link.Title} ({covered})",
-                cancellationToken, kind, covered is null ? null : amount));
+                cancellationToken, kind, covered is null ? null : amount, clean));
 
             var money = Money(amount, donation.Currency);
             var what = type switch
