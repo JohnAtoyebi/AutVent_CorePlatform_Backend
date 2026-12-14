@@ -1702,6 +1702,119 @@ public sealed class OrgService(
         return ApiResponse<OrgEmailSettings>.Ok(request, "Email settings saved");
     }
 
+    public async Task<ApiResponse<OrgDuesSchedulesResponse>> GetDuesSchedulesAsync(long userId, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgDuesSchedulesResponse>(userId, OrgPermissionNames.View, cancellationToken);
+        if (accessError is not null) return accessError;
+        return ApiResponse<OrgDuesSchedulesResponse>.Ok(
+            await MapDuesSchedulesAsync(business.Id, OrgDuesSchedule.ParseAll(business.DuesScheduleJson), cancellationToken));
+    }
+
+    public async Task<ApiResponse<OrgDuesSchedulesResponse>> SaveDuesScheduleAsync(
+        long userId, string? id, OrgDuesSchedule request, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgDuesSchedulesResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var error = request.Normalize();
+        if (error is not null) return InvalidDuesSchedule(error);
+
+        var schedules = OrgDuesSchedule.ParseAll(business.DuesScheduleJson);
+        var previous = id is null ? null : schedules.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (id is not null && previous is null)
+        {
+            return ApiResponse<OrgDuesSchedulesResponse>.Failed(StatusCodes.Status404NotFound, "That dues schedule no longer exists.",
+                [new ApiError("DuesScheduleNotFound", "That dues schedule no longer exists.", null)]);
+        }
+        if (previous is null && schedules.Count >= OrgDuesSchedule.MaxSchedules)
+        {
+            return InvalidDuesSchedule($"You can have up to {OrgDuesSchedule.MaxSchedules} recurring dues.");
+        }
+        // The plan caps how many run at once; paused ones don't count, and one already on can always be changed.
+        if (request.Enabled && previous is not { Enabled: true })
+        {
+            var max = (await PlanLimits.ForBusinessAsync(unitOfWork, business.Id, cancellationToken)).MaxRecurringDues;
+            if (max is not null && schedules.Count(s => s.Enabled && s != previous) >= max)
+            {
+                var message = PlanLimits.RecurringDuesLimitMessage(max.Value);
+                return ApiResponse<OrgDuesSchedulesResponse>.Failed(StatusCodes.Status403Forbidden, message,
+                    [new ApiError("RecurringDuesLimitExceeded", message, null)]);
+            }
+        }
+
+        // Each entry's note carries the name, so members can tell their dues apart.
+        if (schedules.Any(s => s != previous && string.Equals(s.Name, request.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return InvalidDuesSchedule($"You already have dues called \"{request.Name}\". Give these another name.");
+        }
+
+        // Dues only count from the day they're switched on (or re-timed), so nobody is billed for past periods.
+        var now = DateTime.UtcNow;
+        request.Id = previous?.Id ?? OrgDuesSchedule.NewId(schedules);
+        request.StartedOnUtc = request.Enabled && previous is { Enabled: true } && !request.TimingDiffersFrom(previous)
+            ? previous.StartedOnUtc ?? OrgDuesSchedule.StartOfWatDayUtc(now)
+            : request.Enabled ? OrgDuesSchedule.StartOfWatDayUtc(now) : null;
+        if (previous is null) schedules.Add(request);
+        else schedules[schedules.IndexOf(previous)] = request;
+
+        await SaveDuesSchedulesAsync(userId, business, schedules,
+            !request.Enabled
+                ? $"Recurring dues \"{request.Name}\" were switched off."
+                : $"Recurring dues \"{request.Name}\" {(previous is null ? "added" : "set")}: {request.Currency} {request.Amount:N0} {request.Frequency}.",
+            cancellationToken);
+        return ApiResponse<OrgDuesSchedulesResponse>.Ok(
+            await MapDuesSchedulesAsync(business.Id, schedules, cancellationToken), "Dues schedule saved");
+    }
+
+    public async Task<ApiResponse<OrgDuesSchedulesResponse>> DeleteDuesScheduleAsync(long userId, string id, CancellationToken cancellationToken = default)
+    {
+        var (business, accessError) = await ResolveForAsync<OrgDuesSchedulesResponse>(userId, OrgPermissionNames.Edit, cancellationToken);
+        if (accessError is not null) return accessError;
+
+        var schedules = OrgDuesSchedule.ParseAll(business.DuesScheduleJson);
+        var removed = schedules.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (removed is not null)
+        {
+            schedules.Remove(removed);
+            await SaveDuesSchedulesAsync(userId, business, schedules, $"Recurring dues \"{removed.Name}\" were removed.", cancellationToken);
+        }
+        return ApiResponse<OrgDuesSchedulesResponse>.Ok(
+            await MapDuesSchedulesAsync(business.Id, schedules, cancellationToken), "Dues schedule removed");
+    }
+
+    private static ApiResponse<OrgDuesSchedulesResponse> InvalidDuesSchedule(string error) =>
+        ApiResponse<OrgDuesSchedulesResponse>.Failed(StatusCodes.Status400BadRequest, error,
+            [new ApiError("InvalidDuesSchedule", error, null)]);
+
+    private async Task SaveDuesSchedulesAsync(
+        long userId, Business business, List<OrgDuesSchedule> schedules, string auditNote, CancellationToken cancellationToken)
+    {
+        business.DuesScheduleJson = OrgDuesSchedule.ToJson(schedules);
+        business.DateUpdated = DateTime.UtcNow;
+        business.UpdatedBy = userId.ToString();
+        unitOfWork.Update(business);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await AuditAsync(userId, business.Id, AuditAction.OrgEntityUpdated, nameof(Business), business.Id, auditNote, cancellationToken);
+    }
+
+    private async Task<OrgDuesSchedulesResponse> MapDuesSchedulesAsync(
+        long businessId, IReadOnlyList<OrgDuesSchedule> schedules, CancellationToken cancellationToken)
+    {
+        var activeMembers = await unitOfWork.Query<OrgPerson>()
+            .CountAsync(p => p.BusinessId == businessId && !p.IsDeleted && p.Role == OrgPersonRole.Member
+                             && p.Status == OrgRecordStatus.Active && p.MembershipStatus != OrgMembershipStatus.Pending,
+                cancellationToken);
+        var limits = await PlanLimits.ForBusinessAsync(unitOfWork, businessId, cancellationToken);
+        var now = DateTime.UtcNow;
+        return new OrgDuesSchedulesResponse(
+            schedules.Select(s => new OrgDuesScheduleResponse(
+                s.Id, s.Name, s.Enabled, s.Amount, s.Currency, s.Frequency, s.DayOfWeek, s.DayOfMonth, s.Month,
+                s.Enabled ? s.NextDueUtc(now) : null)).ToList(),
+            activeMembers,
+            limits.MaxRecurringDues,
+            limits.PlanName);
+    }
+
     public async Task<ApiResponse<OrgMetricsResponse>> GetMetricsAsync(long userId, CancellationToken cancellationToken = default)
     {
         var (business, accessError) = await ResolveForAsync<OrgMetricsResponse>(userId, OrgPermissionNames.View, cancellationToken);

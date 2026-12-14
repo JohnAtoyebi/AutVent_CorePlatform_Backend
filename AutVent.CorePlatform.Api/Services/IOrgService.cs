@@ -56,4 +56,12 @@ public interface IOrgService
     Task<ApiResponse<OrgEmailSettings>> GetEmailSettingsAsync(long userId, CancellationToken cancellationToken = default);
 
     Task<ApiResponse<OrgEmailSettings>> UpdateEmailSettingsAsync(long userId, OrgEmailSettings request, CancellationToken cancellationToken = default);
+
+    Task<ApiResponse<OrgDuesSchedulesResponse>> GetDuesSchedulesAsync(long userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Adds a schedule, or changes the one with <paramref name="id"/>.</summary>
+    Task<ApiResponse<OrgDuesSchedulesResponse>> SaveDuesScheduleAsync(long userId, string? id, OrgDuesSchedule request, CancellationToken cancellationToken = default);
+
+    /// <summary>Removes a schedule; dues it already recorded stay owed.</summary>
+    Task<ApiResponse<OrgDuesSchedulesResponse>> DeleteDuesScheduleAsync(long userId, string id, CancellationToken cancellationToken = default);
 }

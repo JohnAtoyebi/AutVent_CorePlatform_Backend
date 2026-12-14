@@ -24,7 +24,8 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
                 MaxStaff: 1,
                 MaxProducts: 100,
                 MaxPeople: 5,
-                MaxVirtualAccounts: 1
+                MaxVirtualAccounts: 1,
+                MaxRecurringDues: 1
             ),
             (
                 Plan: SubscriptionPlan.Growth,
@@ -36,7 +37,8 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
                 MaxStaff: 5,
                 MaxProducts: 1000,
                 MaxPeople: 100,
-                MaxVirtualAccounts: 5
+                MaxVirtualAccounts: 5,
+                MaxRecurringDues: 3
             ),
             (
                 Plan: SubscriptionPlan.Enterprise,
@@ -48,7 +50,8 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
                 MaxStaff: (int?)null,
                 MaxProducts: (int?)null,
                 MaxPeople: (int?)null,
-                MaxVirtualAccounts: (int?)null
+                MaxVirtualAccounts: (int?)null,
+                MaxRecurringDues: (int?)null
             )
         };
 
@@ -72,6 +75,7 @@ public sealed class SubscriptionPlanSeeder(IUnitOfWork unitOfWork)
                     MaxProducts = p.MaxProducts,
                     MaxPeople = p.MaxPeople,
                     MaxVirtualAccounts = p.MaxVirtualAccounts,
+                    MaxRecurringDues = p.MaxRecurringDues,
                     IsActive = true,
                     CreatedBy = SystemActor,
                     DateCreated = DateTime.UtcNow

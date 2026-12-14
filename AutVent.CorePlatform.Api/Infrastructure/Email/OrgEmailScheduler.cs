@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Services;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
@@ -9,7 +10,9 @@ namespace AutVent.CorePlatform.Api.Infrastructure.Email;
 /// <summary>
 /// Every 5 minutes, sends the time-based organization emails:
 /// - event/meeting reminders to members, and duty reminders to volunteers, for anything starting in the next 24 hours;
-/// - dues reminders for dues/contributions still pending, at most every 7 days and 3 times in all;
+/// - recurring dues: on each due date, a pending dues entry for every active member (see OrgDuesSchedule);
+/// - dues reminders for dues/contributions still pending, at most every 7 days and 3 times in all
+///   (weekly recurring dues get just the one: next week's reminder follows anyway);
 /// - the weekly summary to each owner, from Monday 8am WAT;
 /// - "new event" notices and announcement emails the owner scheduled for later, once they're due.
 /// OrgEmailLog makes each step safe to repeat, so a restart never double-sends.
@@ -64,6 +67,7 @@ public sealed class OrgEmailScheduler(
 
         await SendScheduledAsync(db, emails, byId, ids, cancellationToken);
         await SendEventRemindersAsync(db, emails, byId, ids, cancellationToken);
+        await RaiseScheduledDuesAsync(db, businesses, cancellationToken);
         await SendDuesRemindersAsync(db, emails, byId, ids, cancellationToken);
         await SendWeeklySummariesAsync(emails, businesses, cancellationToken);
     }
@@ -127,6 +131,74 @@ public sealed class OrgEmailScheduler(
         }
     }
 
+    /// <summary>
+    /// For each organization with recurring dues switched on: once the current period has fallen due,
+    /// record a pending dues entry for every active member who doesn't have one for it yet.
+    /// The period's reference (e.g. DUES-2026-12) makes this safe to repeat; an entry the owner
+    /// cancelled or deleted is never raised again. The reminder step right after emails each new entry.
+    /// </summary>
+    private static async Task RaiseScheduledDuesAsync(IUnitOfWork db, List<Business> businesses, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var business in businesses)
+        {
+            foreach (var schedule in OrgDuesSchedule.ParseAll(business.DuesScheduleJson))
+            {
+                await RaiseScheduleAsync(db, business, schedule, now, ct);
+            }
+        }
+    }
+
+    private static async Task RaiseScheduleAsync(IUnitOfWork db, Business business, OrgDuesSchedule schedule, DateTime now, CancellationToken ct)
+    {
+        if (!schedule.Enabled || schedule.Amount <= 0 || schedule.Normalize() is not null) return;
+
+        var dueUtc = schedule.LatestDueUtc(now);
+        if (schedule.StartedOnUtc is null || dueUtc < schedule.StartedOnUtc) return;
+
+        var reference = schedule.PeriodReference(dueUtc);
+        var members = await db.Query<OrgPerson>()
+            .Where(p => p.BusinessId == business.Id && !p.IsDeleted && p.Role == OrgPersonRole.Member
+                        && p.Status == OrgRecordStatus.Active && p.MembershipStatus != OrgMembershipStatus.Pending
+                        // Someone who joined after the due date starts with the next period.
+                        && p.DateCreated <= dueUtc)
+            .Select(p => p.Id)
+            .ToListAsync(ct);
+        if (members.Count == 0) return;
+
+        // Deleted and cancelled entries count too, so an owner who waived someone's dues isn't overruled.
+        // Paying keeps the period's reference; the note catches entries paid before it did.
+        var notes = schedule.PeriodNote(dueUtc);
+        var already = await db.Query<OrgLedgerEntry>()
+            .Where(e => e.BusinessId == business.Id && e.EntryType == OrgLedgerEntryType.Dues && e.PersonId != null
+                        && (e.Reference == reference
+                            || (e.CreatedBy == "system" && e.Notes != null && e.Notes.StartsWith(notes))))
+            .Select(e => e.PersonId!.Value)
+            .ToListAsync(ct);
+        var owing = members.Except(already).ToList();
+        if (owing.Count == 0) return;
+
+        foreach (var personId in owing)
+        {
+            await db.CreateAsync(new OrgLedgerEntry
+            {
+                BusinessId = business.Id,
+                EntryType = OrgLedgerEntryType.Dues,
+                Amount = schedule.Amount,
+                Currency = schedule.Currency,
+                OccurredAtUtc = dueUtc,
+                PersonId = personId,
+                Reference = reference,
+                Notes = notes,
+                Status = OrgLedgerEntryStatus.Pending,
+                IsActive = true,
+                CreatedBy = "system",
+                DateCreated = now
+            }, ct);
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
     private static async Task SendDuesRemindersAsync(
         IUnitOfWork db, IOrgEmailService emails, Dictionary<long, Business> byId, List<long> ids, CancellationToken ct)
     {
@@ -145,14 +217,17 @@ public sealed class OrgEmailScheduler(
             .ToDictionaryAsync(x => x.EntryId, ct);
 
         var now = DateTime.UtcNow;
-        foreach (var entry in pending)
+        var due = pending.Where(entry =>
         {
-            if (history.TryGetValue(entry.Id, out var sent)
-                && (sent.Count >= MaxDuesReminders || now - sent.Last < DuesReminderGap))
-            {
-                continue;
-            }
-            await emails.DuesReminderAsync(byId[entry.BusinessId], entry, ct);
+            var maxReminders = OrgDuesSchedule.IsWeeklyReference(entry.Reference) ? 1 : MaxDuesReminders;
+            return !history.TryGetValue(entry.Id, out var sent)
+                   || (sent.Count < maxReminders && now - sent.Last >= DuesReminderGap);
+        });
+
+        // One email per member and kind, covering everything they owe, however many entries are due a reminder.
+        foreach (var group in due.GroupBy(e => (e.BusinessId, e.PersonId, e.EntryType, e.Currency)))
+        {
+            await emails.DuesReminderAsync(byId[group.Key.BusinessId], group.OrderBy(e => e.OccurredAtUtc).ToList(), ct);
         }
     }
 

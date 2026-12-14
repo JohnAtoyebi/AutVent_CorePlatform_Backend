@@ -1,3 +1,4 @@
+using AutVent.CorePlatform.Api.Common;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Services;
 using AutVent.CorePlatform.Infrastructure.Persistence;
@@ -35,6 +36,8 @@ public sealed class PlanUsageController(IUnitOfWork unitOfWork, IPermissionAcces
             People = await PlanLimits.CountPeopleAsync(unitOfWork, business.Id, cancellationToken),
             MaxVirtualAccounts = limits.MaxVirtualAccounts,
             VirtualAccounts = await PlanLimits.CountVirtualAccountsAsync(unitOfWork, business.Id, cancellationToken),
+            MaxRecurringDues = limits.MaxRecurringDues,
+            RecurringDues = OrgDuesSchedule.ParseAll(business.DuesScheduleJson).Count(s => s.Enabled),
         });
         return StatusCode(result.StatusCode, result);
     }
