@@ -125,6 +125,23 @@ internal static class EduModelConfiguration
             e.HasIndex(x => x.UserId);
             e.HasIndex(x => x.CourseId);
         });
+        b.Entity<EduProfile>(e => e.Property(x => x.EmailNews).HasDefaultValue(true));
+        b.Entity<EduBroadcast>(e =>
+        {
+            e.Property(x => x.Subject).HasMaxLength(150);
+            e.Property(x => x.Eyebrow).HasMaxLength(60);
+            e.Property(x => x.Heading).HasMaxLength(150);
+            e.Property(x => x.Message).HasMaxLength(5000);
+            e.Property(x => x.Location).HasMaxLength(200);
+            e.Property(x => x.ButtonLabel).HasMaxLength(40);
+            e.Property(x => x.ButtonLink).HasMaxLength(500);
+            e.Property(x => x.Audience).HasMaxLength(20);
+            e.Property(x => x.Country).HasMaxLength(2);
+            e.Property(x => x.Plan).HasMaxLength(10);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.CreatedByName).HasMaxLength(200);
+            e.HasIndex(x => new { x.Status, x.SendAtUtc });
+        });
         b.Entity<EduEarning>(e =>
         {
             e.HasIndex(x => new { x.Source, x.PaymentId }).IsUnique();

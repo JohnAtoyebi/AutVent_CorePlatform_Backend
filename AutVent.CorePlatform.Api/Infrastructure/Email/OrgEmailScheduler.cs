@@ -23,8 +23,8 @@ public sealed class OrgEmailScheduler(
     ILogger<OrgEmailScheduler> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan DuesReminderGap = TimeSpan.FromDays(7);
-    private const int MaxDuesReminders = 3;
+    internal static readonly TimeSpan DuesReminderGap = TimeSpan.FromDays(7);
+    internal const int MaxDuesReminders = 3;
 
     // A List, not an array: with C# 14 an array's Contains binds to the span overload, which EF can't translate.
     private static readonly List<OrganizationType> OrgTypes =
@@ -192,7 +192,7 @@ public sealed class OrgEmailScheduler(
         await db.SaveChangesAsync(ct);
     }
 
-    private static async Task RaiseScheduleAsync(IUnitOfWork db, Business business, OrgDuesSchedule schedule, DateTime now, CancellationToken ct)
+    internal static async Task RaiseScheduleAsync(IUnitOfWork db, Business business, OrgDuesSchedule schedule, DateTime now, CancellationToken ct)
     {
         if (!schedule.Enabled || schedule.Amount <= 0 || schedule.Normalize() is not null) return;
 

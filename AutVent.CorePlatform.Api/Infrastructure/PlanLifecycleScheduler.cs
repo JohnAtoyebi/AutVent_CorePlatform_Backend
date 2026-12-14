@@ -63,13 +63,53 @@ public sealed class PlanLifecycleScheduler(
         await SendRemindersAsync(scope.ServiceProvider, db, now, cancellationToken);
     }
 
+    /// <summary>The "your plan ends on ..." email, <paramref name="daysBefore"/> days before the plan ends.</summary>
+    public static EmailMessage RenewalReminder(
+        string toEmail, string? fullName, string businessName, string planName, long businessId,
+        DateTime planEndUtc, int daysBefore, string template, string billingUrl, DateTime now)
+    {
+        var endText = planEndUtc.ToString("d MMMM yyyy");
+        var subject = daysBefore == 1
+            ? $"Your {planName} plan ends tomorrow"
+            : $"Your {planName} plan ends on {endText}";
+        var body =
+            $"{businessName}'s {planName} plan ends on {endText}. Plans don't renew by themselves, so pay for the next period to keep it.\n\n"
+            + $"Renew here: {billingUrl}\n\n"
+            + $"If it isn't renewed, you get {PlanLimits.GracePeriod.Days} more days, then the workspace moves to Starter's limits. "
+            + "Nothing is deleted and your virtual accounts keep receiving money, but you can't add more, and team members beyond Starter's limit can't sign in until you renew.";
+        var first = fullName?.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "there";
+        return new EmailMessage
+        {
+            To = toEmail,
+            Subject = subject,
+            TemplateAlias = template,
+            Kind = "plan-renewal-reminder",
+            BusinessId = businessId,
+            TemplateVariables = new Dictionary<string, object>
+            {
+                ["fullName"] = WebUtility.HtmlEncode(first),
+                ["organizationName"] = "AutVent",
+                ["year"] = now.Year,
+                ["title"] = WebUtility.HtmlEncode(subject),
+                ["bodyHtml"] = WebUtility.HtmlEncode(body).Replace("\n", "<br />"),
+            },
+        };
+    }
+
+    /// <summary>The billing page an owner renews on.</summary>
+    public static string BillingUrl(string? frontendBaseUrl) =>
+        (string.IsNullOrWhiteSpace(frontendBaseUrl) ? "https://www.autvent.com" : frontendBaseUrl.TrimEnd('/')) + "/billing";
+
+    /// <summary>Days before the end a reminder goes: the 7-day one, then the 1-day one.</summary>
+    public static IReadOnlyList<int> RenewalReminderDays => ReminderDays;
+
     private static async Task SendRemindersAsync(IServiceProvider services, IUnitOfWork db, DateTime now, CancellationToken ct)
     {
         var template = services.GetRequiredService<IOptions<EmailOptions>>().Value.Resend.Templates.OrgAnnouncement;
         if (string.IsNullOrWhiteSpace(template)) return;
         var queue = services.GetRequiredService<IOrgEmailQueue>();
         var baseUrl = services.GetRequiredService<IOptions<AppOptions>>().Value.FrontendBaseUrl;
-        var billingUrl = (string.IsNullOrWhiteSpace(baseUrl) ? "https://www.autvent.com" : baseUrl.TrimEnd('/')) + "/billing";
+        var billingUrl = BillingUrl(baseUrl);
 
         var horizon = now.AddDays(ReminderDays.Max());
         var ending = await db.Query<BusinessSubscription>()
@@ -112,32 +152,8 @@ public sealed class PlanLifecycleScheduler(
 
             if (owners.TryGetValue(item.UserId, out var owner) && !string.IsNullOrWhiteSpace(owner.EmailAddress))
             {
-                var endText = sub.PlanEndDate.Value.ToString("d MMMM yyyy");
-                var subject = due == 1
-                    ? $"Your {item.PlanName} plan ends tomorrow"
-                    : $"Your {item.PlanName} plan ends on {endText}";
-                var body =
-                    $"{item.BusinessName}'s {item.PlanName} plan ends on {endText}. Plans don't renew by themselves, so pay for the next period to keep it.\n\n"
-                    + $"Renew here: {billingUrl}\n\n"
-                    + $"If it isn't renewed, you get {PlanLimits.GracePeriod.Days} more days, then the workspace moves to Starter's limits. "
-                    + "Nothing is deleted and your virtual accounts keep receiving money, but you can't add more, and team members beyond Starter's limit can't sign in until you renew.";
-                var first = owner.FullName?.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "there";
-                queue.Enqueue(new EmailMessage
-                {
-                    To = owner.EmailAddress,
-                    Subject = subject,
-                    TemplateAlias = template,
-                    Kind = "plan-renewal-reminder",
-                    BusinessId = sub.BusinessId,
-                    TemplateVariables = new Dictionary<string, object>
-                    {
-                        ["fullName"] = WebUtility.HtmlEncode(first),
-                        ["organizationName"] = "AutVent",
-                        ["year"] = now.Year,
-                        ["title"] = WebUtility.HtmlEncode(subject),
-                        ["bodyHtml"] = WebUtility.HtmlEncode(body).Replace("\n", "<br />"),
-                    },
-                });
+                queue.Enqueue(RenewalReminder(owner.EmailAddress, owner.FullName, item.BusinessName, item.PlanName,
+                    sub.BusinessId, sub.PlanEndDate.Value, due, template, billingUrl, now));
             }
 
             sub.RenewalReminderDays = due;
