@@ -409,8 +409,8 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
     public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, CancellationToken ct) => await UsersAsync(search, country, 1, 0, ct);
 
     /// <param name="plan">
-    /// active (paid plan running), trial (no paid plan, free trial still running), expired (a paid plan that ran out, or a
-    /// free trial that ended), none (no paid plan); anything else shows everyone.
+    /// active (paid plan running), trial (student with no paid plan, free trial still running), expired (a paid plan that
+    /// ran out, or a student's free trial that ended), none (no paid plan); anything else shows everyone.
     /// </param>
     public async Task<ApiResponse<object>> UsersAsync(string? search, string? country, int page, int pageSize, CancellationToken ct, string? plan = null)
     {
@@ -440,12 +440,12 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             case "active": q = q.Where(x => x.p.PlanCode != null && x.p.PlanExpiresAtUtc > now); break;
             case "expired":
                 q = q.Where(x => (x.p.PlanCode != null && x.p.PlanExpiresAtUtc != null && x.p.PlanExpiresAtUtc <= now)
-                    || (trialOn && (x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null)
+                    || (trialOn && x.p.IsStudent && (x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null)
                         && trialSwitchedOnBeforeCutoff && x.p.DateCreated <= trialCutoff));
                 break;
             case "trial":
                 q = trialOn
-                    ? q.Where(x => (x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null)
+                    ? q.Where(x => x.p.IsStudent && (x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null)
                         && !(trialSwitchedOnBeforeCutoff && x.p.DateCreated <= trialCutoff))
                     : q.Where(x => false);
                 break;
@@ -469,8 +469,9 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             users = rows.Select(x =>
             {
                 sittings.TryGetValue(x.p.UserId, out var st);
-                // Only for someone with no paid plan, running or run out: their access is the free trial's.
-                var trialEnds = trialOn && (x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null) ? EduService.FreeTrialEndsAt(config, x.p) : null;
+                // Only for a student with no paid plan, running or run out: their access is the free trial's.
+                // Parents don't practise, so the trial means nothing for them.
+                var trialEnds = trialOn && x.p.IsStudent && (x.p.PlanCode == null || x.p.PlanExpiresAtUtc == null) ? EduService.FreeTrialEndsAt(config, x.p) : null;
                 return new
                 {
                     x.p.UserId, name = x.FullName, email = x.EmailAddress,
