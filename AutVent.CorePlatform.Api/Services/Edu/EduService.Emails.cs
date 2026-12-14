@@ -22,6 +22,8 @@ public sealed partial class EduService
         public const string Results = "results";
         public const string ChildResults = "child";
         public const string Weekly = "weekly";
+        /// <summary>News and invitations from AutVent (broadcasts).</summary>
+        public const string News = "news";
     }
 
     private static readonly TimeSpan Wat = TimeSpan.FromHours(1);
@@ -29,7 +31,7 @@ public sealed partial class EduService
     // ---------------------------------------------------------------- settings
 
     internal static object EmailSettings(EduProfile p) =>
-        new { results = p.EmailResults, childResults = p.EmailChildResults, weeklySummary = p.EmailWeeklySummary };
+        new { results = p.EmailResults, childResults = p.EmailChildResults, weeklySummary = p.EmailWeeklySummary, news = p.EmailNews };
 
     public async Task<ApiResponse<object>> SaveEmailSettingsAsync(long userId, SaveEduEmailSettingsRequest r, CancellationToken ct)
     {
@@ -38,6 +40,7 @@ public sealed partial class EduService
         if (r.Results is { } a) p.EmailResults = a;
         if (r.ChildResults is { } b) p.EmailChildResults = b;
         if (r.WeeklySummary is { } c) p.EmailWeeklySummary = c;
+        if (r.News is { } d) p.EmailNews = d;
         p.DateUpdated = DateTime.UtcNow;
         unitOfWork.Update(p);
         await unitOfWork.SaveChangesAsync(ct);
@@ -57,6 +60,7 @@ public sealed partial class EduService
             case EmailKinds.Results: p.EmailResults = on; break;
             case EmailKinds.ChildResults: p.EmailChildResults = on; break;
             case EmailKinds.Weekly: p.EmailWeeklySummary = on; break;
+            case EmailKinds.News: p.EmailNews = on; break;
             default: return Bad("Choose which emails to change");
         }
         p.DateUpdated = DateTime.UtcNow;
