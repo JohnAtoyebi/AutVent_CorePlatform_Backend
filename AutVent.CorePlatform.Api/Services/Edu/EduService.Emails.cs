@@ -111,6 +111,10 @@ public sealed partial class EduService
         try
         {
             var pct = Percent(s.Score, s.QuestionCount);
+            // Students think of JAMB out of 400, so that's the score for a full JAMB mock.
+            var jamb = JambScore(s.Mode, s.ExamId, s.BreakdownJson, await JambIdsAsync(ct));
+            var scored = jamb is { } j ? $"{j}/400" : $"{pct}%";
+            var practiceOnly = jamb is null ? "" : " The score out of 400 is a practice score, not a prediction of the real exam.";
             var kindLabel = s.Mode == "Mock" ? "Mock exam" : "Course test";
             var bars = SubjectBarsHtml(Read<List<SubjectScore>>(s.BreakdownJson) ?? []);
             var late = s.TimeRanOut ? " Time ran out, so it was handed in automatically." : "";
@@ -120,10 +124,10 @@ public sealed partial class EduService
                 var token = await EmailTokenAsync(me, ct);
                 Queue(EmailTemplates.EduNotice(
                     ctx.User.EmailAddress, ctx.User.FullName,
-                    subject: $"Your result: {pct}% in {s.Title}",
+                    subject: $"Your result: {scored} in {s.Title}",
                     eyebrow: $"{kindLabel} result",
-                    heading: $"You scored {pct}%",
-                    intro: $"{s.Title}: {s.Score} of {s.QuestionCount} right.{late} Every answer is explained, so go through the ones you missed.",
+                    heading: $"You scored {scored}",
+                    intro: $"{s.Title}: {s.Score} of {s.QuestionCount} right.{late} Every answer is explained, so go through the ones you missed.{practiceOnly}",
                     bodyHtml: bars,
                     ctaLabel: "See every answer", ctaLink: $"{EduBase()}/session/{s.Id}",
                     footerHtml: Footer("You're getting this because you finished a test on AutVent Edu.", token, EmailKinds.Results),
@@ -144,10 +148,10 @@ public sealed partial class EduService
                 var token = await EmailTokenAsync(x.p, ct);
                 Queue(EmailTemplates.EduNotice(
                     x.EmailAddress, x.FullName,
-                    subject: $"{child} scored {pct}% in {s.Title}",
+                    subject: $"{child} scored {scored} in {s.Title}",
                     eyebrow: $"{child}'s {kindLabel.ToLowerInvariant()}",
-                    heading: $"{child} scored {pct}%",
-                    intro: $"{child} finished {s.Title} and got {s.Score} of {s.QuestionCount} right.{late}",
+                    heading: $"{child} scored {scored}",
+                    intro: $"{child} finished {s.Title} and got {s.Score} of {s.QuestionCount} right.{late}{practiceOnly}",
                     bodyHtml: bars,
                     ctaLabel: $"See {child}'s progress", ctaLink: $"{EduBase()}/parent",
                     footerHtml: Footer($"You're getting this because you follow {child}'s scores on AutVent Edu.", token, EmailKinds.ChildResults),
