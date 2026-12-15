@@ -33,6 +33,8 @@ public sealed class EduController(EduService edu) : ApiControllerBase
 
     // practice
     [HttpPost("practice")] public async Task<IActionResult> Practice([FromBody] StartEduPracticeRequest r, CancellationToken ct) => R(await edu.StartPracticeAsync(CurrentUserId, r, ct));
+    [HttpGet("mistakes")] public async Task<IActionResult> Mistakes(CancellationToken ct) => R(await edu.MistakesAsync(CurrentUserId, ct));
+    [HttpPost("mistakes/practice")] public async Task<IActionResult> PracticeMistakes([FromBody] StartEduMistakesRequest r, CancellationToken ct) => R(await edu.StartMistakesAsync(CurrentUserId, r, ct));
     [HttpPost("mocks")] public async Task<IActionResult> Mock([FromBody] StartEduMockRequest r, CancellationToken ct) => R(await edu.StartMockAsync(CurrentUserId, r, ct));
     [HttpGet("sessions")] public async Task<IActionResult> Sessions([FromQuery] string? mode, [FromQuery] int take, [FromQuery] int page, CancellationToken ct) => R(await edu.HistoryAsync(CurrentUserId, mode, take, page, ct));
     [HttpGet("sessions/{id:long}")] public async Task<IActionResult> Session(long id, CancellationToken ct) => R(await edu.GetSessionAsync(CurrentUserId, id, ct));

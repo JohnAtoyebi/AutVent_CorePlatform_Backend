@@ -22,6 +22,14 @@ public sealed class ApplyEduTutorRequest
     public string? Country { get; init; }
 }
 
+/// <summary>A practice made of the questions the student last got wrong.</summary>
+public sealed class StartEduMistakesRequest
+{
+    /// <summary>Empty for every subject.</summary>
+    public long? SubjectId { get; init; }
+    public int Count { get; init; } = 20;
+}
+
 public sealed class StartEduPracticeRequest
 {
     public long SubjectId { get; init; }

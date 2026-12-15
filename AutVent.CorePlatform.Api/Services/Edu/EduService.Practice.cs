@@ -57,17 +57,8 @@ public sealed partial class EduService
         }
 
         if (TrialOver(cfg, profile) is { } over) return over;
-        var count = Math.Clamp(r.Count <= 0 ? cfg.DefaultQuestionCount : r.Count, 1, cfg.MaxQuestionCount);
-        var (_, limits) = PlanFor(cfg, profile);
-        if (limits.DailyQuestions > 0)
-        {
-            var (used, _) = await UsageTodayAsync(userId, ct);
-            var left = limits.DailyQuestions - used;
-            if (left <= 0)
-                return Fail(StatusCodes.Status429TooManyRequests,
-                    $"You've used today's {limits.DailyQuestions} practice questions. Come back tomorrow{(cfg.PaidPlansEnabled ? " or upgrade your plan" : "")}.", "DailyLimit");
-            count = Math.Min(count, left);
-        }
+        var (count, spent) = await PracticeCountAsync(userId, cfg, profile, r.Count, ct);
+        if (spent is not null) return spent;
 
         var ids = await DrawMixedAsync(userId, wanted, exam?.Id, topic?.Id, count, ct);
         if (ids.Count == 0) return Fail(StatusCodes.Status409Conflict, "There are no questions for this yet. Try another subject or topic.", "NoQuestions");
@@ -76,6 +67,40 @@ public sealed partial class EduService
         var title = $"{string.Join(", ", subjects.Select(s => s.Name))}{(topic is null ? "" : $": {topic.Name}")}{(exam is null ? "" : $" ({exam.Code})")}";
         var session = await CreateSessionAsync(userId, "Practice", title, exam?.Id, wanted, null, null, ids, minutes, ct);
         return await SessionViewAsync(ctx, session, ct);
+    }
+
+    /// <summary>How many questions a practice may have: what they asked for, within what's left of today. Or why they can't start one.</summary>
+    private async Task<(int Count, ApiResponse<object>? Spent)> PracticeCountAsync(long userId, EduConfig cfg, EduProfile? profile, int wanted, CancellationToken ct)
+    {
+        var count = Math.Clamp(wanted <= 0 ? cfg.DefaultQuestionCount : wanted, 1, cfg.MaxQuestionCount);
+        var (_, limits) = PlanFor(cfg, profile);
+        if (limits.DailyQuestions <= 0) return (count, null);
+        var (used, _) = await UsageTodayAsync(userId, ct);
+        var left = limits.DailyQuestions - used;
+        return left > 0
+            ? (Math.Min(count, left), null)
+            : (0, Fail(StatusCodes.Status429TooManyRequests,
+                $"You've used today's {limits.DailyQuestions} practice questions. Come back tomorrow{(cfg.PaidPlansEnabled ? " or upgrade your plan" : "")}.", "DailyLimit"));
+    }
+
+    // ---------------------------------------------------------------- JAMB's 400
+
+    private const int JambSubjects = 4;
+
+    /// <summary>JAMB in the catalogue (a list, in case it was removed and added again).</summary>
+    private async Task<List<long>> JambIdsAsync(CancellationToken ct) =>
+        await unitOfWork.Query<EduExam>().Where(x => x.Code.ToUpper() == "JAMB").Select(x => x.Id).ToListAsync(ct);
+
+    /// <summary>
+    /// A four-subject JAMB mock out of 400, the way JAMB adds up: each subject out of 100, however many questions it had.
+    /// Null for anything else. It's a practice score: JAMB's own marking isn't public.
+    /// </summary>
+    private static int? JambScore(string mode, long? examId, string breakdownJson, List<long> jambIds)
+    {
+        if (mode != "Mock" || examId is not { } id || !jambIds.Contains(id)) return null;
+        var subjects = Read<List<SubjectScore>>(breakdownJson) ?? [];
+        if (subjects.Count != JambSubjects || subjects.Any(s => s.Total <= 0)) return null;
+        return subjects.Sum(s => (int)Math.Round(100.0 * s.Score / s.Total, MidpointRounding.AwayFromZero));
     }
 
     public async Task<ApiResponse<object>> StartMockAsync(long userId, StartEduMockRequest r, CancellationToken ct)
@@ -510,6 +535,7 @@ public sealed partial class EduService
         }).ToList();
 
         var total = items.Count;
+        var jambIds = done && s.Mode == "Mock" ? await JambIdsAsync(ct) : [];
         return Ok(new
         {
             s.Id, s.Mode, s.Title, s.Status, s.ExamId, s.CourseId, s.PracticeSetId,
@@ -521,6 +547,7 @@ public sealed partial class EduService
                 score = s.Score, total, percent = total == 0 ? 0 : (int)Math.Round(100.0 * s.Score / total),
                 breakdown = Read<List<SubjectScore>>(s.BreakdownJson) ?? [],
                 s.TimeRanOut,
+                outOf400 = JambScore(s.Mode, s.ExamId, s.BreakdownJson, jambIds),
                 seconds = s.SubmittedAtUtc is { } at ? (int)Math.Max(0, (at - s.StartedAtUtc).TotalSeconds) : 0,
             } : null,
         });
@@ -542,9 +569,15 @@ public sealed partial class EduService
         var total = await q.CountAsync(ct);
         var pages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
         page = Math.Clamp(page, 1, pages);
-        var rows = await q.OrderByDescending(x => x.StartedAtUtc).Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(x => new { x.Id, x.Mode, x.Title, x.Status, x.Score, total = x.QuestionCount, x.StartedAtUtc, x.SubmittedAtUtc, x.DeadlineUtc, x.TimeRanOut })
+        var found = await q.OrderByDescending(x => x.StartedAtUtc).Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(x => new { x.Id, x.Mode, x.Title, x.Status, x.Score, x.QuestionCount, x.ExamId, x.BreakdownJson, x.StartedAtUtc, x.SubmittedAtUtc, x.DeadlineUtc, x.TimeRanOut })
             .ToListAsync(ct);
+        var jambIds = await JambIdsAsync(ct);
+        var rows = found.Select(x => new
+        {
+            x.Id, x.Mode, x.Title, x.Status, x.Score, total = x.QuestionCount, x.StartedAtUtc, x.SubmittedAtUtc, x.DeadlineUtc, x.TimeRanOut,
+            outOf400 = JambScore(x.Mode, x.ExamId, x.BreakdownJson, jambIds),
+        }).ToList();
         return Ok(new { sessions = rows, paging = new { page, pageSize, total, pages } });
     }
 
@@ -561,7 +594,7 @@ public sealed partial class EduService
         var sessions = await unitOfWork.Query<EduSession>()
             .Where(x => x.UserId == userId && !x.IsDeleted && x.Status == "Submitted")
             .OrderByDescending(x => x.SubmittedAtUtc).Take(500)
-            .Select(x => new { x.Id, x.Mode, x.Title, x.Score, x.QuestionCount, x.SubmittedAtUtc, x.StartedAtUtc, x.BreakdownJson, x.TimeRanOut })
+            .Select(x => new { x.Id, x.Mode, x.Title, x.Score, x.QuestionCount, x.SubmittedAtUtc, x.StartedAtUtc, x.ExamId, x.BreakdownJson, x.TimeRanOut })
             .ToListAsync(ct);
 
         var bySubject = sessions
@@ -591,6 +624,7 @@ public sealed partial class EduService
         var answeredAll = sessions.Sum(s => s.QuestionCount);
         var correctAll = sessions.Sum(s => s.Score);
         var mocks = sessions.Where(s => s.Mode == "Mock").ToList();
+        var jambIds = await JambIdsAsync(ct);
         return new
         {
             sittings = sessions.Count,
@@ -606,6 +640,7 @@ public sealed partial class EduService
                 s.Id, s.Mode, s.Title, s.Score, total = s.QuestionCount,
                 percent = s.QuestionCount == 0 ? 0 : (int)Math.Round(100.0 * s.Score / s.QuestionCount),
                 s.SubmittedAtUtc, s.TimeRanOut,
+                outOf400 = JambScore(s.Mode, s.ExamId, s.BreakdownJson, jambIds),
             }).ToList(),
         };
     }
