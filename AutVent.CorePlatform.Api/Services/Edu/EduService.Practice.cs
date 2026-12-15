@@ -87,19 +87,22 @@ public sealed partial class EduService
 
     private const int JambSubjects = 4;
 
+    /// <summary>Fewer questions than this in a subject can't fairly stand for 100 marks.</summary>
+    private const int JambLeastQuestions = 10;
+
     /// <summary>JAMB in the catalogue (a list, in case it was removed and added again).</summary>
     private async Task<List<long>> JambIdsAsync(CancellationToken ct) =>
         await unitOfWork.Query<EduExam>().Where(x => x.Code.ToUpper() == "JAMB").Select(x => x.Id).ToListAsync(ct);
 
     /// <summary>
     /// A four-subject JAMB mock out of 400, the way JAMB adds up: each subject out of 100, however many questions it had.
-    /// Null for anything else. It's a practice score: JAMB's own marking isn't public.
+    /// Null for anything else, or when a subject had too few questions. It's a practice score: JAMB's own marking isn't public.
     /// </summary>
     private static int? JambScore(string mode, long? examId, string breakdownJson, List<long> jambIds)
     {
         if (mode != "Mock" || examId is not { } id || !jambIds.Contains(id)) return null;
         var subjects = Read<List<SubjectScore>>(breakdownJson) ?? [];
-        if (subjects.Count != JambSubjects || subjects.Any(s => s.Total <= 0)) return null;
+        if (subjects.Count != JambSubjects || subjects.Any(s => s.Total < JambLeastQuestions)) return null;
         return subjects.Sum(s => (int)Math.Round(100.0 * s.Score / s.Total, MidpointRounding.AwayFromZero));
     }
 
