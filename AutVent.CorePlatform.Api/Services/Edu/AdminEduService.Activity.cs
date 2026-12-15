@@ -131,15 +131,16 @@ public sealed partial class AdminEduService
             var rows = await unitOfWork.Query<EduQuestion>()
                 .Where(x => !x.IsDeleted && x.AuthorKind == "Tutor" && x.DateCreated < hi && x.DateCreated > lo && (userId == null || x.AuthorUserId == userId))
                 .OrderByDescending(x => x.DateCreated).Take(take * 20)
-                .Select(x => new { x.Id, x.AuthorUserId, x.DateCreated, x.CourseId, x.Status }).ToListAsync(ct);
-            events.AddRange(rows.GroupBy(x => new { x.AuthorUserId, Minute = new DateTime(x.DateCreated.Ticks - x.DateCreated.Ticks % TimeSpan.TicksPerMinute, DateTimeKind.Utc) })
+                .Select(x => new { x.Id, x.AuthorUserId, x.DateCreated, x.CourseId, x.Status, x.CreatedBy }).ToListAsync(ct);
+            events.AddRange(rows.GroupBy(x => new { x.AuthorUserId, ByAutVent = x.CreatedBy != x.AuthorUserId.ToString(), Minute = new DateTime(x.DateCreated.Ticks - x.DateCreated.Ticks % TimeSpan.TicksPerMinute, DateTimeKind.Utc) })
                 .Select(g =>
                 {
                     var n = g.Count();
                     var pending = g.Count(x => x.Status == EduQuestionStatus.Pending && x.CourseId == null);
                     var forCourse = g.All(x => x.CourseId != null);
                     return new FeedEvent($"question-{g.Max(x => x.Id)}", g.Max(x => x.DateCreated), "question", g.Key.AuthorUserId, "",
-                        n == 1 ? (forCourse ? "added a question to a course" : "submitted a question") : (forCourse ? $"added {n} questions to a course" : $"submitted {n} questions"),
+                        g.Key.ByAutVent ? $"had {n} question{(n == 1 ? "" : "s")} added to a course by AutVent"
+                        : n == 1 ? (forCourse ? "added a question to a course" : "submitted a question") : (forCourse ? $"added {n} questions to a course" : $"submitted {n} questions"),
                         pending > 0 ? $"{pending} waiting for review" : null, pending > 0 ? "warn" : "info");
                 }));
         }

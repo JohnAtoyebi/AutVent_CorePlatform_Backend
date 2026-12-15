@@ -131,6 +131,13 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
 
     [HttpGet("courses")] public async Task<IActionResult> Courses([FromQuery] string? search, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.CoursesAsync(search, page, pageSize, ct));
     [HttpGet("courses/{id:long}")] public async Task<IActionResult> Course(long id, CancellationToken ct) => R(await admin.CourseAsync(id, ct));
+    [HttpGet("courses/rules")] public async Task<IActionResult> CourseRules(CancellationToken ct) => R(await admin.CourseRulesAsync(ct));
+    [HttpPost("courses")] public async Task<IActionResult> CreateCourse([FromBody] CreateEduCourseForTutorRequest r, CancellationToken ct) => R(await admin.CreateCourseAsync(CurrentUserId, r, ct));
+    [HttpPut("courses/{id:long}")] public async Task<IActionResult> EditCourse(long id, [FromBody] SaveEduCourseRequest r, CancellationToken ct) => R(await admin.EditCourseAsync(CurrentUserId, id, r, ct));
+    [HttpGet("courses/{id:long}/set-questions")] public async Task<IActionResult> SetQuestions(long id, [FromQuery] long? setId, [FromQuery] string? search, [FromQuery] bool courseOnly, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.SetQuestionsAsync(id, setId, search, courseOnly, page, pageSize, ct));
+    [HttpPost("courses/{id:long}/questions/bulk")] public async Task<IActionResult> BulkCourse(long id, [FromBody] BulkEduQuestionsRequest r, CancellationToken ct) => R(await admin.BulkCourseQuestionsAsync(CurrentUserId, id, r, ct));
+    [HttpPost("courses/{id:long}/sets")] public async Task<IActionResult> AddSet(long id, [FromBody] SaveEduPracticeSetRequest r, CancellationToken ct) => R(await admin.SaveCourseSetAsync(CurrentUserId, id, null, r, ct));
+    [HttpPut("courses/{id:long}/sets/{setId:long}")] public async Task<IActionResult> EditSet(long id, long setId, [FromBody] SaveEduPracticeSetRequest r, CancellationToken ct) => R(await admin.SaveCourseSetAsync(CurrentUserId, id, setId, r, ct));
     [HttpPost("courses/{id:long}/suspend")] public async Task<IActionResult> SuspendCourse(long id, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendCourseAsync(id, r, ct));
     [HttpPost("certificates/{code}/revoke")] public async Task<IActionResult> Revoke(string code, CancellationToken ct) => R(await edu.RevokeCertificateAsync(CurrentUserId, code, true, ct));
 

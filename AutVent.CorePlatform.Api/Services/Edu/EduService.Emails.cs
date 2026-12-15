@@ -306,6 +306,39 @@ public sealed partial class EduService
 
     // ---------------------------------------------------------------- tutor decisions
 
+    /// <summary>Tells a tutor AutVent set up a course for them, with its join code. Not optional: it's their course.</summary>
+    internal async Task<bool> QueueCourseSetUpAsync(EduCourse course, CancellationToken ct)
+    {
+        try
+        {
+            var user = await unitOfWork.Query<User>().FirstOrDefaultAsync(x => x.Id == course.TutorUserId && !x.IsDeleted, ct);
+            if (user is null || string.IsNullOrWhiteSpace(user.EmailAddress)) return false;
+            var subject = await unitOfWork.Query<EduSubject>().Where(x => x.Id == course.SubjectId).Select(x => x.Name).FirstOrDefaultAsync(ct);
+            var lines = new List<string>
+            {
+                $"Join code: {course.JoinCode}",
+                $"Subject: {subject}",
+                course.PriceNaira > 0 ? $"Price: NGN {course.PriceNaira.ToString("N0", CultureInfo.InvariantCulture)} for each student" : "Price: free to join",
+                course.IsListed ? "Any student can find it and join." : "Only students with the join code can join.",
+            };
+            if (course.CertificatesEnabled) lines.Add($"Certificates: for students who average {course.PassMark}% or more");
+            Queue(EmailTemplates.EduNotice(user.EmailAddress, user.FullName,
+                subject: $"AutVent set up your course: {course.Title}",
+                eyebrow: "Your course", heading: "Your course is ready",
+                intro: "AutVent has set up a course for you on AutVent Edu. It's yours to run: share the join code with your students, and change anything you like.",
+                bodyHtml: ChildBlock(course.Title, lines),
+                ctaLabel: "Open your course", ctaLink: $"{EduBase()}/tutor/courses/{course.Id}",
+                footerHtml: Enc("You're getting this because you teach on AutVent Edu.") + $"<br /><a href=\"{Enc(EduBase() + "/account")}\" style=\"color:#17142B;font-weight:700\">Your account</a>",
+                kind: "edu-course-set-up", options: emailOptions), user.Id);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Email about course {CourseId} could not be queued.", course.Id);
+            return false;
+        }
+    }
+
     /// <summary>Tells a tutor AutVent approved (or didn't approve) their application. Not optional: it's about their account.</summary>
     internal async Task QueueTutorDecisionAsync(EduTutor t, CancellationToken ct)
     {
