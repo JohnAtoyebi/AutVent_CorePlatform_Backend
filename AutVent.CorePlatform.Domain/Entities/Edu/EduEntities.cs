@@ -250,6 +250,47 @@ public class EduQuestionReport : BaseEntity
     public string? ResolvedByName { get; set; }
 }
 
+public static class EduReviewStatus
+{
+    /// <summary>They were asked and chose "Not now". No rating yet.</summary>
+    public const string Skipped = "Skipped";
+    /// <summary>Rated; AutVent hasn't decided whether to show it.</summary>
+    public const string New = "New";
+    /// <summary>May be shown on the website. Only possible when they agreed to share it.</summary>
+    public const string Approved = "Approved";
+    public const string Hidden = "Hidden";
+}
+
+/// <summary>
+/// What someone thinks of Edu: 1 to 5 stars and a few words. One per person. Private to AutVent's admins unless
+/// they agreed to share it and an admin approved it.
+/// </summary>
+public class EduReview : BaseEntity
+{
+    public long UserId { get; set; }
+    public string UserName { get; set; } = string.Empty;
+    /// <summary>Student, Parent or Tutor: why they were asked.</summary>
+    public string Role { get; set; } = "Student";
+    /// <summary>1 to 5; 0 while skipped.</summary>
+    public int Stars { get; set; }
+    /// <summary>Exactly what they wrote. Never changed.</summary>
+    public string? Comment { get; set; }
+    /// <summary>The website's version, when an admin shortened or tidied the comment. Null shows it as written.</summary>
+    public string? PublicComment { get; set; }
+    /// <summary>They ticked "you can share my words".</summary>
+    public bool CanShare { get; set; }
+    /// <summary>When they can share: Adult, or ParentAgreed for an under-18 who says a parent or guardian is happy with it.</summary>
+    public string? ShareBasis { get; set; }
+    /// <summary>The first exam they prepare for when they rated, e.g. "JAMB UTME". Students only.</summary>
+    public string? ExamName { get; set; }
+    public string Country { get; set; } = "NG";
+    public string Status { get; set; } = EduReviewStatus.New;
+    public DateTime? SkippedAtUtc { get; set; }
+    public DateTime? RatedAtUtc { get; set; }
+    public DateTime? DecidedAtUtc { get; set; }
+    public string? DecidedByName { get; set; }
+}
+
 /// <summary>A tutor's course: students join with a code and take the practice sets in it.</summary>
 public class EduCourse : BaseEntity
 {

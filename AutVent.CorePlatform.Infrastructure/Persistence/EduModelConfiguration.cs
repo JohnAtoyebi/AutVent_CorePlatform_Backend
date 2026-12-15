@@ -142,6 +142,20 @@ internal static class EduModelConfiguration
             e.Property(x => x.CreatedByName).HasMaxLength(200);
             e.HasIndex(x => new { x.Status, x.SendAtUtc });
         });
+        b.Entity<EduReview>(e =>
+        {
+            e.Property(x => x.UserName).HasMaxLength(200);
+            e.Property(x => x.Role).HasMaxLength(20);
+            e.Property(x => x.Comment).HasMaxLength(1000);
+            e.Property(x => x.PublicComment).HasMaxLength(1000);
+            e.Property(x => x.ShareBasis).HasMaxLength(20);
+            e.Property(x => x.ExamName).HasMaxLength(120);
+            e.Property(x => x.Country).HasMaxLength(2);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.DecidedByName).HasMaxLength(200);
+            e.HasIndex(x => x.UserId).IsUnique();
+            e.HasIndex(x => new { x.Status, x.RatedAtUtc });
+        });
         b.Entity<EduEarning>(e =>
         {
             e.HasIndex(x => new { x.Source, x.PaymentId }).IsUnique();
