@@ -262,7 +262,7 @@ public static class EduReviewStatus
 }
 
 /// <summary>
-/// What someone thinks of Edu: 1 to 5 stars and a few words. One per person. Private to AutVent's admins unless
+/// What someone thinks of Edu: 1 to 5 stars and a few words. One per person, which they can change. Private to AutVent's admins unless
 /// they agreed to share it and an admin approved it.
 /// </summary>
 public class EduReview : BaseEntity
@@ -273,7 +273,7 @@ public class EduReview : BaseEntity
     public string Role { get; set; } = "Student";
     /// <summary>1 to 5; 0 while skipped.</summary>
     public int Stars { get; set; }
-    /// <summary>Exactly what they wrote. Never changed.</summary>
+    /// <summary>Exactly what they wrote. Only they can change it.</summary>
     public string? Comment { get; set; }
     /// <summary>The website's version, when an admin shortened or tidied the comment. Null shows it as written.</summary>
     public string? PublicComment { get; set; }
@@ -286,7 +286,9 @@ public class EduReview : BaseEntity
     public string Country { get; set; } = "NG";
     public string Status { get; set; } = EduReviewStatus.New;
     public DateTime? SkippedAtUtc { get; set; }
+    /// <summary>When they rated, or last changed it.</summary>
     public DateTime? RatedAtUtc { get; set; }
+    /// <summary>Older than RatedAtUtc when they changed their review after an admin decided on it.</summary>
     public DateTime? DecidedAtUtc { get; set; }
     public string? DecidedByName { get; set; }
 }

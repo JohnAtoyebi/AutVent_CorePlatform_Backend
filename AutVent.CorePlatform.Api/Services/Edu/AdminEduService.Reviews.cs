@@ -62,6 +62,8 @@ public sealed partial class AdminEduService
         if (x is null) return NotFound("Review");
         if (to == EduReviewStatus.Approved && !x.CanShare) return Bad("They didn't agree to have this shared, so it stays private");
         if (to == EduReviewStatus.Approved && x.Comment is null) return Bad("They didn't write anything, so there's nothing to show");
+        if (to == EduReviewStatus.Approved && r.RatedAtUtc is { } seen && seen.ToUniversalTime() != x.RatedAtUtc)
+            return Bad("They've just changed this review. Refresh the page to read the new version first");
         var wording = Clip(r.PublicComment?.Replace("\r\n", "\n"), int.MaxValue);
         if (wording?.Length > ReviewCommentMax) return Bad($"Keep it to {ReviewCommentMax} characters");
         var admin = await AdminAsync(adminId, ct);

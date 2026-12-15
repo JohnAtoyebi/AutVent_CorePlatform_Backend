@@ -73,6 +73,8 @@ public sealed class DecideEduReviewRequest
 {
     /// <summary>approve (also to change the wording of one already approved) or hide.</summary>
     public string Decision { get; init; } = string.Empty;
+    /// <summary>approve only: the ratedAtUtc of the review the admin was looking at, so a version they haven't read can't be approved.</summary>
+    public DateTime? RatedAtUtc { get; init; }
     /// <summary>approve only: the website's wording. Blank, or the same as the comment, shows it as written.</summary>
     public string? PublicComment { get; init; }
 }
