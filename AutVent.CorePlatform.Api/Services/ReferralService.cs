@@ -28,11 +28,15 @@ public sealed class ReferralService(IUnitOfWork unitOfWork, IAccessContext acces
         {
             ReferralCode = normalized,
             IsValid = true,
-            ReferrerName = referrer.FullName
+            // Anyone with a code can call this without signing in, and people post their codes publicly.
+            ReferrerName = FirstName(referrer.FullName)
         };
 
         return ApiResponse<ValidateReferralCodeResponse>.Ok(response, "Referral code is valid");
     }
+
+    private static string FirstName(string? fullName) =>
+        (fullName ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
 
     /// <summary>
     /// Get businesses that were referred by a specific user, including their subscription details
