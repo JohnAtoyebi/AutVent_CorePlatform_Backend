@@ -35,16 +35,28 @@ public sealed partial class EduService
         var (ctx, err) = await OpenAsync(userId, ct);
         if (err is not null) return err;
         var settings = await GetReviewSettingsAsync(ct);
-        string? role = null;
-        if (settings.Ask)
+        var mine = await unitOfWork.Query<EduReview>().AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId, ct);
+        var rated = mine is not null && mine.Status != EduReviewStatus.Skipped;
+        var role = rated ? mine!.Role : await ReviewRoleAsync(ctx!, ct);
+        var due = !rated && (mine is null || mine.SkippedAtUtc < DateTime.UtcNow.AddDays(-ReviewAskAgainDays));
+        return Ok(new
         {
-            var mine = await unitOfWork.Query<EduReview>().AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId, ct);
-            var due = mine is null || (mine.Status == EduReviewStatus.Skipped && mine.SkippedAtUtc < DateTime.UtcNow.AddDays(-ReviewAskAgainDays));
-            if (due) role = await ReviewRoleAsync(ctx!, ct);
-        }
-        return Ok(new { ask = role is not null, role });
+            // ask: show the question. role: who they'd rate as, null when they haven't used Edu enough yet.
+            // mine: the rating they gave, to see and change on the Account page.
+            ask = settings.Ask && due && role is not null,
+            role,
+            mine = !rated ? null : new
+            {
+                mine!.Stars, mine.Comment, mine.CanShare, mine.ShareBasis, mine.RatedAtUtc,
+                onWebsite = mine.Status == EduReviewStatus.Approved && mine.CanShare && mine.Comment is not null,
+            },
+        });
     }
 
+    /// <summary>
+    /// Rates Edu, or changes the rating they gave. A change goes back to New with the website wording cleared, so nothing
+    /// is shown that an admin hasn't read.
+    /// </summary>
     public async Task<ApiResponse<object>> RateAsync(long userId, RateEduRequest r, CancellationToken ct)
     {
         var (ctx, err) = await OpenAsync(userId, ct);
@@ -52,12 +64,19 @@ public sealed partial class EduService
         if (r.Stars is < 1 or > 5) return Bad("Pick from 1 to 5 stars");
         if (r.Comment?.Trim().Length > ReviewCommentMax) return Bad($"Keep it to {ReviewCommentMax} characters");
         var mine = await unitOfWork.Query<EduReview>().FirstOrDefaultAsync(x => x.UserId == userId, ct);
-        if (mine is not null && mine.Status != EduReviewStatus.Skipped) return Bad("You've already rated AutVent Edu. Thank you!");
-        var role = await ReviewRoleAsync(ctx!, ct);
+        var rated = mine is not null && mine.Status != EduReviewStatus.Skipped;
+        var role = rated ? mine!.Role : await ReviewRoleAsync(ctx!, ct);
         if (role is null) return Bad("Use AutVent Edu a little more first, then tell us what you think");
         // We don't hold anyone's age, so a student who lets us share says whether they're 18 or a parent agreed.
         if (r.CanShare && role == "Student" && r.ShareBasis is not ("Adult" or "ParentAgreed"))
             return Bad("Tell us if you're 18 or older, or if your parent or guardian agrees");
+
+        var comment = Clip(r.Comment, ReviewCommentMax);
+        var basis = !r.CanShare ? null : role == "Student" ? r.ShareBasis : "Adult";
+        var link = (await GetReviewSettingsAsync(ct)).PublicReviewUrl;
+        // Saved without changing anything: keep the admin's decision.
+        if (rated && mine!.Stars == r.Stars && mine.Comment == comment && mine.CanShare == r.CanShare && mine.ShareBasis == basis)
+            return Ok(new { publicReviewUrl = link }, "Thank you");
 
         var now = DateTime.UtcNow;
         var isNew = mine is null;
@@ -65,9 +84,10 @@ public sealed partial class EduService
         mine.UserName = ctx!.User.FullName;
         mine.Role = role;
         mine.Stars = r.Stars;
-        mine.Comment = Clip(r.Comment, ReviewCommentMax);
+        mine.Comment = comment;
+        mine.PublicComment = null;
         mine.CanShare = r.CanShare;
-        mine.ShareBasis = !r.CanShare ? null : role == "Student" ? r.ShareBasis : "Adult";
+        mine.ShareBasis = basis;
         mine.ExamName = role == "Student" ? await FirstExamAsync(ctx.Profile, ct) : null;
         mine.Country = (role == "Tutor" ? ctx.Tutor?.Country : ctx.Profile?.Country) ?? "NG";
         mine.Status = EduReviewStatus.New;
@@ -75,7 +95,7 @@ public sealed partial class EduService
         mine.DateUpdated = now;
         if (isNew) await unitOfWork.CreateAsync(mine, ct); else unitOfWork.Update(mine);
         await unitOfWork.SaveChangesAsync(ct);
-        return Ok(new { publicReviewUrl = (await GetReviewSettingsAsync(ct)).PublicReviewUrl }, "Thank you");
+        return Ok(new { publicReviewUrl = link }, "Thank you");
     }
 
     public async Task<ApiResponse<object>> SkipReviewAsync(long userId, CancellationToken ct)
