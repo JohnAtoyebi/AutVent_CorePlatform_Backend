@@ -81,6 +81,12 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
     public async Task<ApiResponse<object>> SaveConfigAsync(long adminId, EduConfig config, CancellationToken ct)
     {
         var admin = await AdminAsync(adminId, ct);
+        var phone = config.SupportPhone?.Trim();
+        if (!string.IsNullOrEmpty(phone) && !System.Text.RegularExpressions.Regex.IsMatch(phone, @"^\+?[0-9][0-9 ()\-]{5,22}[0-9]\z"))
+            return Bad("Enter a phone number like +234 802 148 4456, or leave it blank to hide it");
+        var email = config.SupportEmail?.Trim();
+        if (!string.IsNullOrEmpty(email) && (email.Length > 150 || !System.Text.RegularExpressions.Regex.IsMatch(email, @"^[A-Za-z0-9._+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+\z")))
+            return Bad("Enter an email address like edu@autvent.com, or leave it blank to hide it");
         var saved = await edu.SaveConfigAsync(config, admin.FullName, ct);
         return Ok(saved, "Edu settings saved");
     }

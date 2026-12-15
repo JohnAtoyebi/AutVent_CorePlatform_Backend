@@ -59,6 +59,26 @@ public sealed class ReportEduQuestionRequest
     public string? Note { get; init; }
 }
 
+/// <summary>A rating of Edu itself (see EduReview).</summary>
+public sealed class RateEduRequest
+{
+    public int Stars { get; init; }
+    public string? Comment { get; init; }
+    public bool CanShare { get; init; }
+    /// <summary>Students who let us share it: Adult or ParentAgreed.</summary>
+    public string? ShareBasis { get; init; }
+}
+
+public sealed class DecideEduReviewRequest
+{
+    /// <summary>approve (also to change the wording of one already approved) or hide.</summary>
+    public string Decision { get; init; } = string.Empty;
+    /// <summary>approve only: the ratedAtUtc of the review the admin was looking at, so a version they haven't read can't be approved.</summary>
+    public DateTime? RatedAtUtc { get; init; }
+    /// <summary>approve only: the website's wording. Blank, or the same as the comment, shows it as written.</summary>
+    public string? PublicComment { get; init; }
+}
+
 public sealed class CheckEduAnswerRequest
 {
     public int Index { get; init; }

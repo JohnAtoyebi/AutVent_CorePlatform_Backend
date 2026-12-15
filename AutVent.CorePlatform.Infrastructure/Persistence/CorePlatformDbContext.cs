@@ -109,6 +109,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<EduPayment> EduPayments => Set<EduPayment>();
     public DbSet<EduEarning> EduEarnings => Set<EduEarning>();
     public DbSet<EduBroadcast> EduBroadcasts => Set<EduBroadcast>();
+    public DbSet<EduReview> EduReviews => Set<EduReview>();
     public DbSet<EduWithdrawal> EduWithdrawals => Set<EduWithdrawal>();
     public DbSet<EduPayoutAccount> EduPayoutAccounts => Set<EduPayoutAccount>();
     public DbSet<EduSeen> EduSeenRecords => Set<EduSeen>();

@@ -18,6 +18,9 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [AllowAnonymous, HttpGet("catalogue")] public async Task<IActionResult> Catalogue(CancellationToken ct) => R(await edu.CatalogueAsync(ct));
     [AllowAnonymous, HttpGet("certificates/verify/{code}")] public async Task<IActionResult> Verify(string code, CancellationToken ct) => R(await edu.VerifyCertificateAsync(code, ct));
 
+    /// <summary>Reviews approved for the website.</summary>
+    [AllowAnonymous, HttpGet("reviews")] public async Task<IActionResult> Reviews([FromQuery] int page, CancellationToken ct) => R(await edu.PublicReviewsAsync(page, ct));
+
     // me
     [HttpGet("me")] public async Task<IActionResult> Me(CancellationToken ct) => R(await edu.MeAsync(CurrentUserId, ct));
     [HttpPut("me")] public async Task<IActionResult> SaveMe([FromBody] SaveEduProfileRequest r, CancellationToken ct) => R(await edu.SaveProfileAsync(CurrentUserId, r, ct));
@@ -37,6 +40,12 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpPost("sessions/{id:long}/check")] public async Task<IActionResult> Check(long id, [FromBody] CheckEduAnswerRequest r, CancellationToken ct) => R(await edu.CheckAnswerAsync(CurrentUserId, id, r, ct));
     [HttpPost("sessions/{id:long}/report")] public async Task<IActionResult> Report(long id, [FromBody] ReportEduQuestionRequest r, CancellationToken ct) => R(await edu.ReportQuestionAsync(CurrentUserId, id, r, ct));
     [HttpPost("sessions/{id:long}/submit")] public async Task<IActionResult> Submit(long id, [FromBody] SaveEduAnswersRequest r, CancellationToken ct) => R(await edu.SubmitAsync(CurrentUserId, id, r, ct));
+
+    // rating Edu
+    /// <summary>Whether to ask this person to rate Edu now.</summary>
+    [HttpGet("review")] public async Task<IActionResult> Review(CancellationToken ct) => R(await edu.ReviewPromptAsync(CurrentUserId, ct));
+    [HttpPost("review")] public async Task<IActionResult> Rate([FromBody] RateEduRequest r, CancellationToken ct) => R(await edu.RateAsync(CurrentUserId, r, ct));
+    [HttpPost("review/skip")] public async Task<IActionResult> SkipReview(CancellationToken ct) => R(await edu.SkipReviewAsync(CurrentUserId, ct));
 
     // parents
     [HttpGet("children")] public async Task<IActionResult> Children(CancellationToken ct) => R(await edu.ChildrenAsync(CurrentUserId, ct));
@@ -129,6 +138,9 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPost("broadcasts")] public async Task<IActionResult> CreateBroadcast([FromBody] EduBroadcastRequest r, CancellationToken ct) => R(await admin.CreateBroadcastAsync(CurrentUserId, r, ct));
     [HttpPost("broadcasts/test")] public async Task<IActionResult> TestBroadcast([FromBody] EduBroadcastRequest r, CancellationToken ct) => R(await admin.TestBroadcastAsync(CurrentUserId, r, ct));
     [HttpPost("broadcasts/{id:long}/cancel")] public async Task<IActionResult> CancelBroadcast(long id, CancellationToken ct) => R(await admin.CancelBroadcastAsync(CurrentUserId, id, ct));
+    [HttpGet("reviews")] public async Task<IActionResult> Reviews([FromQuery] string? status, [FromQuery] int? stars, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.ReviewsAsync(status, stars, page, pageSize, ct));
+    [HttpPut("reviews/settings")] public async Task<IActionResult> ReviewSettings([FromBody] EduReviewSettings r, CancellationToken ct) => R(await admin.SaveReviewSettingsAsync(CurrentUserId, r, ct));
+    [HttpPost("reviews/{id:long}/decide")] public async Task<IActionResult> DecideReview(long id, [FromBody] DecideEduReviewRequest r, CancellationToken ct) => R(await admin.DecideReviewAsync(CurrentUserId, id, r, ct));
     [HttpPut("users/{userId:long}/plan")] public async Task<IActionResult> Plan(long userId, [FromBody] GrantEduPlanRequest r, CancellationToken ct) => R(await admin.GrantPlanAsync(CurrentUserId, userId, r, ct));
     [HttpPost("users/{userId:long}/suspend")] public async Task<IActionResult> Suspend(long userId, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendUserAsync(userId, r, ct));
     [HttpGet("payments")] public async Task<IActionResult> Payments([FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.PaymentsAsync(page, pageSize, ct));

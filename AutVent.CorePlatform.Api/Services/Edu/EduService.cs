@@ -37,6 +37,10 @@ public sealed class EduConfig
         new() { Code = "quarterly", Name = "3 months", PriceNaira = 4000, Days = 90 },
     ];
     public EduTutorRules Tutors { get; set; } = new();
+    /// <summary>The number people can call, shown on Edu's public pages. Empty = not shown.</summary>
+    public string SupportPhone { get; set; } = "+2348021484456";
+    /// <summary>The address on Edu's Contact page. Empty = not shown (the form is still there).</summary>
+    public string SupportEmail { get; set; } = "edu@autvent.com";
     public int DefaultQuestionCount { get; set; } = 20;
     public int MaxQuestionCount { get; set; } = 100;
     public DateTime? UpdatedAt { get; set; }
@@ -125,6 +129,8 @@ public sealed partial class EduService(
     {
         config.Free.DailyQuestions = Math.Max(0, config.Free.DailyQuestions);
         config.Free.MocksPerDay = Math.Max(0, config.Free.MocksPerDay);
+        config.SupportPhone = (config.SupportPhone ?? string.Empty).Trim();
+        config.SupportEmail = (config.SupportEmail ?? string.Empty).Trim().ToLowerInvariant();
         config.FreeTrialDays = Math.Clamp(config.FreeTrialDays, 0, 365);
         // Kept from the saved config: the start only resets if the trial is switched off and on again.
         var savedTrialStart = (await GetConfigAsync(ct)).FreeTrialStartedAt;
@@ -296,6 +302,8 @@ public sealed partial class EduService(
             plans = cfg.PaidPlansEnabled ? cfg.Plans.Where(p => p.IsActive).ToList() : [],
             defaultQuestionCount = cfg.DefaultQuestionCount,
             maxQuestionCount = cfg.MaxQuestionCount,
+            supportPhone = cfg.SupportPhone,
+            supportEmail = cfg.SupportEmail,
             exams,
             subjects,
         });
