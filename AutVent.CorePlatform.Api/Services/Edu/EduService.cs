@@ -309,7 +309,9 @@ public sealed partial class EduService(
         });
     }
 
-    /// <summary>Exams with their subjects and subjects with their topics, with how many approved open questions each has.</summary>
+    /// <summary>Exams with their subjects and subjects with their topics, with the approved open questions each has.
+    /// The admin (includeInactive) gets the real numbers. Everyone else only learns whether there are any, and for an exam's
+    /// subject up to one full paper (what a mock needs for its clock), so the size of the question bank isn't public.</summary>
     internal async Task<(List<object> Exams, List<object> Subjects)> CatalogueDataAsync(bool includeInactive, CancellationToken ct)
     {
         var exams = await unitOfWork.Query<EduExam>().Where(x => !x.IsDeleted && (includeInactive || x.IsActive))
@@ -330,6 +332,9 @@ public sealed partial class EduService(
                         && (examId == null || string.IsNullOrEmpty(c.ExamTags) || c.ExamTags.Contains($"|{examId}|")))
             .Sum(c => c.n);
 
+        // What goes out: the real number for the admin, at most `most` for everyone else.
+        int Shown(int available, int most) => includeInactive ? available : Math.Min(available, Math.Max(1, most));
+
         // A subject that only belongs to exams students can't see yet (IGCSE while its questions are checked) stays hidden with them.
         if (!includeInactive)
         {
@@ -348,14 +353,14 @@ public sealed partial class EduService(
                 .Select(l => new
                 {
                     l.SubjectId, name = subjectNames[l.SubjectId], l.QuestionCount, l.DurationMinutes, l.IsCompulsory,
-                    available = Available(l.SubjectId, e.Id, null),
+                    available = Shown(Available(l.SubjectId, e.Id, null), l.QuestionCount),
                 }).ToList(),
         }).ToList();
         var subjectRows = subjects.Select(s => (object)new
         {
             s.Id, s.Name, s.Code, s.SortOrder, s.IsActive,
-            available = Available(s.Id, null, null),
-            topics = topics.Where(t => t.SubjectId == s.Id).Select(t => new { t.Id, t.Name, available = Available(s.Id, null, t.Id) }).ToList(),
+            available = Shown(Available(s.Id, null, null), 1),
+            topics = topics.Where(t => t.SubjectId == s.Id).Select(t => new { t.Id, t.Name, available = Shown(Available(s.Id, null, t.Id), 1) }).ToList(),
         }).ToList();
         return (examRows, subjectRows);
     }
