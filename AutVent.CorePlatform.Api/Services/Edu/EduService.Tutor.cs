@@ -183,7 +183,9 @@ public sealed partial class EduService
     }
 
     /// <summary>Creates questions from CSV rows. Good rows are saved; bad ones come back with the reason.</summary>
-    internal async Task<ApiResponse<object>> BulkAsync(BulkEduQuestionsRequest r, User author, string kind, string status, CancellationToken ct)
+    /// <param name="course">The course they're for, when AutVent's admin adds them: a row without a subject gets the course's.</param>
+    /// <param name="uploadedBy">Who uploaded them, when it isn't the author.</param>
+    internal async Task<ApiResponse<object>> BulkAsync(BulkEduQuestionsRequest r, User author, string kind, string status, CancellationToken ct, EduCourse? course = null, long? uploadedBy = null)
     {
         if (r.Rows.Count == 0) return Bad("The file has no questions");
         if (r.Rows.Count > 1000) return Bad("Upload at most 1,000 questions at a time");
@@ -202,7 +204,8 @@ public sealed partial class EduService
         {
             var row = r.Rows[i];
             var subjectKey = (row.Subject ?? "").Trim();
-            var subject = subjects.FirstOrDefault(s => string.Equals(s.Name, subjectKey, StringComparison.OrdinalIgnoreCase)
+            var subject = subjectKey.Length == 0 && course is not null ? subjects.FirstOrDefault(s => s.Id == course.SubjectId)
+                : subjects.FirstOrDefault(s => string.Equals(s.Name, subjectKey, StringComparison.OrdinalIgnoreCase)
                                                        || string.Equals(s.Code, subjectKey, StringComparison.OrdinalIgnoreCase));
             if (subject is null) { errors.Add(new { row = i + 1, message = $"Unknown subject \"{subjectKey}\"" }); continue; }
             var examIds = new List<long>();
@@ -235,10 +238,11 @@ public sealed partial class EduService
             if (error is not null) { errors.Add(new { row = i + 1, message = error }); continue; }
             if (!have.Add((question!.SubjectId, SameAs(question.Text, question.Kind, question.OptionsJson, question.AnswerIndex, question.AcceptedJson, question.ImageUrl))))
             {
-                errors.Add(new { row = i + 1, message = "Already in the bank, so it was skipped" });
+                errors.Add(new { row = i + 1, message = r.CourseId is null ? "Already in the bank, so it was skipped" : "Already in this course, so it was skipped" });
                 continue;
             }
             question.Status = status;
+            if (uploadedBy is { } by) question.CreatedBy = by.ToString();
             if (status == EduQuestionStatus.Approved && kind == "Admin") { question.ReviewedByName = author.FullName; question.ReviewedAtUtc = DateTime.UtcNow; }
             await unitOfWork.CreateAsync(question, ct);
             created++;
@@ -401,26 +405,39 @@ public sealed partial class EduService
         var cfg = ctx!.Config;
         if (Feature(cfg.Features.Courses, "Courses") is { } off) return off;
         if (!cfg.Tutors.CanCreateCourses) return Fail(StatusCodes.Status403Forbidden, "Tutors can't run courses on AutVent Edu right now", "FeatureOff");
+        var (course, error) = await SaveCourseAsync(cfg, userId, id, r, userId, ct);
+        return error ?? Ok(new { course!.Id, course.JoinCode }, "Saved");
+    }
+
+    /// <summary>
+    /// Creates or changes a tutor's course under one set of rules, whoever saves it: the tutor, or AutVent's admin for them.
+    /// The caller checks the tutor is allowed to run courses.
+    /// </summary>
+    /// <param name="tutorUserId">Whose course it is: they get the join code, the students and the earnings.</param>
+    /// <param name="actorId">Who is saving it, kept on the course.</param>
+    internal async Task<(EduCourse? Course, ApiResponse<object>? Error)> SaveCourseAsync(
+        EduConfig cfg, long tutorUserId, long? id, SaveEduCourseRequest r, long actorId, CancellationToken ct)
+    {
         var title = Clip(r.Title, 200);
-        if (title is null) return Bad("Give the course a title");
-        if (!await unitOfWork.Query<EduSubject>().AnyAsync(x => x.Id == r.SubjectId && !x.IsDeleted, ct)) return Bad("Pick a subject");
-        if (r.ExamId is { } eid && !await unitOfWork.Query<EduExam>().AnyAsync(x => x.Id == eid && !x.IsDeleted, ct)) return Bad("Pick an exam");
+        if (title is null) return (null, Bad("Give the course a title"));
+        if (!await unitOfWork.Query<EduSubject>().AnyAsync(x => x.Id == r.SubjectId && !x.IsDeleted, ct)) return (null, Bad("Pick a subject"));
+        if (r.ExamId is { } eid && !await unitOfWork.Query<EduExam>().AnyAsync(x => x.Id == eid && !x.IsDeleted, ct)) return (null, Bad("Pick an exam"));
 
         EduCourse? course;
         if (id is { } cid)
         {
-            course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == cid && x.TutorUserId == userId && !x.IsDeleted, ct);
-            if (course is null) return NotFound("Course");
+            course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == cid && x.TutorUserId == tutorUserId && !x.IsDeleted, ct);
+            if (course is null) return (null, NotFound("Course"));
         }
         else
         {
-            var count = await unitOfWork.Query<EduCourse>().CountAsync(x => x.TutorUserId == userId && !x.IsDeleted, ct);
+            var count = await unitOfWork.Query<EduCourse>().CountAsync(x => x.TutorUserId == tutorUserId && !x.IsDeleted, ct);
             if (cfg.Tutors.MaxCoursesPerTutor > 0 && count >= cfg.Tutors.MaxCoursesPerTutor)
-                return Fail(StatusCodes.Status409Conflict, $"Tutors can run at most {cfg.Tutors.MaxCoursesPerTutor} courses", "CourseLimit");
+                return (null, Fail(StatusCodes.Status409Conflict, $"Tutors can run at most {cfg.Tutors.MaxCoursesPerTutor} courses", "CourseLimit"));
             string code;
             do code = RandomCode(6);
             while (await unitOfWork.Query<EduCourse>().AnyAsync(x => x.JoinCode == code, ct));
-            course = new EduCourse { TutorUserId = userId, JoinCode = code, IsActive = true, CreatedBy = userId.ToString(), DateCreated = DateTime.UtcNow };
+            course = new EduCourse { TutorUserId = tutorUserId, JoinCode = code, IsActive = true, CreatedBy = actorId.ToString(), DateCreated = DateTime.UtcNow };
         }
         course.Title = title;
         course.Description = Clip(r.Description, 4000);
@@ -430,19 +447,21 @@ public sealed partial class EduService
         course.CertificatesEnabled = r.CertificatesEnabled;
         course.PassMark = Math.Clamp(r.PassMark, 0, 100);
         var price = Math.Round(r.PriceNaira ?? 0, 2);
-        if (price < 0) return Bad("The price can't be negative");
-        if (price > 0)
+        if (price < 0) return (null, Bad("The price can't be negative"));
+        // Only a new price has to fit today's rules, so other details can still be changed after the rules move.
+        if (price > 0 && price != course.PriceNaira)
         {
             var fees = (await GetEarningsSettingsAsync(ct)).CourseFees;
-            if (!fees.Enabled) return Fail(StatusCodes.Status403Forbidden, "Paid courses aren't available right now. Make it free.", "CourseFeesOff");
+            if (!fees.Enabled) return (null, Fail(StatusCodes.Status403Forbidden, "Paid courses aren't available right now. Make it free.", "CourseFeesOff"));
             if (price < fees.MinPriceNaira || price > fees.MaxPriceNaira)
-                return Bad($"Set a price between NGN {fees.MinPriceNaira:N0} and NGN {fees.MaxPriceNaira:N0}, or 0 for free");
+                return (null, Bad($"Set a price between NGN {fees.MinPriceNaira:N0} and NGN {fees.MaxPriceNaira:N0}, or 0 for free"));
         }
         course.PriceNaira = price;
+        course.UpdatedBy = actorId.ToString();
         course.DateUpdated = DateTime.UtcNow;
         if (course.Id == 0) await unitOfWork.CreateAsync(course, ct); else unitOfWork.Update(course);
         await unitOfWork.SaveChangesAsync(ct);
-        return Ok(new { course.Id, course.JoinCode }, "Saved");
+        return (course, null);
     }
 
     public async Task<ApiResponse<object>> TutorCourseAsync(long userId, long id, CancellationToken ct)
@@ -455,7 +474,8 @@ public sealed partial class EduService
     }
 
     /// <summary>A course with its sets, students (with scores) and certificates. For the tutor and AutVent's admin.</summary>
-    internal async Task<object> CourseDetailAsync(EduCourse course, CancellationToken ct)
+    /// <param name="setUpBy">Admin only: who at AutVent set the course up, when the tutor didn't.</param>
+    internal async Task<object> CourseDetailAsync(EduCourse course, CancellationToken ct, string? setUpBy = null)
     {
         var row = (await CourseRowsAsync([course], ct))[0];
         var sets = await unitOfWork.Query<EduPracticeSet>().Where(x => x.CourseId == course.Id && !x.IsDeleted).OrderBy(x => x.Id).ToListAsync(ct);
@@ -471,6 +491,7 @@ public sealed partial class EduService
         return new
         {
             course = row,
+            setUpBy,
             courseQuestions,
             sets = sets.Select(s => new
             {
@@ -511,6 +532,12 @@ public sealed partial class EduService
         if (err is not null) return err;
         var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && x.TutorUserId == userId && !x.IsDeleted, ct);
         if (course is null) return NotFound("Course");
+        return await SaveSetAsync(course, setId, r, userId, ct);
+    }
+
+    /// <summary>Creates or changes a practice set, for the tutor or for AutVent's admin on their behalf.</summary>
+    internal async Task<ApiResponse<object>> SaveSetAsync(EduCourse course, long? setId, SaveEduPracticeSetRequest r, long actorId, CancellationToken ct)
+    {
         var title = Clip(r.Title, 200);
         if (title is null) return Bad("Give the set a title");
         var picked = (r.QuestionIds ?? []).Distinct().ToList();
@@ -531,7 +558,7 @@ public sealed partial class EduService
             set = await unitOfWork.Query<EduPracticeSet>().FirstOrDefaultAsync(x => x.Id == sid && x.CourseId == course.Id && !x.IsDeleted, ct);
             if (set is null) return NotFound("Practice set");
         }
-        else set = new EduPracticeSet { CourseId = course.Id, IsActive = true, CreatedBy = userId.ToString(), DateCreated = DateTime.UtcNow };
+        else set = new EduPracticeSet { CourseId = course.Id, IsActive = true, CreatedBy = actorId.ToString(), DateCreated = DateTime.UtcNow };
         set.Title = title;
         set.Instructions = Clip(r.Instructions, 2000);
         set.QuestionIdsJson = Write(picked);
@@ -541,6 +568,7 @@ public sealed partial class EduService
         set.OpensAtUtc = r.OpensAtUtc;
         set.ClosesAtUtc = r.ClosesAtUtc;
         set.IsPublished = r.IsPublished;
+        set.UpdatedBy = actorId.ToString();
         set.DateUpdated = DateTime.UtcNow;
         if (set.Id == 0) await unitOfWork.CreateAsync(set, ct); else unitOfWork.Update(set);
         await unitOfWork.SaveChangesAsync(ct);
