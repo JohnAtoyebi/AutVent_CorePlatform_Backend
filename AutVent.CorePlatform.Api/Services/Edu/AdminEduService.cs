@@ -1,6 +1,7 @@
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Domain.Entities;
+using AutVent.CorePlatform.Domain.Enums;
 using AutVent.CorePlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using static AutVent.CorePlatform.Api.Services.Edu.EduService;
@@ -8,7 +9,7 @@ using static AutVent.CorePlatform.Api.Services.Edu.EduService;
 namespace AutVent.CorePlatform.Api.Services.Edu;
 
 /// <summary>AutVent's control of Edu: settings, exams and subjects, tutors, the question review queue, courses and users.</summary>
-public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService edu)
+public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService edu, IAuditLogService auditLog)
 {
     private async Task<User> AdminAsync(long adminId, CancellationToken ct) =>
         await unitOfWork.Query<User>().FirstAsync(x => x.Id == adminId, ct);
@@ -396,8 +397,110 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
     {
         var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
         if (course is null) return NotFound("Course");
-        return Ok(await edu.CourseDetailAsync(course, ct));
+        string? setUpBy = null;
+        if (long.TryParse(course.CreatedBy, out var by) && by != course.TutorUserId)
+            setUpBy = await unitOfWork.Query<User>().Where(x => x.Id == by).Select(x => x.FullName).FirstOrDefaultAsync(ct);
+        return Ok(await edu.CourseDetailAsync(course, ct, setUpBy));
     }
+
+    /// <summary>What a course may have right now, for the admin's course form.</summary>
+    public async Task<ApiResponse<object>> CourseRulesAsync(CancellationToken ct)
+    {
+        var config = await edu.GetConfigAsync(ct);
+        return Ok(new
+        {
+            canCreate = config.Features.Courses && config.Tutors.CanCreateCourses,
+            certificatesAllowed = config.Features.Certificates && config.Tutors.CanIssueCertificates,
+            config.Tutors.MaxCoursesPerTutor,
+            fees = (await edu.GetEarningsSettingsAsync(ct)).CourseFees,
+        });
+    }
+
+    /// <summary>Sets up a course for an approved tutor. It's theirs from the start; they're emailed the join code.</summary>
+    public async Task<ApiResponse<object>> CreateCourseAsync(long adminId, CreateEduCourseForTutorRequest r, CancellationToken ct)
+    {
+        var tutor = await edu.CtxAsync(r.TutorUserId, ct);
+        if (tutor?.Tutor is null) return Bad("Pick a tutor");
+        if (!tutor.TutorApproved) return Fail(StatusCodes.Status409Conflict, $"{tutor.Tutor.DisplayName} isn't an approved tutor, so they can't run a course", "TutorNotApproved");
+        if (tutor.Profile?.IsSuspended == true) return Fail(StatusCodes.Status409Conflict, $"{tutor.Tutor.DisplayName} is suspended from AutVent Edu", "EduSuspended");
+        if (!tutor.Config.Features.Courses || !tutor.Config.Tutors.CanCreateCourses)
+            return Fail(StatusCodes.Status403Forbidden, "Courses are switched off. Turn them on in Overview & settings first.", "FeatureOff");
+        var (course, error) = await edu.SaveCourseAsync(tutor.Config, r.TutorUserId, null, r, adminId, ct);
+        if (error is not null) return error;
+        await auditLog.LogAsync(adminId, AuditAction.EduCourseCreated, "EduCourse", $"Set up the Edu course \"{course!.Title}\" for {tutor.Tutor.DisplayName}",
+            entityId: course.Id, newValues: CourseValues(course), cancellationToken: ct);
+        var emailed = await edu.QueueCourseSetUpAsync(course, ct);
+        return Ok(new { course.Id, course.JoinCode, emailed }, $"Course created for {tutor.Tutor.DisplayName}");
+    }
+
+    public async Task<ApiResponse<object>> EditCourseAsync(long adminId, long id, SaveEduCourseRequest r, CancellationToken ct)
+    {
+        var before = await unitOfWork.Query<EduCourse>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        if (before is null) return NotFound("Course");
+        var (course, error) = await edu.SaveCourseAsync(await edu.GetConfigAsync(ct), before.TutorUserId, id, r, adminId, ct);
+        if (error is not null) return error;
+        await auditLog.LogAsync(adminId, AuditAction.EduCourseUpdated, "EduCourse", $"Changed the Edu course \"{course!.Title}\"",
+            entityId: course.Id, oldValues: CourseValues(before), newValues: CourseValues(course), cancellationToken: ct);
+        return Ok(new { course.Id, course.JoinCode }, "Course saved");
+    }
+
+    public async Task<ApiResponse<object>> SaveCourseSetAsync(long adminId, long courseId, long? setId, SaveEduPracticeSetRequest r, CancellationToken ct)
+    {
+        var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && !x.IsDeleted, ct);
+        if (course is null) return NotFound("Course");
+        var saved = await edu.SaveSetAsync(course, setId, r, adminId, ct);
+        if (saved.StatusCode != StatusCodes.Status200OK) return saved;
+        await auditLog.LogAsync(adminId, AuditAction.EduCourseUpdated, "EduCourse",
+            $"{(setId is null ? "Added" : "Changed")} the practice set \"{Clip(r.Title, 200)}\" in the Edu course \"{course.Title}\"", entityId: course.Id, cancellationToken: ct);
+        return saved;
+    }
+
+    /// <summary>
+    /// Adds a sheet of questions to a tutor's course. They become the tutor's own course questions, so the tutor can
+    /// see, change and reuse them; only this course's students get them.
+    /// </summary>
+    public async Task<ApiResponse<object>> BulkCourseQuestionsAsync(long adminId, long courseId, BulkEduQuestionsRequest r, CancellationToken ct)
+    {
+        var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && !x.IsDeleted, ct);
+        if (course is null) return NotFound("Course");
+        var tutor = await unitOfWork.Query<User>().FirstOrDefaultAsync(x => x.Id == course.TutorUserId && !x.IsDeleted, ct);
+        if (tutor is null) return Fail(StatusCodes.Status409Conflict, "This course's tutor no longer has an account", "NoTutor");
+        var before = await unitOfWork.Query<EduQuestion>().CountAsync(x => x.CourseId == courseId, ct);
+        var saved = await edu.BulkAsync(new BulkEduQuestionsRequest { CourseId = courseId, Rows = r.Rows }, tutor, "Tutor", EduQuestionStatus.Approved, ct, course, adminId);
+        var added = await unitOfWork.Query<EduQuestion>().CountAsync(x => x.CourseId == courseId, ct) - before;
+        if (added > 0)
+            await auditLog.LogAsync(adminId, AuditAction.EduCourseUpdated, "EduCourse", $"Uploaded {added} question{(added == 1 ? "" : "s")} to the Edu course \"{course.Title}\"",
+                entityId: course.Id, cancellationToken: ct);
+        return saved;
+    }
+
+    /// <summary>
+    /// Live questions a practice set in this course can use: the open bank for its subject, and the course's own.
+    /// With a set, also the questions already picked for it, in order. Newest first.
+    /// </summary>
+    /// <param name="courseOnly">Only the course's own questions.</param>
+    public async Task<ApiResponse<object>> SetQuestionsAsync(long courseId, long? setId, string? search, bool courseOnly, int page, int pageSize, CancellationToken ct)
+    {
+        (page, pageSize) = Paging(page, pageSize);
+        var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && !x.IsDeleted, ct);
+        if (course is null) return NotFound("Course");
+        var usable = unitOfWork.Query<EduQuestion>().Where(x => !x.IsDeleted && x.Status == EduQuestionStatus.Approved);
+        var (rows, _, total) = await edu.ListQuestionsAsync(
+            usable.Where(x => x.CourseId == courseId || (!courseOnly && x.CourseId == null && x.SubjectId == course.SubjectId)), null, null, null, search, (page - 1) * pageSize, pageSize, ct);
+        List<object> picked = [];
+        if (setId is { } sid)
+        {
+            var json = await unitOfWork.Query<EduPracticeSet>().Where(x => x.Id == sid && x.CourseId == courseId && !x.IsDeleted).Select(x => x.QuestionIdsJson).FirstOrDefaultAsync(ct);
+            var ids = Read<List<long>>(json) ?? [];
+            // A question deleted or turned down since it was picked can't be saved again, so it's left out.
+            var found = await edu.ListQuestionsAsync(usable.Where(x => ids.Contains(x.Id) && (x.CourseId == null || x.CourseId == courseId)), null, null, null, null, 0, ids.Count, ct);
+            picked = found.Ids.Zip(found.Rows).OrderBy(x => ids.IndexOf(x.First)).Select(x => x.Second).ToList();
+        }
+        return Ok(new { questions = rows, total, page, pageSize, picked });
+    }
+
+    private static string CourseValues(EduCourse c) =>
+        Write(new { c.Title, c.SubjectId, c.ExamId, c.IsListed, c.CertificatesEnabled, c.PassMark, c.PriceNaira });
 
     public async Task<ApiResponse<object>> SuspendCourseAsync(long id, SuspendEduRequest r, CancellationToken ct)
     {

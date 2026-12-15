@@ -168,7 +168,7 @@ public sealed class EduQuestionRow
     public int? Year { get; init; }
 }
 
-public sealed class SaveEduCourseRequest
+public class SaveEduCourseRequest
 {
     public string Title { get; init; } = string.Empty;
     public string? Description { get; init; }
@@ -179,6 +179,12 @@ public sealed class SaveEduCourseRequest
     public int PassMark { get; init; } = 50;
     /// <summary>What a student pays to join; 0 or null is free.</summary>
     public decimal? PriceNaira { get; init; }
+}
+
+/// <summary>AutVent's admin setting up a course for a tutor.</summary>
+public sealed class CreateEduCourseForTutorRequest : SaveEduCourseRequest
+{
+    public long TutorUserId { get; init; }
 }
 
 public sealed class SaveEduPracticeSetRequest
