@@ -23,6 +23,20 @@ public sealed partial class EduService
         return (true, await unitOfWork.Query<EduMessage>().CountAsync(x => x.ConversationId == c.Id && x.FromAutVent && x.Id > c.StudentReadId && !x.IsDeleted, ct));
     }
 
+    /// <summary>For the alert on every Edu page: how many are unread, and the start of the newest one.</summary>
+    public async Task<ApiResponse<object>> MyUnreadMessagesAsync(long userId, CancellationToken ct)
+    {
+        var (any, unread) = await MyMessageCountsAsync(userId, ct);
+        var last = unread == 0 ? null : await unitOfWork.Query<EduMessage>().AsNoTracking()
+            .Where(x => x.FromAutVent && !x.IsDeleted && unitOfWork.Query<EduConversation>().Any(c => c.Id == x.ConversationId && c.UserId == userId))
+            .OrderByDescending(x => x.Id).FirstOrDefaultAsync(ct);
+        return Ok(new
+        {
+            any, unread,
+            latest = last is null ? null : new { last.Id, senderName = $"{FirstWord(last.SenderName)} from AutVent", preview = last.Body.Length > 120 ? last.Body[..120] + "…" : last.Body },
+        });
+    }
+
     public async Task<ApiResponse<object>> MyMessagesAsync(long userId, CancellationToken ct)
     {
         var (_, err) = await OpenAsync(userId, ct);

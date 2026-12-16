@@ -45,6 +45,7 @@ public sealed class EduController(EduService edu) : ApiControllerBase
 
     // messages with AutVent
     [HttpGet("messages")] public async Task<IActionResult> Messages(CancellationToken ct) => R(await edu.MyMessagesAsync(CurrentUserId, ct));
+    [HttpGet("messages/unread")] public async Task<IActionResult> UnreadMessages(CancellationToken ct) => R(await edu.MyUnreadMessagesAsync(CurrentUserId, ct));
     [HttpPost("messages")] public async Task<IActionResult> SendMessage([FromBody] SendEduMessageRequest r, CancellationToken ct) => R(await edu.SendMyMessageAsync(CurrentUserId, r.Body, ct));
     [HttpPost("messages/read")] public async Task<IActionResult> ReadMessages([FromBody] ReadEduMessagesRequest r, CancellationToken ct) => R(await edu.ReadMyMessagesAsync(CurrentUserId, r.UpTo, ct));
 
