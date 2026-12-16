@@ -18,8 +18,12 @@ public sealed record EmailSendOutcome(
 public sealed class ResendEmailProvider(
     IOptions<EmailOptions> options,
     IHttpClientFactory httpClientFactory,
+    EmailPreviewRenderer renderer,
     ILogger<ResendEmailProvider> logger) : IEmailProvider
 {
+    /// <summary>Resend refuses the whole email when one template variable is longer than this.</summary>
+    internal const int MaxVariableLength = 2000;
+
     private readonly EmailOptions _options = options.Value;
 
     /// <summary>Display names can't carry characters that break the "Name &lt;address&gt;" header.</summary>
@@ -75,6 +79,20 @@ public sealed class ResendEmailProvider(
             }).ToList();
 
             var redirect = string.IsNullOrWhiteSpace(_options.RedirectAllTo) ? null : _options.RedirectAllTo.Trim();
+
+            // Too long for a template variable (e.g. a long Edu broadcast): fill in the template here and send the finished page.
+            string? html = null;
+            var variables = message.TemplateVariables ?? [];
+            if (variables.Values.Any(v => v is string { Length: > MaxVariableLength } or JsonElement { ValueKind: JsonValueKind.String } && v.ToString()!.Length > MaxVariableLength))
+            {
+                html = await renderer.RenderAsync(message.TemplateAlias, EmailPreviewRenderer.Values(variables), cancellationToken);
+                if (html is null)
+                {
+                    logger.LogError("Email to {To} is too long for template '{Template}', and the template couldn't be loaded to send it whole.", message.To, message.TemplateAlias);
+                    return new EmailSendOutcome(EmailDeliveryStatus.Failed, "The email is too long for its template, and the template couldn't be loaded to send it whole.", DeliveredTo: redirect);
+                }
+            }
+
             var payload = new
             {
                 from = $"{SafeDisplayName(message.FromName ?? _options.FromName)} <{_options.FromAddress}>",
@@ -82,10 +100,11 @@ public sealed class ResendEmailProvider(
                 to = new[] { redirect ?? message.To },
                 // Overrides the template's saved subject so the per-email copy in EmailTemplates wins.
                 subject = string.IsNullOrWhiteSpace(message.Subject) ? null : message.Subject,
-                template = new
+                html,
+                template = html is not null ? null : new
                 {
                     id = message.TemplateAlias,
-                    variables = message.TemplateVariables ?? new Dictionary<string, object>()
+                    variables
                 },
                 attachments = attachments
             };
