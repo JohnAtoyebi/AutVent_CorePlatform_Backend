@@ -93,6 +93,9 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var whatsApp = config.WhatsAppNumber?.Trim();
         if (string.IsNullOrEmpty(whatsApp) ? config.WhatsAppEnabled : !System.Text.RegularExpressions.Regex.IsMatch(whatsApp, @"^\+[1-9][0-9 ()\-]{6,20}[0-9]\z"))
             return Bad("Enter the WhatsApp number with its country code, like +234 802 148 4456");
+        var group = config.WhatsAppGroupLink?.Trim();
+        if (!string.IsNullOrEmpty(group) && !System.Text.RegularExpressions.Regex.IsMatch(group, @"^https://(chat\.whatsapp\.com/[A-Za-z0-9]{10,40}|(www\.)?whatsapp\.com/channel/[A-Za-z0-9]{10,60})\z"))
+            return Bad("Enter a WhatsApp group link (https://chat.whatsapp.com/…) or channel link (https://whatsapp.com/channel/…), or leave it blank to hide it");
         var saved = await edu.SaveConfigAsync(config, admin.FullName, ct);
         return Ok(saved, "Edu settings saved");
     }
