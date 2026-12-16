@@ -59,7 +59,8 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                 {
                     approved = questions.GetValueOrDefault(EduQuestionStatus.Approved), pending = questions.GetValueOrDefault(EduQuestionStatus.Pending),
                     rejected = questions.GetValueOrDefault(EduQuestionStatus.Rejected),
-                    reported = await unitOfWork.Query<EduQuestionReport>().Where(x => !x.IsDeleted && x.ResolvedAtUtc == null)
+                    asked = await OpenAsks.CountAsync(x => unitOfWork.Query<EduQuestion>().Any(q => q.Id == x.QuestionId), ct),
+                    reported = await unitOfWork.Query<EduQuestionReport>().Where(x => !x.IsDeleted && x.ResolvedAtUtc == null && x.Reason != EduReportReason.AskWhy)
                         .Where(x => unitOfWork.Query<EduQuestion>().Any(q => q.Id == x.QuestionId && !q.IsDeleted))
                         .Select(x => x.QuestionId).Distinct().CountAsync(ct),
                 },
@@ -287,7 +288,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         page = Math.Clamp(page, 1, 1_000_000);
         pageSize = pageSize <= 0 ? 300 : Math.Min(pageSize, 300); // 300 is what callers that send no page always got
         var q = unitOfWork.Query<EduQuestion>().Where(x => !x.IsDeleted);
-        var open = unitOfWork.Query<EduQuestionReport>().Where(x => !x.IsDeleted && x.ResolvedAtUtc == null);
+        var open = unitOfWork.Query<EduQuestionReport>().Where(x => !x.IsDeleted && x.ResolvedAtUtc == null && x.Reason != EduReportReason.AskWhy);
         if (status == "Reported")
         {
             // Students can report a course question too, so these show whether or not course questions are included.
@@ -352,10 +353,10 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         if (questions.Count == 0) return NotFound("Questions");
         var admin = await AdminAsync(adminId, ct);
         var now = DateTime.UtcNow;
-        // Deleting or sending back a question deals with what students reported about it.
+        // Deleting or sending back a question deals with what students reported about it. "Ask why" still needs its answer.
         if (decision is "resolve" or "delete" or "reject")
         {
-            var reports = await unitOfWork.Query<EduQuestionReport>().Where(x => ids.Contains(x.QuestionId) && x.ResolvedAtUtc == null && !x.IsDeleted).ToListAsync(ct);
+            var reports = await unitOfWork.Query<EduQuestionReport>().Where(x => ids.Contains(x.QuestionId) && x.Reason != EduReportReason.AskWhy && x.ResolvedAtUtc == null && !x.IsDeleted).ToListAsync(ct);
             foreach (var report in reports)
             {
                 report.ResolvedAtUtc = now;

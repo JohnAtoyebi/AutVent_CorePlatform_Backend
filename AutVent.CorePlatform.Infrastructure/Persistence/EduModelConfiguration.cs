@@ -86,6 +86,9 @@ internal static class EduModelConfiguration
             e.Property(x => x.ResolvedByName).HasMaxLength(200);
             e.HasIndex(x => new { x.QuestionId, x.ResolvedAtUtc });
             e.HasIndex(x => x.UserId);
+            // One "Ask why" waiting per student and question, even when Send is tapped twice.
+            e.HasIndex(x => new { x.UserId, x.QuestionId }).IsUnique()
+                .HasFilter("\"Reason\" = 'AskWhy' AND \"ResolvedAtUtc\" IS NULL AND NOT \"IsDeleted\"");
         });
         b.Entity<EduConversation>(e =>
         {
