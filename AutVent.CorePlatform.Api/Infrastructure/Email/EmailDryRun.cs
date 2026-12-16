@@ -8,6 +8,9 @@ namespace AutVent.CorePlatform.Api.Infrastructure.Email;
 /// <summary>Collects emails instead of sending them.</summary>
 public sealed class CapturingEmailQueue : IOrgEmailQueue
 {
+    /// <summary>Nothing is really sent.</summary>
+    public int InProgress(string kind) => 0;
+
     public List<EmailMessage> Messages { get; } = [];
     public void Enqueue(EmailMessage message) => Messages.Add(message);
 }
