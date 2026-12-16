@@ -261,22 +261,25 @@ public sealed partial class EduService
     }
 
     /// <summary>Stores a diagram and returns its address, to save on a question.</summary>
-    internal async Task<ApiResponse<object>> UploadImageAsync(UploadEduImageRequest r, CancellationToken ct)
+    internal Task<ApiResponse<object>> UploadImageAsync(UploadEduImageRequest r, CancellationToken ct) =>
+        SaveImageAsync(r, "question", "edu/questions", "Diagram uploaded", true, ct);
+
+    private async Task<ApiResponse<object>> SaveImageAsync(UploadEduImageRequest r, string name, string folder, string done, bool webp, CancellationToken ct)
     {
         var data = r.Data ?? "";
         if (data.Length > MaxImageBytes * 4 / 3 + 4) return Bad("That picture is too big. Use one under 600 KB.");
         var bytes = new byte[data.Length];
         if (data.Length == 0 || !Convert.TryFromBase64String(data, bytes, out var length)) return Bad("Choose a picture");
         bytes = bytes[..length];
-        if (ImageExtension(bytes) is not { } extension) return Bad("Use a PNG, JPEG or WebP picture");
+        if (ImageExtension(bytes) is not { } extension || (extension == "webp" && !webp)) return Bad(webp ? "Use a PNG, JPEG or WebP picture" : "Use a PNG or JPEG picture");
         try
         {
-            var saved = await images.UploadToFolderAsync(bytes, $"question.{extension}", "edu/questions", ct);
-            return Ok(new { url = saved.Url }, "Diagram uploaded");
+            var saved = await images.UploadToFolderAsync(bytes, $"{name}.{extension}", folder, ct);
+            return Ok(new { url = saved.Url }, done);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "Edu diagram upload failed");
+            logger.LogError(ex, "Edu picture upload to {Folder} failed", folder);
             return Fail(StatusCodes.Status502BadGateway, "We couldn't save the picture. Try again in a moment.", "UploadFailed");
         }
     }
