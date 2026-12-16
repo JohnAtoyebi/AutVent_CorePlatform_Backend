@@ -1980,6 +1980,12 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<long?>("SessionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("SessionIndex")
+                        .HasColumnType("integer");
+
                     b.Property<string>("UpdatedBy")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
@@ -1997,6 +2003,10 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId");
 
                     b.HasIndex("QuestionId", "ResolvedAtUtc");
+
+                    b.HasIndex("UserId", "QuestionId")
+                        .IsUnique()
+                        .HasFilter("\"Reason\" = 'AskWhy' AND \"ResolvedAtUtc\" IS NULL AND NOT \"IsDeleted\"");
 
                     b.ToTable("EduQuestionReports");
                 });

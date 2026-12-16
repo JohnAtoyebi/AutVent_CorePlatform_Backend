@@ -7,7 +7,7 @@ namespace AutVent.CorePlatform.Api.Services.Edu;
 
 /// <summary>
 /// Private messages between AutVent and one person on Edu. AutVent always writes first (a reply to a question they
-/// reported, or a message from Students &amp; parents); after that they can write back.
+/// asked about or reported, or a message from Students &amp; parents); after that they can write back.
 /// </summary>
 public sealed partial class EduService
 {
@@ -77,9 +77,14 @@ public sealed partial class EduService
     {
         var rows = await unitOfWork.Query<EduMessage>().AsNoTracking()
             .Where(x => x.ConversationId == conversationId && !x.IsDeleted).OrderByDescending(x => x.Id).Take(MessagesShown).ToListAsync(ct);
+        var reportIds = rows.Where(x => x.ReportId != null).Select(x => x.ReportId!.Value).ToList();
+        var asks = await unitOfWork.Query<EduQuestionReport>().Where(x => reportIds.Contains(x.Id) && x.Reason == EduReportReason.AskWhy)
+            .ToDictionaryAsync(x => x.Id, x => x.Note, ct);
         return rows.OrderBy(x => x.Id).Select(x => (object)new
         {
             x.Id, x.FromAutVent, x.Body, x.QuestionText,
+            // What the student asked, when this answers an "Ask why" and not a report.
+            ask = x.ReportId is { } rid ? asks.GetValueOrDefault(rid) : null,
             questionId = forAdmin ? x.QuestionId : null,
             senderName = x.FromAutVent && !forAdmin ? $"{FirstWord(x.SenderName)} from AutVent" : x.SenderName,
             sentAt = DateTime.SpecifyKind(x.DateCreated, DateTimeKind.Utc),
@@ -110,13 +115,15 @@ public sealed partial class EduService
         var m = await AddMessageAsync(c.Id, admin, true, body, report, ct);
         // A reply to a report always emails: each one answers a different question.
         if ((waiting && report is null) || string.IsNullOrWhiteSpace(to.EmailAddress)) return;
-        var about = m.QuestionText is null ? "" : ChildBlock("The question you reported", [m.QuestionText.Length > 300 ? m.QuestionText[..300] + "…" : m.QuestionText]);
+        var ask = report?.Reason == EduReportReason.AskWhy ? report.Note : null;
+        var about = m.QuestionText is null ? "" : ChildBlock(ask is null ? "The question you reported" : "The question", [m.QuestionText.Length > 300 ? m.QuestionText[..300] + "…" : m.QuestionText]);
+        if (ask is not null) about += ChildBlock("You asked", ask.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0));
         Queue(EmailTemplates.EduNotice(
             to.EmailAddress, to.FullName,
-            subject: report is null ? "You have a message from AutVent Edu" : "About the question you reported",
+            subject: report is null ? "You have a message from AutVent Edu" : ask is null ? "About the question you reported" : "We answered your question",
             eyebrow: "Message from AutVent",
-            heading: report is null ? "You have a message" : "We looked at your question",
-            intro: report is null ? "" : "Thanks for telling us about it.",
+            heading: report is null ? "You have a message" : ask is null ? "We looked at your question" : "We answered your question",
+            intro: report is null || ask is not null ? "" : "Thanks for telling us about it.",
             bodyHtml: about + ChildBlock($"{FirstWord(admin.FullName)} from AutVent wrote", m.Body.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)),
             ctaLabel: "Read and reply", ctaLink: $"{EduBase()}/messages",
             footerHtml: Enc("You're getting this because AutVent wrote to you about your AutVent Edu account. To answer, use the button: replies to this email aren't read."),
