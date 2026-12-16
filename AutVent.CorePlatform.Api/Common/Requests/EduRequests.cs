@@ -319,3 +319,10 @@ public sealed class EduBroadcastRequest
     public string? Plan { get; init; }
     public DateTime? SendAtUtc { get; init; }
 }
+
+/// <summary>Someone paying through a student's "pay for me" link.</summary>
+public sealed class PayEduLinkRequest
+{
+    /// <summary>Where Paystack sends the receipt.</summary>
+    public string? Email { get; init; }
+}
