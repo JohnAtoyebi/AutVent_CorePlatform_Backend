@@ -241,15 +241,24 @@ public class EduSeen : BaseEntity
     public DateTime SeenAtUtc { get; set; }
 }
 
-/// <summary>A student saying something is wrong with a question. AutVent's admins see it until they close it.</summary>
+public static class EduReportReason
+{
+    /// <summary>Nothing is wrong: the student wants the answer explained.</summary>
+    public const string AskWhy = "AskWhy";
+}
+
+/// <summary>A student saying something is wrong with a question, or asking why its answer is right. AutVent's admins see it until they close it.</summary>
 public class EduQuestionReport : BaseEntity
 {
     public long QuestionId { get; set; }
     public long UserId { get; set; }
     public string UserName { get; set; } = string.Empty;
-    /// <summary>WrongAnswer, Unclear, Mistake or Other.</summary>
+    /// <summary>WrongAnswer, Unclear, Mistake or Other; or <see cref="EduReportReason.AskWhy"/>.</summary>
     public string Reason { get; set; } = "Other";
     public string? Note { get; set; }
+    /// <summary>The test an "Ask why" came from and the question's place in it, to show the options as the student saw them.</summary>
+    public long? SessionId { get; set; }
+    public int? SessionIndex { get; set; }
     public DateTime? ResolvedAtUtc { get; set; }
     public string? ResolvedByName { get; set; }
 }

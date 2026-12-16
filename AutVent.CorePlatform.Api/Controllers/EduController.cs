@@ -42,6 +42,7 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpPut("sessions/{id:long}/answers")] public async Task<IActionResult> Answers(long id, [FromBody] SaveEduAnswersRequest r, CancellationToken ct) => R(await edu.SaveAnswersAsync(CurrentUserId, id, r, ct));
     [HttpPost("sessions/{id:long}/check")] public async Task<IActionResult> Check(long id, [FromBody] CheckEduAnswerRequest r, CancellationToken ct) => R(await edu.CheckAnswerAsync(CurrentUserId, id, r, ct));
     [HttpPost("sessions/{id:long}/report")] public async Task<IActionResult> Report(long id, [FromBody] ReportEduQuestionRequest r, CancellationToken ct) => R(await edu.ReportQuestionAsync(CurrentUserId, id, r, ct));
+    [HttpPost("sessions/{id:long}/ask")] public async Task<IActionResult> AskWhy(long id, [FromBody] AskWhyEduRequest r, CancellationToken ct) => R(await edu.AskWhyAsync(CurrentUserId, id, r, ct));
     [HttpPost("sessions/{id:long}/submit")] public async Task<IActionResult> Submit(long id, [FromBody] SaveEduAnswersRequest r, CancellationToken ct) => R(await edu.SubmitAsync(CurrentUserId, id, r, ct));
 
     // messages with AutVent
@@ -156,6 +157,9 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpGet("users")] public async Task<IActionResult> Users([FromQuery] string? search, [FromQuery] string? country, [FromQuery] string? plan, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.UsersAsync(search, country, page, pageSize, ct, plan));
     /// <summary>Answers the student who sent this report, and only them.</summary>
     [HttpPost("reports/{id:long}/reply")] public async Task<IActionResult> ReplyToReport(long id, [FromBody] SendEduMessageRequest r, CancellationToken ct) => R(await admin.ReplyToReportAsync(CurrentUserId, id, r.Body, ct));
+    /// <summary>Students' "Ask why" questions. Answer one with reports/{id}/reply.</summary>
+    [HttpGet("asks")] public async Task<IActionResult> Asks([FromQuery] string? status, [FromQuery] long? subjectId, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.AsksAsync(status, subjectId, page, pageSize, ct));
+    [HttpPost("asks/{id:long}/close")] public async Task<IActionResult> CloseAsk(long id, CancellationToken ct) => R(await admin.CloseAskAsync(CurrentUserId, id, ct));
     [HttpGet("messages")] public async Task<IActionResult> Messages([FromQuery] string? search, [FromQuery] bool unreadOnly, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.MessagesAsync(search, unreadOnly, page, pageSize, ct));
     [HttpGet("messages/unread")] public async Task<IActionResult> UnreadMessages(CancellationToken ct) => R(await admin.UnreadMessagesAsync(ct));
     [HttpGet("messages/{userId:long}")] public async Task<IActionResult> MessageThread(long userId, CancellationToken ct) => R(await admin.MessageThreadAsync(userId, ct));

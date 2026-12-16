@@ -78,6 +78,12 @@ public sealed class ReportEduQuestionRequest
     public string? Note { get; init; }
 }
 
+public sealed class AskWhyEduRequest
+{
+    public int Index { get; init; }
+    public string? Question { get; init; }
+}
+
 /// <summary>A rating of Edu itself (see EduReview).</summary>
 public sealed class RateEduRequest
 {

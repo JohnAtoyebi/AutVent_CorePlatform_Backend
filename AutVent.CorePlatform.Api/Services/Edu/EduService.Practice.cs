@@ -359,10 +359,10 @@ public sealed partial class EduService
         var questionId = items[r.Index].Q;
         var now = DateTime.UtcNow;
         var open = await unitOfWork.Query<EduQuestionReport>()
-            .FirstOrDefaultAsync(x => x.QuestionId == questionId && x.UserId == userId && x.ResolvedAtUtc == null && !x.IsDeleted, ct);
+            .FirstOrDefaultAsync(x => x.QuestionId == questionId && x.UserId == userId && x.Reason != EduReportReason.AskWhy && x.ResolvedAtUtc == null && !x.IsDeleted, ct);
         if (open is null)
         {
-            var today = await unitOfWork.Query<EduQuestionReport>().CountAsync(x => x.UserId == userId && x.DateCreated > now.AddDays(-1), ct);
+            var today = await unitOfWork.Query<EduQuestionReport>().CountAsync(x => x.UserId == userId && x.Reason != EduReportReason.AskWhy && x.DateCreated > now.AddDays(-1), ct);
             if (today >= 50) return Fail(StatusCodes.Status429TooManyRequests, "You've reported a lot of questions today. Try again tomorrow.", "DailyLimit");
             await unitOfWork.CreateAsync(new EduQuestionReport
             {
@@ -501,8 +501,9 @@ public sealed partial class EduService
         var locked = (Read<List<int>>(s.CheckedJson) ?? []).ToHashSet();
         var flagged = (Read<List<int>>(s.FlaggedJson) ?? []).ToHashSet();
         var reported = (await unitOfWork.Query<EduQuestionReport>()
-            .Where(x => x.UserId == s.UserId && ids.Contains(x.QuestionId) && x.ResolvedAtUtc == null && !x.IsDeleted)
+            .Where(x => x.UserId == s.UserId && ids.Contains(x.QuestionId) && x.Reason != EduReportReason.AskWhy && x.ResolvedAtUtc == null && !x.IsDeleted)
             .Select(x => x.QuestionId).ToListAsync(ct)).ToHashSet();
+        var asks = await MyAsksAsync(s.UserId, ids, ct);
         var done = s.Status == "Submitted";
         var (_, limits) = PlanFor(ctx.Config, ctx.Profile);
         var explain = limits.Explanations || s.Mode == "Course";
@@ -534,6 +535,7 @@ public sealed partial class EduService
                 year = q?.Year,
                 flagged = flagged.Contains(index),
                 reported = reported.Contains(item.Q),
+                ask = asks.GetValueOrDefault(item.Q),
             };
         }).ToList();
 
