@@ -45,6 +45,8 @@ public sealed class EduConfig
     public bool WhatsAppEnabled { get; set; }
     /// <summary>The WhatsApp number that button opens, with its country code.</summary>
     public string WhatsAppNumber { get; set; } = "+2348021484456";
+    /// <summary>AutVent's WhatsApp group or channel, shown on students' Home once they've signed in. Empty = not shown.</summary>
+    public string WhatsAppGroupLink { get; set; } = "https://chat.whatsapp.com/CpAL0WCLz9G6L3kEQKN7VY";
     public int DefaultQuestionCount { get; set; } = 20;
     public int MaxQuestionCount { get; set; } = 100;
     public DateTime? UpdatedAt { get; set; }
@@ -136,6 +138,7 @@ public sealed partial class EduService(
         config.SupportPhone = (config.SupportPhone ?? string.Empty).Trim();
         config.SupportEmail = (config.SupportEmail ?? string.Empty).Trim().ToLowerInvariant();
         config.WhatsAppNumber = (config.WhatsAppNumber ?? string.Empty).Trim();
+        config.WhatsAppGroupLink = (config.WhatsAppGroupLink ?? string.Empty).Trim();
         config.FreeTrialDays = Math.Clamp(config.FreeTrialDays, 0, 365);
         // Kept from the saved config: the start only resets if the trial is switched off and on again.
         var savedTrialStart = (await GetConfigAsync(ct)).FreeTrialStartedAt;
@@ -508,6 +511,8 @@ public sealed partial class EduService(
             plans = cfg.PaidPlansEnabled ? cfg.Plans.Where(x => x.IsActive).ToList() : [],
             children, parents, courses,
             messages = new { any = messaged, unread = unreadMessages },
+            // Only here, never in the public catalogue: anyone with the link can join.
+            whatsAppGroupLink = cfg.WhatsAppGroupLink is { Length: > 0 } group ? group : null,
         });
     }
 
