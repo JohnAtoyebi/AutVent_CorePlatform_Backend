@@ -135,6 +135,8 @@ internal static class EduModelConfiguration
             e.Property(x => x.Location).HasMaxLength(200);
             e.Property(x => x.ButtonLabel).HasMaxLength(40);
             e.Property(x => x.ButtonLink).HasMaxLength(500);
+            e.Property(x => x.ImageUrl).HasMaxLength(500);
+            e.Property(x => x.ImageAlt).HasMaxLength(300);
             e.Property(x => x.Audience).HasMaxLength(20);
             e.Property(x => x.Country).HasMaxLength(2);
             e.Property(x => x.Plan).HasMaxLength(10);

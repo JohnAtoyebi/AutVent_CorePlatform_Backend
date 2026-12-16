@@ -158,6 +158,10 @@ public class EduBroadcast : BaseEntity
     public string? Location { get; set; }
     public string? ButtonLabel { get; set; }
     public string? ButtonLink { get; set; }
+    /// <summary>A picture above the message, e.g. a flier. Always one uploaded here.</summary>
+    public string? ImageUrl { get; set; }
+    /// <summary>What the picture says, for people whose email app doesn't show it. The heading when blank.</summary>
+    public string? ImageAlt { get; set; }
 
     /// <summary>everyone, students, parents or tutors.</summary>
     public string Audience { get; set; } = "everyone";

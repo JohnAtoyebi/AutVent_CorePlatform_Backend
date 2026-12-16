@@ -130,7 +130,7 @@ public sealed class SaveEduQuestionRequest
     public long? CourseId { get; init; }
 }
 
-/// <summary>A diagram for a question: a PNG, JPEG or WebP, base64.</summary>
+/// <summary>A picture, e.g. a diagram for a question or a flier for a broadcast: a PNG, JPEG or WebP, base64.</summary>
 public sealed class UploadEduImageRequest
 {
     public string? Data { get; init; }
@@ -300,6 +300,9 @@ public sealed class EduBroadcastRequest
     public string? Location { get; init; }
     public string? ButtonLabel { get; init; }
     public string? ButtonLink { get; init; }
+    /// <summary>The address the broadcast image upload returned.</summary>
+    public string? ImageUrl { get; init; }
+    public string? ImageAlt { get; init; }
     public string? Audience { get; init; }
     public string? Country { get; init; }
     public string? Plan { get; init; }
