@@ -87,6 +87,20 @@ internal static class EduModelConfiguration
             e.HasIndex(x => new { x.QuestionId, x.ResolvedAtUtc });
             e.HasIndex(x => x.UserId);
         });
+        b.Entity<EduConversation>(e =>
+        {
+            e.Property(x => x.LastMessagePreview).HasMaxLength(200);
+            e.HasIndex(x => x.UserId).IsUnique();
+            e.HasIndex(x => x.LastMessageAtUtc);
+        });
+        b.Entity<EduMessage>(e =>
+        {
+            e.Property(x => x.SenderName).HasMaxLength(200);
+            e.Property(x => x.Body).HasMaxLength(2000);
+            e.Property(x => x.QuestionText).HasMaxLength(1000);
+            e.HasIndex(x => new { x.ConversationId, x.Id });
+            e.HasIndex(x => x.ReportId);
+        });
         b.Entity<EduCourse>(e =>
         {
             e.Property(x => x.Title).HasMaxLength(200).IsRequired();

@@ -43,6 +43,12 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpPost("sessions/{id:long}/report")] public async Task<IActionResult> Report(long id, [FromBody] ReportEduQuestionRequest r, CancellationToken ct) => R(await edu.ReportQuestionAsync(CurrentUserId, id, r, ct));
     [HttpPost("sessions/{id:long}/submit")] public async Task<IActionResult> Submit(long id, [FromBody] SaveEduAnswersRequest r, CancellationToken ct) => R(await edu.SubmitAsync(CurrentUserId, id, r, ct));
 
+    // messages with AutVent
+    [HttpGet("messages")] public async Task<IActionResult> Messages(CancellationToken ct) => R(await edu.MyMessagesAsync(CurrentUserId, ct));
+    [HttpGet("messages/unread")] public async Task<IActionResult> UnreadMessages(CancellationToken ct) => R(await edu.MyUnreadMessagesAsync(CurrentUserId, ct));
+    [HttpPost("messages")] public async Task<IActionResult> SendMessage([FromBody] SendEduMessageRequest r, CancellationToken ct) => R(await edu.SendMyMessageAsync(CurrentUserId, r.Body, ct));
+    [HttpPost("messages/read")] public async Task<IActionResult> ReadMessages([FromBody] ReadEduMessagesRequest r, CancellationToken ct) => R(await edu.ReadMyMessagesAsync(CurrentUserId, r.UpTo, ct));
+
     // rating Edu
     /// <summary>Whether to ask this person to rate Edu now.</summary>
     [HttpGet("review")] public async Task<IActionResult> Review(CancellationToken ct) => R(await edu.ReviewPromptAsync(CurrentUserId, ct));
@@ -142,6 +148,13 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPost("certificates/{code}/revoke")] public async Task<IActionResult> Revoke(string code, CancellationToken ct) => R(await edu.RevokeCertificateAsync(CurrentUserId, code, true, ct));
 
     [HttpGet("users")] public async Task<IActionResult> Users([FromQuery] string? search, [FromQuery] string? country, [FromQuery] string? plan, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.UsersAsync(search, country, page, pageSize, ct, plan));
+    /// <summary>Answers the student who sent this report, and only them.</summary>
+    [HttpPost("reports/{id:long}/reply")] public async Task<IActionResult> ReplyToReport(long id, [FromBody] SendEduMessageRequest r, CancellationToken ct) => R(await admin.ReplyToReportAsync(CurrentUserId, id, r.Body, ct));
+    [HttpGet("messages")] public async Task<IActionResult> Messages([FromQuery] string? search, [FromQuery] bool unreadOnly, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.MessagesAsync(search, unreadOnly, page, pageSize, ct));
+    [HttpGet("messages/unread")] public async Task<IActionResult> UnreadMessages(CancellationToken ct) => R(await admin.UnreadMessagesAsync(ct));
+    [HttpGet("messages/{userId:long}")] public async Task<IActionResult> MessageThread(long userId, CancellationToken ct) => R(await admin.MessageThreadAsync(userId, ct));
+    [HttpPost("messages/{userId:long}")] public async Task<IActionResult> SendMessage(long userId, [FromBody] SendEduMessageRequest r, CancellationToken ct) => R(await admin.SendMessageAsync(CurrentUserId, userId, r.Body, ct));
+    [HttpPost("messages/{userId:long}/read")] public async Task<IActionResult> ReadMessages(long userId, [FromBody] ReadEduMessagesRequest r, CancellationToken ct) => R(await admin.ReadMessagesAsync(userId, r.UpTo, ct));
     [HttpGet("broadcasts")] public async Task<IActionResult> Broadcasts([FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.BroadcastsAsync(page, pageSize, ct));
     [HttpGet("broadcasts/audience")] public async Task<IActionResult> BroadcastAudience([FromQuery] string? audience, [FromQuery] string? country, [FromQuery] string? plan, CancellationToken ct) => R(await admin.BroadcastAudienceAsync(audience, country, plan, ct));
     [HttpPost("broadcasts")] public async Task<IActionResult> CreateBroadcast([FromBody] EduBroadcastRequest r, CancellationToken ct) => R(await admin.CreateBroadcastAsync(CurrentUserId, r, ct));

@@ -463,6 +463,7 @@ public sealed partial class EduService(
             ? await unitOfWork.Query<EduParentLink>().CountAsync(x => x.ParentUserId == userId && !x.IsDeleted, ct) : 0;
         var parents = await unitOfWork.Query<EduParentLink>().CountAsync(x => x.StudentUserId == userId && !x.IsDeleted, ct);
         var courses = await unitOfWork.Query<EduEnrollment>().CountAsync(x => x.UserId == userId && !x.IsDeleted, ct);
+        var (messaged, unreadMessages) = await MyMessageCountsAsync(userId, ct);
         return Ok(new
         {
             enabled = cfg.Enabled,
@@ -499,6 +500,7 @@ public sealed partial class EduService(
             paidPlansEnabled = cfg.PaidPlansEnabled,
             plans = cfg.PaidPlansEnabled ? cfg.Plans.Where(x => x.IsActive).ToList() : [],
             children, parents, courses,
+            messages = new { any = messaged, unread = unreadMessages },
         });
     }
 

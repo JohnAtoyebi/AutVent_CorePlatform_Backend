@@ -59,6 +59,17 @@ public sealed class SaveEduAnswersRequest
     public List<int>? Flagged { get; init; }
 }
 
+public sealed class SendEduMessageRequest
+{
+    public string? Body { get; init; }
+}
+
+public sealed class ReadEduMessagesRequest
+{
+    /// <summary>The last message that was on screen.</summary>
+    public long UpTo { get; init; }
+}
+
 public sealed class ReportEduQuestionRequest
 {
     public int Index { get; init; }
