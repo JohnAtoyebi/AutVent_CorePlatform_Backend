@@ -171,6 +171,8 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPost("broadcasts/image"), RequestSizeLimit(1024 * 1024)] public async Task<IActionResult> UploadBroadcastImage([FromBody] UploadEduImageRequest r, CancellationToken ct) => R(await edu.UploadBroadcastImageAsync(r, ct));
     [HttpPost("broadcasts/test")] public async Task<IActionResult> TestBroadcast([FromBody] EduBroadcastRequest r, CancellationToken ct) => R(await admin.TestBroadcastAsync(CurrentUserId, r, ct));
     [HttpPost("broadcasts/{id:long}/cancel")] public async Task<IActionResult> CancelBroadcast(long id, CancellationToken ct) => R(await admin.CancelBroadcastAsync(CurrentUserId, id, ct));
+    /// <summary>Sends a broadcast again to the people whose email failed, and nobody else.</summary>
+    [HttpPost("broadcasts/{id:long}/resend-missed")] public async Task<IActionResult> ResendMissed(long id, CancellationToken ct) => R(await admin.ResendMissedBroadcastAsync(id, ct));
     [HttpGet("reviews")] public async Task<IActionResult> Reviews([FromQuery] string? status, [FromQuery] int? stars, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.ReviewsAsync(status, stars, page, pageSize, ct));
     [HttpPut("reviews/settings")] public async Task<IActionResult> ReviewSettings([FromBody] EduReviewSettings r, CancellationToken ct) => R(await admin.SaveReviewSettingsAsync(CurrentUserId, r, ct));
     [HttpPost("reviews/{id:long}/decide")] public async Task<IActionResult> DecideReview(long id, [FromBody] DecideEduReviewRequest r, CancellationToken ct) => R(await admin.DecideReviewAsync(CurrentUserId, id, r, ct));

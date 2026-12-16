@@ -16,13 +16,15 @@ public sealed partial class AdminEduService
         var total = await q.CountAsync(ct);
         var rows = await q.OrderByDescending(x => x.SendAtUtc).ThenByDescending(x => x.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        var missed = await edu.MissedBroadcastsAsync(rows, ct);
         return Ok(new
         {
-            total, page, pageSize,
+            total, page, pageSize, goingOut = edu.BroadcastsGoingOut,
             broadcasts = rows.Select(x => new
             {
                 x.Id, x.Subject, x.Eyebrow, x.Heading, x.Message, x.EventAtUtc, x.Location, x.ButtonLabel, x.ButtonLink, x.ImageUrl, x.ImageAlt,
                 x.Audience, x.Country, x.Plan, x.Status, x.SendAtUtc, x.SentAtUtc, x.Recipients, createdBy = x.CreatedByName, created = x.DateCreated,
+                missed = missed.GetValueOrDefault(x.Id)?.Emails.Count ?? 0, missedError = missed.GetValueOrDefault(x.Id)?.Error,
             }).ToList(),
         });
     }
@@ -82,6 +84,13 @@ public sealed partial class AdminEduService
         unitOfWork.Update(b);
         await unitOfWork.SaveChangesAsync(ct);
         return Ok(new { b.Id, b.Status }, "Broadcast cancelled");
+    }
+
+    /// <summary>Sends it again to the people whose email failed, and nobody else.</summary>
+    public async Task<ApiResponse<object>> ResendMissedBroadcastAsync(long id, CancellationToken ct)
+    {
+        var b = await unitOfWork.Query<EduBroadcast>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        return b is null ? NotFound("Broadcast") : await edu.ResendMissedAsync(b, ct);
     }
 
     private static (string Audience, string? Country, string? Plan, ApiResponse<object>? Error) Audience(string? audience, string? country, string? plan)

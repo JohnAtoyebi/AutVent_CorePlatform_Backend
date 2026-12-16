@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 using AutVent.CorePlatform.Api.Common.Email;
 
@@ -11,6 +12,9 @@ namespace AutVent.CorePlatform.Api.Infrastructure.Email;
 public interface IOrgEmailQueue
 {
     void Enqueue(EmailMessage message);
+
+    /// <summary>Emails of this kind that are waiting or being sent right now.</summary>
+    int InProgress(string kind);
 }
 
 public sealed class OrgEmailQueue : IOrgEmailQueue
@@ -20,7 +24,18 @@ public sealed class OrgEmailQueue : IOrgEmailQueue
 
     public ChannelReader<EmailMessage> Reader => _channel.Reader;
 
-    public void Enqueue(EmailMessage message) => _channel.Writer.TryWrite(message);
+    private readonly ConcurrentDictionary<string, int> _inProgress = new();
+
+    public void Enqueue(EmailMessage message)
+    {
+        _inProgress.AddOrUpdate(message.Kind ?? "", 1, (_, n) => n + 1);
+        _channel.Writer.TryWrite(message);
+    }
+
+    public int InProgress(string kind) => _inProgress.GetValueOrDefault(kind);
+
+    /// <summary>The dispatcher is finished with it, whether it went or failed.</summary>
+    public void Done(EmailMessage message) => _inProgress.AddOrUpdate(message.Kind ?? "", 0, (_, n) => Math.Max(0, n - 1));
 
     /// <summary>Emails waiting to be handed to the provider.</summary>
     public int Pending => _channel.Reader.CanCount ? _channel.Reader.Count : 0;
@@ -52,6 +67,10 @@ public sealed class OrgEmailDispatcher(
             catch (Exception ex)
             {
                 logger.LogError(ex, "Organization email to {To} failed.", message.To);
+            }
+            finally
+            {
+                queue.Done(message);
             }
 
             await Task.Delay(Pace, stoppingToken);
