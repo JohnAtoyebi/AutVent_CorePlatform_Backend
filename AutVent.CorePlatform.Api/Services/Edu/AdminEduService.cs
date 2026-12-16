@@ -293,7 +293,11 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         else if (!includeCourse && courseId is null) q = q.Where(x => x.CourseId == null);
         var (rows, ids, total) = await edu.ListQuestionsAsync(q, status, subjectId, courseId, search, (page - 1) * pageSize, pageSize, ct);
         var reports = await open.Where(x => ids.Contains(x.QuestionId)).OrderByDescending(x => x.Id)
-            .Select(x => new { x.Id, x.QuestionId, x.UserName, x.Reason, x.Note, x.DateCreated }).Take(500).ToListAsync(ct);
+            .Select(x => new
+            {
+                x.Id, x.QuestionId, x.UserId, x.UserName, x.Reason, x.Note, x.DateCreated,
+                repliedAt = unitOfWork.Query<EduMessage>().Where(m => m.ReportId == x.Id && !m.IsDeleted).Max(m => (DateTime?)m.DateCreated),
+            }).Take(500).ToListAsync(ct);
         return Ok(new { questions = rows, total, page, pageSize, reports });
     }
 

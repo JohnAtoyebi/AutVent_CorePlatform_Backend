@@ -254,6 +254,34 @@ public class EduQuestionReport : BaseEntity
     public string? ResolvedByName { get; set; }
 }
 
+/// <summary>The one private conversation between AutVent and a person on Edu. Made when AutVent first writes to them.</summary>
+public class EduConversation : BaseEntity
+{
+    public long UserId { get; set; }
+    public DateTime? LastMessageAtUtc { get; set; }
+    /// <summary>Start of the latest message, for the admin list.</summary>
+    public string? LastMessagePreview { get; set; }
+    public bool LastFromAutVent { get; set; }
+    /// <summary>The last message the student has opened; AutVent's messages after it are unread.</summary>
+    public long StudentReadId { get; set; }
+    /// <summary>The last message anyone at AutVent has opened; the student's messages after it are unread.</summary>
+    public long AdminReadId { get; set; }
+}
+
+public class EduMessage : BaseEntity
+{
+    public long ConversationId { get; set; }
+    public long SenderUserId { get; set; }
+    public string SenderName { get; set; } = string.Empty;
+    public bool FromAutVent { get; set; }
+    public string Body { get; set; } = string.Empty;
+    /// <summary>Set when AutVent is answering a question the student reported.</summary>
+    public long? ReportId { get; set; }
+    public long? QuestionId { get; set; }
+    /// <summary>The question as it read when AutVent replied.</summary>
+    public string? QuestionText { get; set; }
+}
+
 public static class EduReviewStatus
 {
     /// <summary>They were asked and chose "Not now". No rating yet.</summary>
