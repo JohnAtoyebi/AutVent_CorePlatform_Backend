@@ -4,6 +4,7 @@ using AutVent.CorePlatform.Api.Infrastructure;
 using AutVent.CorePlatform.Api.Services.Edu;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace AutVent.CorePlatform.Api.Controllers;
 
@@ -82,6 +83,11 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpPost("plans/{code}/checkout")] public async Task<IActionResult> Checkout(string code, CancellationToken ct) => R(await edu.CheckoutAsync(CurrentUserId, code, null, ct));
     /// <summary>A parent pays for a plan on a child's account (a child they follow).</summary>
     [HttpPost("plans/{code}/checkout/for/{studentId:long}")] public async Task<IActionResult> CheckoutForChild(string code, long studentId, CancellationToken ct) => R(await edu.CheckoutAsync(CurrentUserId, code, studentId, ct));
+    [HttpPost("plans/{code}/pay-link")] public async Task<IActionResult> PayLink(string code, CancellationToken ct) => R(await edu.CreatePayLinkAsync(CurrentUserId, code, ct));
+    // For whoever opens a "pay for me" link: no account, and only what they need to see.
+    [AllowAnonymous, EnableRateLimiting("auth"), HttpGet("pay-links/{token}")] public async Task<IActionResult> OpenPayLink(string token, CancellationToken ct) => R(await edu.PayLinkAsync(token, ct));
+    [AllowAnonymous, EnableRateLimiting("auth"), HttpPost("pay-links/{token}/checkout")] public async Task<IActionResult> PayLinkCheckout(string token, [FromBody] PayEduLinkRequest r, CancellationToken ct) => R(await edu.PayLinkCheckoutAsync(token, r, ct));
+    [AllowAnonymous, EnableRateLimiting("auth"), HttpGet("pay-links/{token}/payments/{reference}")] public async Task<IActionResult> PayLinkPayment(string token, string reference, CancellationToken ct) => R(await edu.PayLinkPaymentAsync(token, reference, ct));
     [HttpGet("plans/payments/{reference}")] public async Task<IActionResult> PaymentStatus(string reference, CancellationToken ct) => R(await edu.PaymentStatusAsync(CurrentUserId, reference, ct));
     [HttpGet("plans/payments")] public async Task<IActionResult> Payments([FromQuery] int page, CancellationToken ct) => R(await edu.MyPaymentsAsync(CurrentUserId, page, ct));
 

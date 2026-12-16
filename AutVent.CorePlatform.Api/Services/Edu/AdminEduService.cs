@@ -88,6 +88,10 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var email = config.SupportEmail?.Trim();
         if (!string.IsNullOrEmpty(email) && (email.Length > 150 || !System.Text.RegularExpressions.Regex.IsMatch(email, @"^[A-Za-z0-9._+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+\z")))
             return Bad("Enter an email address like edu@autvent.com, or leave it blank to hide it");
+        // WhatsApp opens a chat only with the full international number, so a local one (0802…) is refused.
+        var whatsApp = config.WhatsAppNumber?.Trim();
+        if (string.IsNullOrEmpty(whatsApp) ? config.WhatsAppEnabled : !System.Text.RegularExpressions.Regex.IsMatch(whatsApp, @"^\+[1-9][0-9 ()\-]{6,20}[0-9]\z"))
+            return Bad("Enter the WhatsApp number with its country code, like +234 802 148 4456");
         var saved = await edu.SaveConfigAsync(config, admin.FullName, ct);
         return Ok(saved, "Edu settings saved");
     }
@@ -649,7 +653,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             .Select(x => new
             {
                 x.p.Reference, x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.PlanName, x.p.Amount, x.p.Days, x.p.Status, x.p.PaidAtUtc, x.p.IsGrant, x.p.DateCreated,
-                x.p.CourseId, x.p.PaidByUserId,
+                x.p.CourseId, x.p.PaidByUserId, byLink = x.p.PayLinkId != null, x.p.PayerEmail,
                 paidBy = x.p.PaidByUserId == null ? null : unitOfWork.Query<User>().Where(u => u.Id == x.p.PaidByUserId).Select(u => u.FullName).FirstOrDefault(),
             })
             .ToListAsync(ct);

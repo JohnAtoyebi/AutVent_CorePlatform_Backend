@@ -41,6 +41,10 @@ public sealed class EduConfig
     public string SupportPhone { get; set; } = "+2348021484456";
     /// <summary>The address on Edu's Contact page. Empty = not shown (the form is still there).</summary>
     public string SupportEmail { get; set; } = "edu@autvent.com";
+    /// <summary>The "Chat with us on WhatsApp" button. Off until the admin switches it on.</summary>
+    public bool WhatsAppEnabled { get; set; }
+    /// <summary>The WhatsApp number that button opens, with its country code.</summary>
+    public string WhatsAppNumber { get; set; } = "+2348021484456";
     public int DefaultQuestionCount { get; set; } = 20;
     public int MaxQuestionCount { get; set; } = 100;
     public DateTime? UpdatedAt { get; set; }
@@ -131,6 +135,7 @@ public sealed partial class EduService(
         config.Free.MocksPerDay = Math.Max(0, config.Free.MocksPerDay);
         config.SupportPhone = (config.SupportPhone ?? string.Empty).Trim();
         config.SupportEmail = (config.SupportEmail ?? string.Empty).Trim().ToLowerInvariant();
+        config.WhatsAppNumber = (config.WhatsAppNumber ?? string.Empty).Trim();
         config.FreeTrialDays = Math.Clamp(config.FreeTrialDays, 0, 365);
         // Kept from the saved config: the start only resets if the trial is switched off and on again.
         var savedTrialStart = (await GetConfigAsync(ct)).FreeTrialStartedAt;
@@ -304,6 +309,8 @@ public sealed partial class EduService(
             maxQuestionCount = cfg.MaxQuestionCount,
             supportPhone = cfg.SupportPhone,
             supportEmail = cfg.SupportEmail,
+            // Nothing goes out while the button is off.
+            whatsAppNumber = cfg.WhatsAppEnabled && cfg.WhatsAppNumber.Length > 0 ? cfg.WhatsAppNumber : null,
             exams,
             subjects,
         });

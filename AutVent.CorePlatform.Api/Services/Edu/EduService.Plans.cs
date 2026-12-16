@@ -118,10 +118,12 @@ public sealed partial class EduService
                 if (course is not null) await EnrollAsync(course, payment.UserId, ct);
             }
             else await ApplyPlanAsync(payment.UserId, payment.PlanCode, payment.Days, ct);
+            if (payment.PayLinkId is { } linkId) await ClosePayLinkAsync(linkId, payment.PaidAtUtc.Value, ct);
             await RecordEarningsAsync(payment, course, ct);
             await unitOfWork.SaveChangesAsync(ct);
+            if (payment.PayLinkId is not null) await QueuePlanPaidEmailAsync(payment, ct);
             var done = course is not null ? $"Payment received. You've joined {course.Title}."
-                : payment.PaidByUserId is not null ? "Payment received. Their plan is active." : "Payment received. Your plan is active.";
+                : payment.PaidByUserId is not null || payment.PayLinkId is not null ? "Payment received. Their plan is active." : "Payment received. Your plan is active.";
             return (Ok(PaymentView(payment), done), false);
         }
         finally { PaymentLock.Release(); }
@@ -170,14 +172,16 @@ public sealed partial class EduService
     public async Task<ApiResponse<object>> MyPaymentsAsync(long userId, int page, CancellationToken ct)
     {
         const int pageSize = 20;
-        var q = unitOfWork.Query<EduPayment>().Where(x => (x.UserId == userId || x.PaidByUserId == userId) && !x.IsDeleted && x.Status != "Pending");
+        var q = unitOfWork.Query<EduPayment>().Where(x => (x.UserId == userId || x.PaidByUserId == userId) && !x.IsDeleted && x.Status != "Pending"
+            // Someone else's failed try at a student's link isn't the student's to worry about.
+            && (x.PayLinkId == null || x.Status == "Paid"));
         var total = await q.CountAsync(ct);
         var pages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
         page = Math.Clamp(page, 1, pages);
         var rows = await q.OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(x => new
             {
-                x.Reference, x.PlanName, x.Amount, x.Days, x.Status, x.PaidAtUtc, x.IsGrant, x.CourseId,
+                x.Reference, x.PlanName, x.Amount, x.Days, x.Status, x.PaidAtUtc, x.IsGrant, x.CourseId, byLink = x.PayLinkId != null,
                 // Who it was for, when a parent paid for their child; who paid, when the child is looking.
                 forName = x.PaidByUserId == userId ? unitOfWork.Query<User>().Where(u => u.Id == x.UserId).Select(u => u.FullName).FirstOrDefault() : null,
                 paidByName = x.PaidByUserId != null && x.PaidByUserId != userId ? unitOfWork.Query<User>().Where(u => u.Id == x.PaidByUserId).Select(u => u.FullName).FirstOrDefault() : null,
