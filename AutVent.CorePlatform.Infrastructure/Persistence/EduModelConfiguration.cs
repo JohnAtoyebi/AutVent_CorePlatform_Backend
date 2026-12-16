@@ -136,8 +136,17 @@ internal static class EduModelConfiguration
             e.Property(x => x.PlanName).HasMaxLength(120);
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.PayerEmail).HasMaxLength(150);
             e.HasIndex(x => x.UserId);
             e.HasIndex(x => x.CourseId);
+            e.HasIndex(x => x.PayLinkId);
+        });
+        b.Entity<EduPayLink>(e =>
+        {
+            e.Property(x => x.Token).HasMaxLength(40).IsRequired();
+            e.HasIndex(x => x.Token).IsUnique();
+            e.Property(x => x.PlanCode).HasMaxLength(40).IsRequired();
+            e.HasIndex(x => x.UserId);
         });
         b.Entity<EduProfile>(e => e.Property(x => x.EmailNews).HasDefaultValue(true));
         b.Entity<EduBroadcast>(e =>

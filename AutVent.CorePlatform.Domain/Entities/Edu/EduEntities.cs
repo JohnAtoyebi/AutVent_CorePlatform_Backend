@@ -410,4 +410,22 @@ public class EduPayment : BaseEntity
     public long? CourseId { get; set; }
     /// <summary>Set when a parent paid for their child's plan; <see cref="UserId"/> is the child who gets it.</summary>
     public long? PaidByUserId { get; set; }
+    /// <summary>Set when someone paid through a student's "pay for me" link (<see cref="EduPayLink"/>).</summary>
+    public long? PayLinkId { get; set; }
+    /// <summary>The email the person paying through a link gave for their receipt. They may have no AutVent account.</summary>
+    public string? PayerEmail { get; set; }
+}
+
+/// <summary>
+/// A link a student sends to someone who will pay for their plan. Whoever opens it needs no account and sees only
+/// the student's first name, the plan and its price. It stops working when it's paid or its time runs out.
+/// </summary>
+public class EduPayLink : BaseEntity
+{
+    public string Token { get; set; } = string.Empty;
+    /// <summary>The student who gets the plan.</summary>
+    public long UserId { get; set; }
+    public string PlanCode { get; set; } = string.Empty;
+    public DateTime ExpiresAtUtc { get; set; }
+    public DateTime? PaidAtUtc { get; set; }
 }
