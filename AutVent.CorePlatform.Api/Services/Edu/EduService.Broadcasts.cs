@@ -1,4 +1,6 @@
 using System.Globalization;
+using AutVent.CorePlatform.Api.Common.Requests;
+using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -78,6 +80,13 @@ public sealed partial class EduService
             .ToList();
     }
 
+    /// <summary>Stores a picture for a broadcast and returns its address. No WebP: some Outlook versions can't show it.</summary>
+    internal Task<ApiResponse<object>> UploadBroadcastImageAsync(UploadEduImageRequest r, CancellationToken ct) =>
+        SaveImageAsync(r, "broadcast", "edu/broadcasts", "Image added", false, ct);
+
+    /// <summary>Only pictures uploaded here: an outside address could change later, or track the people who open the email.</summary>
+    internal bool IsBroadcastImage(string url) => url.Length <= 500 && images.IsOwnImage(url);
+
     /// <summary>The email for one person. A null token leaves out the "stop these emails" link (a tutor with no profile).</summary>
     internal Common.Email.EmailMessage BroadcastEmail(EduBroadcast b, string email, string name, string? token)
     {
@@ -92,15 +101,24 @@ public sealed partial class EduService
             body += $"<table role=\"presentation\" style=\"width:100%;border-collapse:collapse;margin:4px 0 6px;background:#F4F3FA;border-radius:12px;\">{rows}</table>";
         }
         var hasButton = !string.IsNullOrWhiteSpace(b.ButtonLink) && !string.IsNullOrWhiteSpace(b.ButtonLabel);
+        var link = hasButton ? b.ButtonLink!.Trim() : EduBase();
+        var heading = string.IsNullOrWhiteSpace(b.Heading) ? b.Subject : b.Heading;
+        if (!string.IsNullOrWhiteSpace(b.ImageUrl))
+        {
+            // It opens the button's link. The width is the card's text width, which Outlook reads from the attribute.
+            var alt = string.IsNullOrWhiteSpace(b.ImageAlt) ? heading : b.ImageAlt;
+            body = $"<a href=\"{Enc(link)}\" style=\"display:block;margin:0 0 22px;text-decoration:none;color:#17142B;\">"
+                + $"<img src=\"{Enc(b.ImageUrl)}\" alt=\"{Enc(alt)}\" width=\"508\" style=\"display:block;width:100%;max-width:508px;height:auto;border:0;border-radius:16px;font-size:14px;line-height:1.5;\" /></a>" + body;
+        }
         return EmailTemplates.EduNotice(
             email, name,
             subject: b.Subject,
             eyebrow: string.IsNullOrWhiteSpace(b.Eyebrow) ? "From AutVent Edu" : b.Eyebrow,
-            heading: string.IsNullOrWhiteSpace(b.Heading) ? b.Subject : b.Heading,
+            heading: heading,
             intro: "",
             bodyHtml: body,
             ctaLabel: hasButton ? b.ButtonLabel!.Trim() : "Open AutVent Edu",
-            ctaLink: hasButton ? b.ButtonLink!.Trim() : EduBase(),
+            ctaLink: link,
             footerHtml: Footer("You're getting this because you're on AutVent Edu.", token, EmailKinds.News),
             kind: BroadcastKind, options: emailOptions);
     }

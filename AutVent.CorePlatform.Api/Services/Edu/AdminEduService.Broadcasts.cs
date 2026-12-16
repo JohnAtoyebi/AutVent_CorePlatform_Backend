@@ -21,7 +21,7 @@ public sealed partial class AdminEduService
             total, page, pageSize,
             broadcasts = rows.Select(x => new
             {
-                x.Id, x.Subject, x.Eyebrow, x.Heading, x.Message, x.EventAtUtc, x.Location, x.ButtonLabel, x.ButtonLink,
+                x.Id, x.Subject, x.Eyebrow, x.Heading, x.Message, x.EventAtUtc, x.Location, x.ButtonLabel, x.ButtonLink, x.ImageUrl, x.ImageAlt,
                 x.Audience, x.Country, x.Plan, x.Status, x.SendAtUtc, x.SentAtUtc, x.Recipients, createdBy = x.CreatedByName, created = x.DateCreated,
             }).ToList(),
         });
@@ -94,7 +94,7 @@ public sealed partial class AdminEduService
         return (a, c, a == "students" ? p : null, null);
     }
 
-    private static (EduBroadcast? Broadcast, ApiResponse<object>? Error) Build(EduBroadcastRequest r)
+    private (EduBroadcast? Broadcast, ApiResponse<object>? Error) Build(EduBroadcastRequest r)
     {
         var (audience, country, plan, error) = Audience(r.Audience, r.Country, r.Plan);
         if (error is not null) return (null, error);
@@ -116,6 +116,10 @@ public sealed partial class AdminEduService
             if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || link.Length > 500)
                 return (null, Bad("The button's link must be a full https:// address"));
         }
+        var image = string.IsNullOrWhiteSpace(r.ImageUrl) ? null : r.ImageUrl.Trim();
+        var alt = (r.ImageAlt ?? "").Trim();
+        if (image is not null && !edu.IsBroadcastImage(image)) return (null, Bad("Upload the image here instead of linking to it"));
+        if (alt.Length > 300) return (null, Bad("Keep the image's description under 300 characters"));
         return (new EduBroadcast
         {
             Subject = subject,
@@ -126,6 +130,8 @@ public sealed partial class AdminEduService
             Location = string.IsNullOrWhiteSpace(r.Location) ? null : r.Location.Trim(),
             ButtonLabel = label.Length == 0 ? null : label,
             ButtonLink = link.Length == 0 ? null : link,
+            ImageUrl = image,
+            ImageAlt = image is null || alt.Length == 0 ? null : alt,
             Audience = audience,
             Country = country,
             Plan = plan,
