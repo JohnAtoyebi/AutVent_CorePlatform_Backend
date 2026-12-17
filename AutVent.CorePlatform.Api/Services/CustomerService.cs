@@ -159,6 +159,28 @@ public sealed class CustomerService(
             .Select(x => MapToResponse(x))
             .ToListAsync(cancellationToken);
 
+        var ids = items.Select(x => x.CustomerId).ToList();
+        var totals = await unitOfWork.Query<Sale>()
+            .Where(x => !x.IsDeleted && x.CustomerId != null && ids.Contains(x.CustomerId.Value))
+            .GroupBy(x => x.CustomerId!.Value)
+            .Select(g => new
+            {
+                CustomerId = g.Key,
+                Spent = g.Sum(x => x.TotalAmount),
+                Orders = g.Count(),
+                Outstanding = g.Sum(x => x.BalanceRemaining),
+                Last = g.Max(x => x.DateCreated)
+            })
+            .ToDictionaryAsync(x => x.CustomerId, cancellationToken);
+        foreach (var item in items)
+        {
+            var total = totals.GetValueOrDefault(item.CustomerId);
+            item.TotalSpent = total?.Spent ?? 0;
+            item.OrderCount = total?.Orders ?? 0;
+            item.OutstandingBalance = total?.Outstanding ?? 0;
+            item.LastPurchaseAt = total?.Last;
+        }
+
         var paged = new PagedResponse<CustomerResponse>
         {
             PageNumber = pageNumber,

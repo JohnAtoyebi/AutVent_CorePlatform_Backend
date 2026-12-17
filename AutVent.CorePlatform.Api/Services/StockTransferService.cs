@@ -49,6 +49,12 @@ public sealed class StockTransferService(IUnitOfWork unitOfWork, IAccessContext 
         // Load all source products
         var sourceProductIds = request.Items.Select(x => x.SourceProductId).ToList();
 
+        // Hold these rows until we save, so a sale at the same moment can't be overwritten.
+        await using var tx = await unitOfWork.BeginTransactionAsync(cancellationToken);
+        await unitOfWork.Query<Product>()
+            .Where(x => sourceProductIds.Contains(x.Id) && x.StoreId == request.SourceStoreId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, x => x.IsActive), cancellationToken);
+
         var sourceProducts = await unitOfWork.Query<Product>()
             .Where(x => sourceProductIds.Contains(x.Id) && x.StoreId == request.SourceStoreId && !x.IsDeleted)
             .ToListAsync(cancellationToken);
@@ -68,6 +74,9 @@ public sealed class StockTransferService(IUnitOfWork unitOfWork, IAccessContext 
         // Auto-match destination products by name; create missing ones from source
         var now = DateTime.UtcNow;
         var sourceNames = sourceProducts.Select(x => x.Name.ToLower()).ToList();
+        await unitOfWork.Query<Product>()
+            .Where(x => sourceNames.Contains(x.Name.ToLower()) && x.StoreId == request.DestinationStoreId && !x.IsDeleted)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, x => x.IsActive), cancellationToken);
         var existingDestinationProducts = await unitOfWork.Query<Product>()
             .Where(x => sourceNames.Contains(x.Name.ToLower()) && x.StoreId == request.DestinationStoreId && !x.IsDeleted)
             .ToListAsync(cancellationToken);
@@ -107,8 +116,10 @@ public sealed class StockTransferService(IUnitOfWork unitOfWork, IAccessContext 
             destinationProductMap[src.Name.ToLower()] = newProduct;
         }
 
-        // Validate sufficient stock in source
+        // Validate sufficient stock in source (the same product can be on more than one line)
         var insufficientStock = request.Items
+            .GroupBy(x => x.SourceProductId)
+            .Select(g => new { SourceProductId = g.Key, Quantity = g.Aggregate(0L, (sum, x) => x.Quantity > long.MaxValue - sum ? long.MaxValue : sum + x.Quantity) })
             .Where(x => sourceProductMap[x.SourceProductId].Quantity < x.Quantity)
             .Select(x => new ApiError(
                 "InsufficientStock",
@@ -176,6 +187,7 @@ public sealed class StockTransferService(IUnitOfWork unitOfWork, IAccessContext 
 
         await unitOfWork.CreateAsync(transfer, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        await unitOfWork.CommitTransactionAsync(tx, cancellationToken);
 
         var created = await unitOfWork.Query<StockTransfer>()
             .Include(x => x.SourceStore)

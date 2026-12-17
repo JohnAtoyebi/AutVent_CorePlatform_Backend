@@ -106,4 +106,23 @@ public sealed class PermissionAccessService(IUnitOfWork unitOfWork) : IPermissio
             .OrderBy(x => x)
             .ToListAsync(cancellationToken);
     }
+
+    public IQueryable<long> StaffStoreIds(long userId, params string[] anyOfPermissions)
+    {
+        var now = DateTime.UtcNow;
+        return unitOfWork.Query<Store>()
+            .Where(store => !store.IsDeleted && !store.Business.IsDeleted && unitOfWork.Query<Staff>().Any(x =>
+                x.UserId == userId &&
+                x.BusinessId == store.BusinessId &&
+                !x.IsDeleted &&
+                x.IsActive &&
+                !(x.RestrictionMode == RestrictionService.Blocked && (x.RestrictedUntil == null || x.RestrictedUntil > now)) &&
+                (x.HasAccessToAllStores || x.StoreAccess.Any(a => a.StoreId == store.Id && !a.IsDeleted && a.IsActive)) &&
+                x.Role.RolePermissions.Any(rp =>
+                    rp.IsActive && !rp.IsDeleted && rp.Permission.IsActive &&
+                    anyOfPermissions.Contains(rp.Permission.Name) &&
+                    !unitOfWork.Query<StaffPermissionRestriction>()
+                        .Any(r => r.StaffId == x.Id && r.PermissionId == rp.PermissionId && !r.IsDeleted))))
+            .Select(store => store.Id);
+    }
 }

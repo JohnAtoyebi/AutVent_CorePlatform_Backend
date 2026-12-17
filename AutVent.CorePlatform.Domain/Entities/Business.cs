@@ -44,6 +44,10 @@ public class Business : BaseEntity
     /// <summary>True when customers can open the shop and pay.</summary>
     public bool ShopEnabled { get; set; }
     public string? ShopDescription { get; set; }
+    /// <summary>Customers can collect online orders themselves.</summary>
+    public bool ShopPickupEnabled { get; set; }
+    /// <summary>Where and when to collect, shown to the customer.</summary>
+    public string? ShopPickupNote { get; set; }
     /// <summary>The branch whose products the shop lists and whose stock online sales reduce. Customers never see it.</summary>
     public long? ShopStoreId { get; set; }
     public virtual Store? ShopStore { get; set; }

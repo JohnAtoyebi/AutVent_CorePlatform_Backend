@@ -1,3 +1,4 @@
+using System.Globalization;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Domain.Entities;
@@ -11,7 +12,8 @@ public sealed class InventoryService(
     IUnitOfWork unitOfWork,
     IAuditLogService auditLogService,
     INotificationService notificationService,
-    IAccessContext accessContext) : IInventoryService
+    IAccessContext accessContext,
+    IPermissionAccessService permissionAccess) : IInventoryService
 {
     private const string SystemActor = "system";
     private const long DefaultLowStockThreshold = 5;
@@ -30,7 +32,8 @@ public sealed class InventoryService(
                 [new ApiError("StoreNotFound", "No store found for this id", nameof(storeId))]);
         }
 
-        if (!accessContext.IsPlatformAdmin && store.Business.UserId != userId)
+        if (!accessContext.IsPlatformAdmin && store.Business.UserId != userId &&
+            !await permissionAccess.StaffStoreIds(userId, "inventory.view").ContainsAsync(storeId, cancellationToken))
         {
             return ApiResponse<InventorySummaryResponse>.Failed(
                 StatusCodes.Status403Forbidden,
@@ -59,20 +62,20 @@ public sealed class InventoryService(
         var previousStartDate = startDate - periodDuration;
 
         var salesCurrentQuery = unitOfWork.Query<Sale>()
-            .Where(x => x.StoreId == storeId && x.DateCreated >= startDate && x.DateCreated <= endDate);
+            .Where(x => x.StoreId == storeId && !x.IsDeleted && x.DateCreated >= startDate && x.DateCreated <= endDate);
 
         var salesPreviousQuery = unitOfWork.Query<Sale>()
-            .Where(x => x.StoreId == storeId && x.DateCreated >= previousStartDate && x.DateCreated < previousEndDate);
+            .Where(x => x.StoreId == storeId && !x.IsDeleted && x.DateCreated >= previousStartDate && x.DateCreated < previousEndDate);
 
         var salesCount = await salesCurrentQuery.CountAsync(cancellationToken);
         var previousSalesCount = await salesPreviousQuery.CountAsync(cancellationToken);
 
         var productSoldCount = await unitOfWork.Query<SaleItem>()
-            .Where(x => x.Sale.StoreId == storeId && x.Sale.DateCreated >= startDate && x.Sale.DateCreated <= endDate)
+            .Where(x => x.Sale.StoreId == storeId && !x.Sale.IsDeleted && x.Sale.DateCreated >= startDate && x.Sale.DateCreated <= endDate)
             .SumAsync(x => (long?)x.Quantity, cancellationToken) ?? 0;
 
         var previousProductSoldCount = await unitOfWork.Query<SaleItem>()
-            .Where(x => x.Sale.StoreId == storeId && x.Sale.DateCreated >= previousStartDate && x.Sale.DateCreated < previousEndDate)
+            .Where(x => x.Sale.StoreId == storeId && !x.Sale.IsDeleted && x.Sale.DateCreated >= previousStartDate && x.Sale.DateCreated < previousEndDate)
             .SumAsync(x => (long?)x.Quantity, cancellationToken) ?? 0;
 
         var newCustomerCount = await unitOfWork.Query<Customer>()
@@ -143,7 +146,8 @@ public sealed class InventoryService(
                 [new ApiError("StoreNotFound", "No store found for this id", nameof(storeId))]);
         }
 
-        if (!accessContext.IsPlatformAdmin && store.Business.UserId != userId)
+        if (!accessContext.IsPlatformAdmin && store.Business.UserId != userId &&
+            !await permissionAccess.StaffStoreIds(userId, "inventory.view").ContainsAsync(storeId, cancellationToken))
         {
             return ApiResponse<PagedResponse<InventoryItemResponse>>.Failed(
                 StatusCodes.Status403Forbidden,
@@ -249,10 +253,10 @@ public sealed class InventoryService(
         query = sortBy switch
         {
             InventorySortBy.Oldest       => query.OrderBy(x => x.Id),
-            InventorySortBy.NameAsc      => query.OrderBy(x => x.Name),
-            InventorySortBy.NameDesc     => query.OrderByDescending(x => x.Name),
-            InventorySortBy.QuantityAsc  => query.OrderBy(x => x.Quantity),
-            InventorySortBy.QuantityDesc => query.OrderByDescending(x => x.Quantity),
+            InventorySortBy.NameAsc      => query.OrderBy(x => x.Name).ThenBy(x => x.Id),
+            InventorySortBy.NameDesc     => query.OrderByDescending(x => x.Name).ThenBy(x => x.Id),
+            InventorySortBy.QuantityAsc  => query.OrderBy(x => x.Quantity).ThenBy(x => x.Id),
+            InventorySortBy.QuantityDesc => query.OrderByDescending(x => x.Quantity).ThenBy(x => x.Id),
             _                            => query.OrderByDescending(x => x.Id)
         };
 
@@ -288,6 +292,12 @@ public sealed class InventoryService(
 
     public async Task<ApiResponse<InventoryItemResponse>> UpdateStockAsync(long productId, UpdateInventoryStockRequest request, long userId, long storeId, CancellationToken cancellationToken = default)
     {
+        // Hold these rows until we save, so a sale at the same moment can't be overwritten.
+        await using var tx = await unitOfWork.BeginTransactionAsync(cancellationToken);
+        await unitOfWork.Query<Product>()
+            .Where(x => x.Id == productId && x.StoreId == storeId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, x => x.IsActive), cancellationToken);
+
         var product = await unitOfWork.Query<Product>()
             .Include(x => x.Store)
             .ThenInclude(x => x.Business)
@@ -302,7 +312,8 @@ public sealed class InventoryService(
                 [new ApiError("ProductNotFound", "No product found for this id in the selected store", nameof(productId))]);
         }
 
-        if (!accessContext.IsPlatformAdmin && product.Store.Business.UserId != userId)
+        if (!accessContext.IsPlatformAdmin && product.Store.Business.UserId != userId &&
+            !await permissionAccess.StaffStoreIds(userId, "inventory.adjust").ContainsAsync(storeId, cancellationToken))
         {
             return ApiResponse<InventoryItemResponse>.Failed(
                 StatusCodes.Status403Forbidden,
@@ -315,7 +326,8 @@ public sealed class InventoryService(
             .Include(x => x.Business)
             .FirstOrDefaultAsync(x => x.Id == request.LocationStoreId, cancellationToken);
 
-        if (locationStore is null || (!accessContext.IsPlatformAdmin && locationStore.Business.UserId != userId))
+        if (locationStore is null || (!accessContext.IsPlatformAdmin && locationStore.Business.UserId != userId &&
+            !await permissionAccess.StaffStoreIds(userId, "inventory.adjust").ContainsAsync(locationStore.Id, cancellationToken)))
         {
             return ApiResponse<InventoryItemResponse>.Failed(
                 StatusCodes.Status403Forbidden,
@@ -332,7 +344,8 @@ public sealed class InventoryService(
             {
                 var incomingPrice = request.PurchaseCostPerUnit.Value;
                 var existingQty = product.Quantity;
-                var hasExistingPrice = decimal.TryParse(product.Price, out var existingPricePerUnit);
+                // What the business paid, not what it sells for: the selling price stays as the owner set it.
+                var hasExistingPrice = decimal.TryParse(product.CostPrice, NumberStyles.Number, CultureInfo.InvariantCulture, out var existingPricePerUnit);
 
                 decimal newPrice;
 
@@ -345,7 +358,7 @@ public sealed class InventoryService(
                     newPrice = ((existingQty * existingPricePerUnit) + (request.Quantity * incomingPrice)) / (existingQty + request.Quantity);
                 }
 
-                product.Price = Math.Round(newPrice, 2).ToString("F2");
+                product.CostPrice = Math.Round(newPrice, 2).ToString("F2", CultureInfo.InvariantCulture);
             }
 
             product.Quantity += request.Quantity;
@@ -368,6 +381,7 @@ public sealed class InventoryService(
 
         unitOfWork.Update(product);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        await unitOfWork.CommitTransactionAsync(tx, cancellationToken);
 
         // Log audit trail for stock adjustment
         var adjustmentType = request.Type == StockAdjustmentType.StockIn ? "Stock In" : "Stock Out";

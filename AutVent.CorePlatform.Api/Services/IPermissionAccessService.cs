@@ -15,4 +15,10 @@ public interface IPermissionAccessService
 
     /// <summary>"Owner" for the workspace owner, otherwise the active staff role's name; null when there is none.</summary>
     Task<string?> GetRoleNameAsync(long userId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stores this person may use as active staff holding any of these permissions: the ones they were
+    /// given, or all of the business's. Doesn't include stores they own.
+    /// </summary>
+    IQueryable<long> StaffStoreIds(long userId, params string[] anyOfPermissions);
 }
