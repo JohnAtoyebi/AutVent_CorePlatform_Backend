@@ -67,6 +67,8 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<BusinessShopSlug> BusinessShopSlugs => Set<BusinessShopSlug>();
     public DbSet<ShopOrder> ShopOrders => Set<ShopOrder>();
     public DbSet<ShopOrderItem> ShopOrderItems => Set<ShopOrderItem>();
+    public DbSet<ShopDeliveryArea> ShopDeliveryAreas => Set<ShopDeliveryArea>();
+    public DbSet<ShopDiscountCode> ShopDiscountCodes => Set<ShopDiscountCode>();
     public DbSet<SchoolProfile> SchoolProfiles => Set<SchoolProfile>();
     public DbSet<SchoolCampus> SchoolCampuses => Set<SchoolCampus>();
     public DbSet<SchoolDepartment> SchoolDepartments => Set<SchoolDepartment>();
@@ -168,6 +170,7 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.Property(x => x.ShopSlug).HasMaxLength(40);
             entity.HasIndex(x => x.ShopSlug).IsUnique().HasFilter("\"ShopSlug\" IS NOT NULL");
             entity.Property(x => x.ShopDescription).HasMaxLength(1000);
+            entity.Property(x => x.ShopPickupNote).HasMaxLength(300);
             entity.Property(x => x.ShopSettlementBankCode).HasMaxLength(20);
             entity.Property(x => x.ShopSettlementBankName).HasMaxLength(120);
             entity.Property(x => x.ShopSettlementAccountNumber).HasMaxLength(20);
@@ -759,8 +762,32 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
             entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<ShopDeliveryArea>(entity =>
+        {
+            entity.Property(x => x.Name).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.Fee).HasPrecision(18, 2);
+            entity.HasIndex(x => x.BusinessId);
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ShopDiscountCode>(entity =>
+        {
+            entity.Property(x => x.Code).HasMaxLength(24).IsRequired();
+            entity.Property(x => x.Type).HasConversion<string>().HasMaxLength(16);
+            entity.Property(x => x.Value).HasPrecision(18, 2);
+            entity.Property(x => x.MinimumOrder).HasPrecision(18, 2);
+            entity.HasIndex(x => new { x.BusinessId, x.Code }).IsUnique().HasFilter("NOT \"IsDeleted\"");
+            entity.HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         modelBuilder.Entity<ShopOrder>(entity =>
         {
+            entity.Property(x => x.DiscountCode).HasMaxLength(24);
+            entity.Property(x => x.DiscountAmount).HasPrecision(18, 2);
+            entity.Property(x => x.DeliveryMethod).HasConversion<string>().HasMaxLength(16);
+            entity.Property(x => x.DeliveryArea).HasMaxLength(80);
+            entity.Property(x => x.DeliveryFee).HasPrecision(18, 2);
+            entity.HasOne(x => x.Discount).WithMany().HasForeignKey(x => x.DiscountCodeId).OnDelete(DeleteBehavior.SetNull);
             entity.Property(x => x.Reference).HasMaxLength(100).IsRequired();
             entity.HasIndex(x => x.Reference).IsUnique();
             entity.HasIndex(x => new { x.BusinessId, x.Status });

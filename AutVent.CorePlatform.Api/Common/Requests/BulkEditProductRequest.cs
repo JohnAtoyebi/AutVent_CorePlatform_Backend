@@ -30,4 +30,7 @@ public sealed class PriceAdjustmentRequest
     [Required]
     [Range(0.01, double.MaxValue)]
     public decimal Value { get; init; }
+
+    /// <summary>When the price goes down, show the one before it crossed out in the online shop.</summary>
+    public bool ShowOldPrice { get; init; }
 }

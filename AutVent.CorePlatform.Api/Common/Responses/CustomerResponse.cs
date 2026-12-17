@@ -8,4 +8,10 @@ public sealed class CustomerResponse
     public string? Email { get; init; }
     public string? Address { get; init; }
     public long StoreId { get; init; }
+
+    // From all their sales. Filled on the customer list; null elsewhere.
+    public decimal? TotalSpent { get; set; }
+    public int? OrderCount { get; set; }
+    public decimal? OutstandingBalance { get; set; }
+    public DateTime? LastPurchaseAt { get; set; }
 }

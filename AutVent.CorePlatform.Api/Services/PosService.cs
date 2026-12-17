@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AutVent.CorePlatform.Api.Services;
 
-public sealed class PosService(IUnitOfWork unitOfWork, INotificationService notificationService, IAccessContext accessContext) : IPosService
+public sealed class PosService(IUnitOfWork unitOfWork, INotificationService notificationService, IAccessContext accessContext, IPermissionAccessService permissionAccess) : IPosService
 {
     private const string SystemActor = "system";
 
@@ -62,7 +62,8 @@ public sealed class PosService(IUnitOfWork unitOfWork, INotificationService noti
                 [new ApiError("StoreNotFound", "No store found for this id", nameof(storeId))]);
         }
 
-        if (!accessContext.IsPlatformAdmin && store.Business.UserId != userId)
+        if (!accessContext.IsPlatformAdmin && store.Business.UserId != userId &&
+            !await permissionAccess.StaffStoreIds(userId, "pos.access").ContainsAsync(storeId, cancellationToken))
         {
             return ApiResponse<SaleResponse>.Failed(
                 StatusCodes.Status409Conflict,
@@ -143,7 +144,13 @@ public sealed class PosService(IUnitOfWork unitOfWork, INotificationService noti
         }
 
         // Validate sufficient stock
-        var insufficientStock = request.Items
+        // The same product can be on more than one line, so compare its total against stock.
+        var requested = request.Items
+            .GroupBy(x => x.ProductId)
+            .Select(g => (ProductId: g.Key, Quantity: g.Aggregate(0L, (sum, x) => x.Quantity > long.MaxValue - sum ? long.MaxValue : sum + x.Quantity)))
+            .OrderBy(x => x.ProductId)
+            .ToList();
+        var insufficientStock = requested
             .Where(x => productMap[x.ProductId].Quantity < x.Quantity)
             .Select(x => new ApiError("InsufficientStock", $"Insufficient stock for product '{productMap[x.ProductId].Name}'. Available: {productMap[x.ProductId].Quantity}", nameof(CreateSaleItemRequest.Quantity)))
             .ToList();
@@ -269,14 +276,31 @@ public sealed class PosService(IUnitOfWork unitOfWork, INotificationService noti
             DateCreated = now
         };
 
-        await unitOfWork.CreateAsync(sale, cancellationToken);
-
-        foreach (var item in request.Items)
+        // Take the stock in the database itself, and only if it's still there, so sales made at the same
+        // moment (another till, the online shop) can't overwrite each other's count.
+        await using (var tx = await unitOfWork.BeginTransactionAsync(cancellationToken))
         {
-            productMap[item.ProductId].Quantity -= item.Quantity;
-        }
+            foreach (var (productId, quantity) in requested)
+            {
+                var taken = await unitOfWork.Query<Product>()
+                    .Where(p => p.Id == productId && p.StoreId == storeId && p.Quantity >= quantity)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(p => p.Quantity, p => p.Quantity - quantity)
+                        .SetProperty(p => p.DateUpdated, now), cancellationToken);
+                if (taken == 0)
+                {
+                    await unitOfWork.RollbackTransactionAsync(tx, cancellationToken);
+                    return ApiResponse<SaleResponse>.Failed(
+                        StatusCodes.Status409Conflict,
+                        "One or more products have insufficient stock",
+                        [new ApiError("InsufficientStock", $"'{productMap[productId].Name}' was just sold somewhere else. Check its stock and try again.", nameof(CreateSaleItemRequest.Quantity))]);
+                }
+            }
 
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+            await unitOfWork.CreateAsync(sale, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await unitOfWork.CommitTransactionAsync(tx, cancellationToken);
+        }
 
         // Notify the business owner
         var notifTitle = isPartPayment ? "Part payment received" : "New sale completed";
@@ -323,7 +347,8 @@ public sealed class PosService(IUnitOfWork unitOfWork, INotificationService noti
                 [new ApiError("SaleNotFound", "No sale found for this id", nameof(saleId))]);
         }
 
-        if (!accessContext.IsPlatformAdmin && sale.Store.Business.UserId != userId)
+        if (!accessContext.IsPlatformAdmin && sale.Store.Business.UserId != userId &&
+            !await permissionAccess.StaffStoreIds(userId, "pos.access").ContainsAsync(sale.StoreId, cancellationToken))
         {
             return ApiResponse<SaleResponse>.Failed(
                 StatusCodes.Status403Forbidden,
@@ -389,7 +414,7 @@ public sealed class PosService(IUnitOfWork unitOfWork, INotificationService noti
             .Include(x => x.Customer)
             .Include(x => x.SaleItems)
             .ThenInclude(x => x.Product)
-            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken);
 
         if (sale is null)
         {
@@ -399,7 +424,8 @@ public sealed class PosService(IUnitOfWork unitOfWork, INotificationService noti
                 [new ApiError("SaleNotFound", "No sale found for this id", nameof(id))]);
         }
 
-        if (!accessContext.IsPlatformAdmin && sale.Store.Business.UserId != userId)
+        if (!accessContext.IsPlatformAdmin && sale.Store.Business.UserId != userId &&
+            !await permissionAccess.StaffStoreIds(userId, "pos.access", "pos.sales_history").ContainsAsync(sale.StoreId, cancellationToken))
         {
             return ApiResponse<SaleResponse>.Failed(
                 StatusCodes.Status403Forbidden,
@@ -417,7 +443,8 @@ public sealed class PosService(IUnitOfWork unitOfWork, INotificationService noti
             .Include(x => x.Business)
             .FirstOrDefaultAsync(x => x.Id == storeId, cancellationToken);
 
-        if (store is null || (!accessContext.IsPlatformAdmin && store.Business.UserId != userId))
+        if (store is null || (!accessContext.IsPlatformAdmin && store.Business.UserId != userId &&
+            !await permissionAccess.StaffStoreIds(userId, "pos.sales_history").ContainsAsync(storeId, cancellationToken)))
         {
             return ApiResponse<PagedResponse<SaleResponse>>.Failed(
                 StatusCodes.Status403Forbidden,
@@ -444,11 +471,12 @@ public sealed class PosService(IUnitOfWork unitOfWork, INotificationService noti
             .Include(x => x.Customer)
             .Include(x => x.SaleItems)
             .ThenInclude(x => x.Product)
-            .AsQueryable();
+            .Where(x => !x.IsDeleted);
 
         if (!accessContext.IsPlatformAdmin)
         {
-            query = query.Where(x => x.Store.Business.UserId == userId);
+            var staffStores = permissionAccess.StaffStoreIds(userId, "pos.sales_history");
+            query = query.Where(x => x.Store.Business.UserId == userId || staffStores.Contains(x.StoreId));
         }
 
         if (storeId.HasValue)

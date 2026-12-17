@@ -12,7 +12,8 @@ public sealed class StoreService(
     IUnitOfWork unitOfWork,
     IAuditLogService auditLogService,
     INotificationService notificationService,
-    IAccessContext accessContext) : IStoreService
+    IAccessContext accessContext,
+    IPermissionAccessService permissionAccess) : IStoreService
 {
     private const string SystemActor = "system";
 
@@ -156,7 +157,9 @@ public sealed class StoreService(
 
         if (!accessContext.IsPlatformAdmin)
         {
-            query = query.Where(x => x.Business.UserId == userId);
+            // Staff need to see the stores they work in to pick one.
+            var staffStores = permissionAccess.StaffStoreIds(userId, "pos.access", "pos.sales_history", "inventory.view");
+            query = query.Where(x => x.Business.UserId == userId || staffStores.Contains(x.Id));
         }
 
         if (!string.IsNullOrWhiteSpace(request.Search))

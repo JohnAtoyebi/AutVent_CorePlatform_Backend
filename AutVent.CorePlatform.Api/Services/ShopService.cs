@@ -3,8 +3,10 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AutVent.CorePlatform.Api.Common;
+using AutVent.CorePlatform.Api.Common.Email;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
+using AutVent.CorePlatform.Api.Infrastructure.Email;
 using AutVent.CorePlatform.Api.Infrastructure.Payments;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
@@ -18,9 +20,11 @@ public interface IShopService
 {
     // Public (no sign-in)
     Task<ApiResponse<PublicShopResponse>> GetPublicShopAsync(string slug, CancellationToken cancellationToken = default);
-    Task<ApiResponse<PagedResponse<PublicShopProductResponse>>> ListPublicProductsAsync(string slug, string? search, int pageNumber, int pageSize, CancellationToken cancellationToken = default);
+    Task<ApiResponse<PagedResponse<PublicShopProductResponse>>> ListPublicProductsAsync(string slug, string? search, long? categoryId, int pageNumber, int pageSize, CancellationToken cancellationToken = default);
     Task<ApiResponse<PublicShopProductResponse>> GetPublicProductAsync(string slug, long productId, CancellationToken cancellationToken = default);
     Task<ApiResponse<ShopCheckoutResponse>> CheckoutAsync(string slug, ShopCheckoutRequest request, CancellationToken cancellationToken = default);
+    /// <summary>A cart at today's prices and stock, with a discount code tried on it.</summary>
+    Task<ApiResponse<ShopQuoteResponse>> QuoteAsync(string slug, ShopQuoteRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>Checks Paystack and, once paid, records the order as a sale. Safe to call repeatedly.</summary>
     Task<(ApiResponse<PublicShopOrderResponse> Response, bool Retry)> ConfirmPaymentAsync(string reference, CancellationToken cancellationToken = default);
@@ -32,6 +36,10 @@ public interface IShopService
     Task<ApiResponse<IReadOnlyCollection<ShopBankOption>>> ListBanksAsync(long userId, CancellationToken cancellationToken = default);
     Task<ApiResponse<ResolvedShopBankResponse>> ResolveBankAsync(long userId, ResolveShopBankRequest request, CancellationToken cancellationToken = default);
     Task<ApiResponse<ShopSettingsResponse>> SaveBankAsync(long userId, SaveShopBankRequest request, CancellationToken cancellationToken = default);
+    Task<ApiResponse<ShopSettingsResponse>> SaveDeliveryAsync(long userId, SaveShopDeliveryRequest request, CancellationToken cancellationToken = default);
+    Task<ApiResponse<IReadOnlyCollection<ShopDiscountResponse>>> ListDiscountsAsync(long userId, CancellationToken cancellationToken = default);
+    Task<ApiResponse<IReadOnlyCollection<ShopDiscountResponse>>> CreateDiscountAsync(long userId, CreateShopDiscountRequest request, CancellationToken cancellationToken = default);
+    Task<ApiResponse<IReadOnlyCollection<ShopDiscountResponse>>> ChangeDiscountAsync(long userId, long id, bool isActive, bool remove, CancellationToken cancellationToken = default);
     Task<ApiResponse<PagedResponse<ShopOrderResponse>>> ListOrdersAsync(long userId, ShopOrderStatus? status, int pageNumber, int pageSize, CancellationToken cancellationToken = default);
     Task<ApiResponse<ShopOrderResponse>> GetOrderAsync(long userId, long id, CancellationToken cancellationToken = default);
     Task<ApiResponse<ShopOrderResponse>> UpdateOrderStatusAsync(long userId, long id, ShopOrderStatus status, CancellationToken cancellationToken = default);
@@ -50,6 +58,8 @@ public sealed partial class ShopService(
     IPaystackClient paystack,
     IOptions<AutShopOptions> shopOptions,
     IOptions<AppOptions> appOptions,
+    IOrgEmailQueue emailQueue,
+    IOptions<EmailOptions> emailOptions,
     ILogger<ShopService> logger) : IShopService
 {
     public const string ReferencePrefix = "avshop_";
@@ -84,7 +94,20 @@ public sealed partial class ShopService(
     {
         var clean = NormalizeSlug(slug);
         var business = await FindOpenShopAsync(clean, cancellationToken);
-        if (business is not null) return ApiResponse<PublicShopResponse>.Ok(MapPublicShop(business));
+        if (business is not null)
+        {
+            var shop = MapPublicShop(business);
+            shop.Categories = await ShopProducts(business.ShopStoreId!.Value)
+                .GroupBy(x => new { x.ProductCategoryId, x.ProductCategory.Name })
+                .OrderBy(g => g.Key.Name)
+                .Select(g => new PublicShopCategoryResponse { Id = g.Key.ProductCategoryId, Name = g.Key.Name, ProductCount = g.Count() })
+                .ToListAsync(cancellationToken);
+            shop.DeliveryAreas = await DeliveryAreasAsync(business.Id, cancellationToken);
+            var now = DateTime.UtcNow;
+            shop.HasDiscountCodes = await unitOfWork.Query<ShopDiscountCode>().AnyAsync(x =>
+                x.BusinessId == business.Id && !x.IsDeleted && x.IsActive && (x.EndsAtUtc == null || x.EndsAtUtc > now), cancellationToken);
+            return ApiResponse<PublicShopResponse>.Ok(shop);
+        }
 
         // An old slug: tell the caller where the shop lives now.
         var moved = await unitOfWork.Query<BusinessShopSlug>()
@@ -105,7 +128,7 @@ public sealed partial class ShopService(
     }
 
     public async Task<ApiResponse<PagedResponse<PublicShopProductResponse>>> ListPublicProductsAsync(
-        string slug, string? search, int pageNumber, int pageSize, CancellationToken cancellationToken = default)
+        string slug, string? search, long? categoryId, int pageNumber, int pageSize, CancellationToken cancellationToken = default)
     {
         var business = await FindOpenShopAsync(NormalizeSlug(slug), cancellationToken);
         if (business is null) return ShopNotFound<PagedResponse<PublicShopProductResponse>>();
@@ -120,10 +143,15 @@ public sealed partial class ShopService(
             query = query.Where(x => EF.Functions.ILike(x.Name, term) || (x.Description != null && EF.Functions.ILike(x.Description, term)));
         }
 
+        if (categoryId is { } category) query = query.Where(x => x.ProductCategoryId == category);
+
         var total = await query.CountAsync(cancellationToken);
         var products = await query
             .Include(x => x.ProductCategory)
-            .OrderBy(x => x.Name)
+            // In stock first, then the ones with photos, so the shop always opens on its best side.
+            .OrderBy(x => x.Quantity > 0 ? 0 : 1)
+            .ThenBy(x => x.ProductImagesJson == null || x.ProductImagesJson == "" || x.ProductImagesJson == "[]" ? 1 : 0)
+            .ThenBy(x => x.Name).ThenBy(x => x.Id)
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
@@ -155,7 +183,7 @@ public sealed partial class ShopService(
         var mapped = product is null ? null : MapPublicProduct(product);
         return mapped is null
             ? ApiResponse<PublicShopProductResponse>.Failed(StatusCodes.Status404NotFound, "This product isn't available",
-                [new ApiError("ProductNotFound", "Not sold online or out of stock", nameof(productId))])
+                [new ApiError("ProductNotFound", "Not sold online", nameof(productId))])
             : ApiResponse<PublicShopProductResponse>.Ok(mapped);
     }
 
@@ -175,6 +203,28 @@ public sealed partial class ShopService(
             return Invalid<ShopCheckoutResponse>(nameof(request.PhoneNumber), "Enter a phone number the shop can reach you on.");
         var address = Trimmed(request.Address, 500);
         var note = Trimmed(request.Note, 500);
+
+        var areas = await DeliveryAreasAsync(business.Id, cancellationToken);
+        ShopDeliveryMethod? method = null;
+        ShopDeliveryAreaResponse? area = null;
+        if (business.ShopPickupEnabled || areas.Count > 0)
+        {
+            method = request.DeliveryMethod;
+            if (method == ShopDeliveryMethod.Delivery)
+            {
+                area = areas.FirstOrDefault(x => x.Id == request.DeliveryAreaId);
+                if (area is null) return Invalid<ShopCheckoutResponse>(nameof(request.DeliveryAreaId), "Choose where we should deliver to.");
+                if (address is null || address.Length < 5) return Invalid<ShopCheckoutResponse>(nameof(request.Address), "Enter the address to deliver to.");
+            }
+            else if (method != ShopDeliveryMethod.Pickup || !business.ShopPickupEnabled)
+            {
+                return Invalid<ShopCheckoutResponse>(nameof(request.DeliveryMethod), "Choose how you want to get your order.");
+            }
+        }
+
+        // Checked before lines are added up, so huge numbers can't overflow the sum.
+        if ((request.Items ?? []).Any(x => x.Quantity > MaxQuantityPerLine))
+            return Invalid<ShopCheckoutResponse>(nameof(request.Items), $"You can order up to {MaxQuantityPerLine} of one product.");
 
         var lines = (request.Items ?? [])
             .Where(x => x.Quantity > 0)
@@ -203,7 +253,9 @@ public sealed partial class ShopService(
             }
             if (product.Quantity < quantity)
             {
-                problems.Add(new ApiError("InsufficientStock", $"Only {product.Quantity} of '{product.Name}' left.", productId.ToString(CultureInfo.InvariantCulture)));
+                problems.Add(new ApiError("InsufficientStock", product.Quantity <= 0
+                        ? $"'{product.Name}' has sold out. Remove it from your cart to continue."
+                        : $"Only {product.Quantity} of '{product.Name}' left.", productId.ToString(CultureInfo.InvariantCulture)));
                 continue;
             }
             items.Add(new ShopOrderItem
@@ -225,7 +277,21 @@ public sealed partial class ShopService(
         }
 
         var subTotal = items.Sum(x => x.LineTotal);
-        var total = subTotal;
+        var code = CleanCode(request.DiscountCode);
+        ShopDiscountCode? discount = null;
+        if (code.Length > 0)
+        {
+            (discount, var discountProblem) = await FindDiscountAsync(business.Id, code, subTotal, email, phone, cancellationToken);
+            if (discountProblem is not null) return Invalid<ShopCheckoutResponse>(nameof(request.DiscountCode), discountProblem);
+        }
+        var discountAmount = DiscountOn(discount, subTotal);
+        var total = subTotal - discountAmount + (area?.Fee ?? 0m);
+        if (request.ExpectedTotal is { } expected && Math.Abs(expected - total) >= 0.01m)
+        {
+            var changed = $"The total has changed to ₦{total:N2} since you opened this page. Check it, then pay.";
+            return ApiResponse<ShopCheckoutResponse>.Failed(StatusCodes.Status409Conflict, changed,
+                [new ApiError("TotalChanged", changed, nameof(request.ExpectedTotal))]);
+        }
         if (total < MinimumOrder) return Invalid<ShopCheckoutResponse>(nameof(request.Items), $"The smallest order we can take is ₦{MinimumOrder:N0}.");
         if (total > MaximumOrder) return Invalid<ShopCheckoutResponse>(nameof(request.Items), "That's more than we can take in one payment. Please split the order.");
 
@@ -248,6 +314,12 @@ public sealed partial class ShopService(
             CustomerAddress = address,
             CustomerNote = note,
             SubTotal = subTotal,
+            DiscountCodeId = discount?.Id,
+            DiscountCode = discount?.Code,
+            DiscountAmount = discountAmount,
+            DeliveryMethod = method,
+            DeliveryArea = area?.Name,
+            DeliveryFee = area?.Fee ?? 0m,
             Total = total,
             AutVentFee = fee,
             Currency = "NGN",
@@ -310,7 +382,9 @@ public sealed partial class ShopService(
         {
             var order = await LoadOrderAsync(clean, cancellationToken);
             if (order is null) return (OrderNotFound(), false);
-            if (order.Status != ShopOrderStatus.AwaitingPayment && order.Status != ShopOrderStatus.PaymentFailed)
+            // A cancelled checkout nobody paid for can still be paid on Paystack's page, so keep checking it.
+            var cancelledUnpaid = order.Status == ShopOrderStatus.Cancelled && order.PaidAtUtc is null && order.SaleId is null;
+            if (order.Status != ShopOrderStatus.AwaitingPayment && order.Status != ShopOrderStatus.PaymentFailed && !cancelledUnpaid)
                 return (ApiResponse<PublicShopOrderResponse>.Ok(MapPublicOrder(order)), false);
 
             PaystackTransaction? transaction;
@@ -352,14 +426,24 @@ public sealed partial class ShopService(
             {
                 logger.LogWarning("Shop order {Reference} paid {Paid} {Currency} to {Subaccount}, expected {Expected} to {ExpectedSubaccount}.",
                     clean, paidMinor, transaction.Currency, transaction.SubaccountCode, expectedMinor, order.PaystackSubaccountCode);
-                return (ApiResponse<PublicShopOrderResponse>.Failed(StatusCodes.Status409Conflict,
-                    "This payment doesn't match the order. The shop has been told.",
-                    [new ApiError("PaymentMismatch", "Amount, currency or subaccount didn't match", null)]), false);
+                await FlagForAttentionAsync(order, transaction,
+                    wrongSubaccount
+                        ? "The payment didn't go to this shop's bank account. Contact AutVent support before handing over the goods."
+                        : $"The customer paid {paidMinor / 100m:N2} {transaction.Currency} instead of {order.Total:N2} {order.Currency}. Settle it with them before handing over the goods.",
+                    cancellationToken);
+                return (ApiResponse<PublicShopOrderResponse>.Ok(MapPublicOrder(await ReloadOrderAsync(order, cancellationToken))), false);
             }
 
-            await RecordPaidOrderAsync(order, transaction, cancellationToken);
-            var fresh = await LoadOrderAsync(clean, cancellationToken) ?? order;
-            return (ApiResponse<PublicShopOrderResponse>.Ok(MapPublicOrder(fresh)), false);
+            if (cancelledUnpaid)
+            {
+                await FlagForAttentionAsync(order, transaction,
+                    "The customer paid after this order was cancelled. Contact them to refund or supply the goods.", cancellationToken);
+            }
+            else
+            {
+                await RecordPaidOrderAsync(order, transaction, cancellationToken);
+            }
+            return (ApiResponse<PublicShopOrderResponse>.Ok(MapPublicOrder(await ReloadOrderAsync(order, cancellationToken))), false);
         }
         finally
         {
@@ -392,7 +476,8 @@ public sealed partial class ShopService(
                 return; // Someone else recorded it.
             }
 
-            foreach (var item in order.Items)
+            // Same order every time, so two orders for the same products can't block each other.
+            foreach (var item in order.Items.OrderBy(x => x.ProductId))
             {
                 var quantity = item.Quantity;
                 var reduced = await unitOfWork.Query<Product>()
@@ -421,14 +506,16 @@ public sealed partial class ShopService(
                     CustomerId = customerId,
                     SubTotal = order.SubTotal,
                     TaxAmount = 0,
-                    DiscountAmount = 0,
+                    DiscountType = order.DiscountAmount > 0 ? SaleDiscountType.Amount : null,
+                    DiscountValue = order.DiscountAmount,
+                    DiscountAmount = order.DiscountAmount,
                     TotalAmount = order.Total,
                     AmountPaid = order.Total,
                     BalanceRemaining = 0,
                     ChangeAmount = 0,
                     PaymentMethod = SalePaymentMethod.Online,
                     Status = SaleStatus.Completed,
-                    Notes = $"AutShop order {order.Reference}",
+                    Notes = $"AutShop order {order.Reference}" + (order.DeliveryFee > 0 ? $", with ₦{order.DeliveryFee:N2} delivery" : string.Empty),
                     SaleItems = order.Items.Select(i => new SaleItem
                     {
                         ProductId = i.ProductId,
@@ -462,29 +549,111 @@ public sealed partial class ShopService(
         if (outOfStock is not null)
         {
             // Paid, but we can't fill it: keep the money record and tell the owner. Never go below zero.
-            await unitOfWork.Query<ShopOrder>()
-                .Where(x => x.Id == order.Id && x.SaleId == null &&
-                            (x.Status == ShopOrderStatus.AwaitingPayment || x.Status == ShopOrderStatus.PaymentFailed))
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(x => x.Status, ShopOrderStatus.NeedsAttention)
-                    .SetProperty(x => x.PaidAtUtc, paidAt)
-                    .SetProperty(x => x.PaystackTransactionId, transaction.Id)
-                    .SetProperty(x => x.PaymentChannel, transaction.Channel)
-                    .SetProperty(x => x.StatusNote, $"Paid, but '{outOfStock}' ran out before the order was recorded. Contact the customer to refund or swap.")
-                    .SetProperty(x => x.DateUpdated, now), cancellationToken);
+            await FlagForAttentionAsync(order, transaction,
+                $"Paid, but '{outOfStock}' ran out before the order was recorded. Contact the customer to refund or swap.", cancellationToken);
+            return;
         }
 
+        await TellOwnerAsync(order, "New online order",
+            $"{order.CustomerName} paid ₦{order.Total:N2} for order {order.Reference}.", null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Money came in but the order can't simply be filled. Keeps the payment on the order, moves it to
+    /// Needs attention and tells the owner why. Only the first caller does it.
+    /// </summary>
+    private async Task FlagForAttentionAsync(ShopOrder order, PaystackTransaction transaction, string reason, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        var paidAt = transaction.PaidAtUtc ?? now;
+        var flagged = await unitOfWork.Query<ShopOrder>()
+            .Where(x => x.Id == order.Id && x.SaleId == null && x.PaidAtUtc == null &&
+                        (x.Status == ShopOrderStatus.AwaitingPayment || x.Status == ShopOrderStatus.PaymentFailed || x.Status == ShopOrderStatus.Cancelled))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.Status, ShopOrderStatus.NeedsAttention)
+                .SetProperty(x => x.PaidAtUtc, paidAt)
+                .SetProperty(x => x.PaystackTransactionId, transaction.Id)
+                .SetProperty(x => x.PaymentChannel, transaction.Channel)
+                .SetProperty(x => x.StatusNote, reason)
+                .SetProperty(x => x.CancelledAtUtc, (DateTime?)null)
+                .SetProperty(x => x.DateUpdated, now)
+                .SetProperty(x => x.UpdatedBy, SystemActor), cancellationToken);
+        if (flagged == 0) return;
+
+        await TellOwnerAsync(order, "Online order needs attention",
+            $"Order {order.Reference} from {order.CustomerName}: {reason}", reason, cancellationToken);
+    }
+
+    /// <summary>In-app notification and email to the business. Neither can undo a recorded payment.</summary>
+    private async Task TellOwnerAsync(ShopOrder order, string title, string message, string? problem, CancellationToken cancellationToken)
+    {
         await SafelyAsync(() => notificationService.CreateAsync(new CreateNotificationRequest
         {
             UserId = order.Business.UserId,
             BusinessId = order.BusinessId,
             Type = NotificationType.SaleCompleted,
-            Title = outOfStock is null ? "New online order" : "Online order needs attention",
-            Message = outOfStock is null
-                ? $"{order.CustomerName} paid ₦{order.Total:N2} for order {order.Reference}."
-                : $"{order.CustomerName} paid ₦{order.Total:N2}, but '{outOfStock}' is out of stock. Contact them to sort it out.",
+            Title = title,
+            Message = message,
             ActionUrl = "/online-shop/orders"
         }, cancellationToken));
+
+        await SafelyAsync(() => EmailOwnerAsync(order, problem, cancellationToken));
+    }
+
+    private async Task EmailOwnerAsync(ShopOrder order, string? problem, CancellationToken cancellationToken)
+    {
+        var owner = await unitOfWork.Query<User>()
+            .Where(x => x.Id == order.Business.UserId)
+            .Select(x => new { x.FullName, x.EmailAddress })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        // The business's own address when it has one, otherwise the owner's sign-in address.
+        var to = string.IsNullOrWhiteSpace(order.Business.Email) ? owner?.EmailAddress : order.Business.Email.Trim();
+        if (string.IsNullOrWhiteSpace(to)) return;
+
+        const int shown = 10;
+        var items = order.Items.Take(shown).Select(i => $"{i.Quantity} × {i.ProductName}: ₦{i.LineTotal:N2}").ToList();
+        if (order.Items.Count > shown) items.Add($"…and {order.Items.Count - shown} more");
+        if (order.DiscountAmount > 0) items.Add($"Discount ({order.DiscountCode}): -₦{order.DiscountAmount:N2}");
+        if (order.DeliveryMethod == ShopDeliveryMethod.Delivery) items.Add($"Delivery ({order.DeliveryArea}): ₦{order.DeliveryFee:N2}");
+        items.Add($"Order total: ₦{order.Total:N2}");
+
+        var customer = new List<string> { "Customer", order.CustomerName, $"Phone: {order.CustomerPhone}", $"Email: {order.CustomerEmail}" };
+        if (!string.IsNullOrWhiteSpace(order.CustomerAddress)) customer.Add($"Address: {order.CustomerAddress}");
+        if (!string.IsNullOrWhiteSpace(order.CustomerNote)) customer.Add($"Note: {order.CustomerNote}");
+
+        var paragraphs = new List<string>
+        {
+            problem ?? $"{order.CustomerName} has placed and paid for an order in your online shop.",
+            string.Join("\n", items),
+            string.Join("\n", customer),
+            $"Order reference: {order.Reference}"
+        };
+        if (problem is null)
+        {
+            paragraphs.Add(order.DeliveryMethod switch
+            {
+                ShopDeliveryMethod.Pickup => "The customer will collect this order. Let them know when it's ready, then mark it fulfilled once they have it.",
+                ShopDeliveryMethod.Delivery => $"Deliver this order to the customer's address ({order.DeliveryArea}), then mark it fulfilled.",
+                _ => "Contact the customer to arrange pickup or delivery, then mark the order fulfilled."
+            });
+        }
+
+        // The name goes in the subject line, where line breaks aren't allowed.
+        var name = new string(order.CustomerName.Where(c => !char.IsControl(c)).ToArray());
+        var frontend = string.IsNullOrWhiteSpace(appOptions.Value.FrontendBaseUrl) ? "http://localhost:3000" : appOptions.Value.FrontendBaseUrl;
+
+        emailQueue.Enqueue(EmailTemplates.AutVentNotice(
+            to,
+            owner?.FullName ?? order.Business.BusinessName,
+            problem is null ? $"New paid order: ₦{order.Total:N2} from {name}" : $"Online order needs attention: {name}",
+            problem is null ? "You have a new paid order" : "An online order needs your attention",
+            paragraphs,
+            "View order",
+            $"{frontend.TrimEnd('/')}/online-shop/orders",
+            "shop-order",
+            order.BusinessId,
+            emailOptions));
     }
 
     private async Task<long?> FindOrCreateCustomerAsync(ShopOrder order, DateTime now, CancellationToken cancellationToken)
@@ -770,6 +939,21 @@ public sealed partial class ShopService(
             return Invalid<ShopOrderResponse>(nameof(UpdateShopOrderStatusRequest.Status), $"An order that is {order.Status} can't be marked {status}.");
 
         var now = DateTime.UtcNow;
+        if (status == ShopOrderStatus.Cancelled && order.Status == ShopOrderStatus.Paid)
+        {
+            if (!await CancelPaidOrderAsync(order, userId, now, cancellationToken))
+                return Invalid<ShopOrderResponse>(nameof(UpdateShopOrderStatusRequest.Status), "This order just changed. Reload and try again.");
+
+            var cancelled = await unitOfWork.Query<ShopOrder>()
+                .AsNoTracking()
+                .Include(x => x.Items)
+                .Include(x => x.Store)
+                .Include(x => x.Sale)
+                .AsSplitQuery()
+                .FirstAsync(x => x.Id == order.Id, cancellationToken);
+            return ApiResponse<ShopOrderResponse>.Ok(MapOrder(cancelled), "Order cancelled and stock returned");
+        }
+
         order.Status = status;
         if (status == ShopOrderStatus.Fulfilled) order.FulfilledAtUtc = now;
         if (status == ShopOrderStatus.Cancelled) order.CancelledAtUtc = now;
@@ -778,6 +962,44 @@ public sealed partial class ShopService(
         unitOfWork.Update(order);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return ApiResponse<ShopOrderResponse>.Ok(MapOrder(order), status == ShopOrderStatus.Fulfilled ? "Marked fulfilled" : "Order cancelled");
+    }
+
+    /// <summary>Cancels a paid order once: its goods go back into stock and its sale leaves the reports.</summary>
+    private async Task<bool> CancelPaidOrderAsync(ShopOrder order, long userId, DateTime now, CancellationToken cancellationToken)
+    {
+        var actor = userId.ToString(CultureInfo.InvariantCulture);
+        await using var tx = await unitOfWork.BeginTransactionAsync(cancellationToken);
+        var claimed = await unitOfWork.Query<ShopOrder>()
+            .Where(x => x.Id == order.Id && x.Status == ShopOrderStatus.Paid)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.Status, ShopOrderStatus.Cancelled)
+                .SetProperty(x => x.CancelledAtUtc, now)
+                .SetProperty(x => x.DateUpdated, now)
+                .SetProperty(x => x.UpdatedBy, actor), cancellationToken);
+        if (claimed == 0) return false;
+
+        foreach (var item in order.Items.OrderBy(x => x.ProductId))
+        {
+            var quantity = item.Quantity;
+            await unitOfWork.Query<Product>()
+                .Where(p => p.Id == item.ProductId && p.StoreId == order.StoreId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.Quantity, p => p.Quantity + quantity)
+                    .SetProperty(p => p.DateUpdated, now), cancellationToken);
+        }
+
+        if (order.SaleId is { } saleId)
+        {
+            await unitOfWork.Query<Sale>()
+                .Where(x => x.Id == saleId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.IsDeleted, true)
+                    .SetProperty(x => x.DateDeleted, now)
+                    .SetProperty(x => x.UpdatedBy, actor), cancellationToken);
+        }
+
+        await unitOfWork.CommitTransactionAsync(tx, cancellationToken);
+        return true;
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -795,9 +1017,10 @@ public sealed partial class ShopService(
         return business is not null && IsOpen(business) ? business : null;
     }
 
+    /// <summary>What the shop shows. Sold-out products stay, marked as such; checkout refuses them.</summary>
     private IQueryable<Product> ShopProducts(long storeId) =>
         unitOfWork.Query<Product>()
-            .Where(x => x.StoreId == storeId && !x.IsDeleted && x.AvailableOnAutShop == true && x.Quantity > 0);
+            .Where(x => x.StoreId == storeId && !x.IsDeleted && x.IsActive && x.AvailableOnAutShop == true);
 
     private async Task<ShopOrder?> LoadOrderAsync(string reference, CancellationToken cancellationToken) =>
         await unitOfWork.Query<ShopOrder>()
@@ -805,6 +1028,18 @@ public sealed partial class ShopService(
             .Include(x => x.Business)
             .AsSplitQuery()
             .FirstOrDefaultAsync(x => x.Reference == reference && !x.IsDeleted, cancellationToken);
+
+    /// <summary>
+    /// The order as it is in the database now. Payments are recorded with direct updates, which the copy
+    /// already loaded for this request doesn't see.
+    /// </summary>
+    private async Task<ShopOrder> ReloadOrderAsync(ShopOrder order, CancellationToken cancellationToken) =>
+        await unitOfWork.Query<ShopOrder>()
+            .AsNoTracking()
+            .Include(x => x.Items)
+            .Include(x => x.Business)
+            .AsSplitQuery()
+            .FirstOrDefaultAsync(x => x.Id == order.Id, cancellationToken) ?? order;
 
     private async Task<ShopOrder?> OwnerOrderAsync(long businessId, long id, CancellationToken cancellationToken) =>
         await unitOfWork.Query<ShopOrder>()
@@ -865,7 +1100,7 @@ public sealed partial class ShopService(
                 Id = x.Id,
                 Name = x.Name,
                 ShopProductCount = unitOfWork.Query<Product>().Count(p =>
-                    p.StoreId == x.Id && !p.IsDeleted && p.AvailableOnAutShop == true && p.Quantity > 0)
+                    p.StoreId == x.Id && !p.IsDeleted && p.IsActive && p.AvailableOnAutShop == true && p.Quantity > 0)
             })
             .ToListAsync(cancellationToken);
 
@@ -883,6 +1118,9 @@ public sealed partial class ShopService(
             AccountNumberMasked = b.ShopSettlementAccountNumber is { Length: >= 4 } n ? $"******{n[^4..]}" : null,
             AccountName = b.ShopSettlementAccountName,
             HasSubaccount = !string.IsNullOrEmpty(b.PaystackSubaccountCode),
+            PickupEnabled = b.ShopPickupEnabled,
+            PickupNote = b.ShopPickupNote,
+            DeliveryAreas = await DeliveryAreasAsync(b.Id, cancellationToken),
             Missing = Missing(b),
             ShopUrl = b.ShopSlug is null ? null : $"{PublicBase()}/{b.ShopSlug}",
             FeePercent = Options.FeePercent,
@@ -900,7 +1138,9 @@ public sealed partial class ShopService(
         Description = b.ShopDescription,
         LogoUrl = b.LogoUrl,
         PhoneNumber = b.PhoneNumber,
-        Email = b.Email
+        Email = b.Email,
+        PickupEnabled = b.ShopPickupEnabled,
+        PickupNote = b.ShopPickupNote
     };
 
     private static PublicShopProductResponse? MapPublicProduct(Product p)
@@ -929,6 +1169,14 @@ public sealed partial class ShopService(
         // The customer sees "paid" for anything after payment; NeedsAttention is the owner's problem to explain.
         Status = o.Status.ToString(),
         CustomerName = o.CustomerName,
+        CustomerAddress = o.DeliveryMethod == ShopDeliveryMethod.Delivery ? o.CustomerAddress : null,
+        PickupNote = o.DeliveryMethod == ShopDeliveryMethod.Pickup ? o.Business.ShopPickupNote : null,
+        SubTotal = o.SubTotal,
+        DiscountAmount = o.DiscountAmount,
+        DiscountCode = o.DiscountCode,
+        DeliveryMethod = o.DeliveryMethod?.ToString(),
+        DeliveryArea = o.DeliveryArea,
+        DeliveryFee = o.DeliveryFee,
         Total = o.Total,
         Currency = o.Currency,
         DateCreated = o.DateCreated,
@@ -948,6 +1196,11 @@ public sealed partial class ShopService(
         CustomerAddress = o.CustomerAddress,
         CustomerNote = o.CustomerNote,
         SubTotal = o.SubTotal,
+        DiscountAmount = o.DiscountAmount,
+        DiscountCode = o.DiscountCode,
+        DeliveryMethod = o.DeliveryMethod?.ToString(),
+        DeliveryArea = o.DeliveryArea,
+        DeliveryFee = o.DeliveryFee,
         Total = o.Total,
         AutVentFee = o.AutVentFee,
         Currency = o.Currency,

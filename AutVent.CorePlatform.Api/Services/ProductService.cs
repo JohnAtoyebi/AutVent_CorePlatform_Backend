@@ -1,10 +1,10 @@
+using System.Globalization;
 using System.Text.Json;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Domain.Entities;
 using AutVent.CorePlatform.Domain.Enums;
 using AutVent.CorePlatform.Infrastructure.Persistence;
-using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 
 namespace AutVent.CorePlatform.Api.Services;
@@ -14,7 +14,8 @@ public sealed class ProductService(
     IImageService imageService,
     IAuditLogService auditLogService,
     INotificationService notificationService,
-    IAccessContext accessContext) : IProductService
+    IAccessContext accessContext,
+    IPermissionAccessService permissionAccess) : IProductService
 {
     private const string SystemActor = "system";
 
@@ -282,13 +283,29 @@ public sealed class ProductService(
         return ApiResponse<IReadOnlyCollection<ProductResponse>>.Created(response, "Products created successfully");
     }
 
+    /// <summary>Everyday product words, by a word in the category's name. Only whole words count.</summary>
+    private static readonly (string Category, string[] Words)[] CategoryHints =
+    [
+        ("groceries", ["rice", "beans", "oil", "garri", "flour", "sugar", "salt", "noodles", "spaghetti", "pasta", "semovita", "yam", "egg", "eggs", "tomato", "tomatoes", "seasoning", "milk", "cereal", "detergent", "soap"]),
+        ("food", ["drink", "drinks", "juice", "water", "coke", "malt", "bread", "snack", "snacks", "biscuit", "biscuits", "cake", "tea", "coffee", "beer", "wine"]),
+        ("electronics", ["phone", "charger", "laptop", "cable", "battery", "television", "tv", "radio", "speaker", "headphone", "headphones", "earphone", "earphones", "powerbank", "bulb", "fan", "camera"]),
+        ("fashion", ["shirt", "shirts", "shoe", "shoes", "dress", "trouser", "trousers", "jeans", "bag", "cap", "sneakers", "gown", "skirt", "socks", "ankara", "lace", "wristwatch"]),
+        ("beauty", ["cream", "perfume", "lipstick", "makeup", "shampoo", "wig", "lotion", "powder"]),
+        ("health", ["tablet", "tablets", "syrup", "vitamin", "vitamins", "paracetamol", "bandage", "sanitizer"]),
+        ("hardware", ["hammer", "nail", "nails", "paint", "cement", "drill", "screwdriver", "pipe", "spanner"]),
+        ("furniture", ["chair", "chairs", "table", "bed", "sofa", "wardrobe", "shelf", "mattress", "desk"])
+    ];
+
+    private static bool HintsAt(string categoryNameLower, string[] productWords) =>
+        CategoryHints.Any(h => categoryNameLower.Contains(h.Category) && productWords.Any(w => h.Words.Contains(w)));
+
     private static ProductCategory GetBestMatchingCategory(string productName, IReadOnlyList<ProductCategory> availableCategories)
     {
         if (availableCategories.Count == 0)
             return null!;
 
         var productNameLower = productName.ToLower();
-        var productWords = productNameLower.Split(new[] { ' ', '-', '_' }, StringSplitOptions.RemoveEmptyEntries);
+        var productWords = productNameLower.Split([' ', '-', '_', ',', '.', '/', '(', ')'], StringSplitOptions.RemoveEmptyEntries);
 
         var categoryScores = availableCategories
             .Select(category =>
@@ -305,17 +322,17 @@ public sealed class ProductService(
                 if (substringSimilarity == 0 && categoryNameLower.Contains(productNameLower))
                     substringSimilarity = 8;
 
-                var score = (matchingWords * 5) + substringSimilarity;
+                var score = (matchingWords * 5) + substringSimilarity + (HintsAt(categoryNameLower, productWords) ? 4 : 0);
 
                 return new { Category = category, Score = score };
             })
             .OrderByDescending(x => x.Score)
             .ToList();
 
-        // Return best match if score is reasonable, otherwise default to first category
+        // Return best match if score is reasonable, otherwise "Others"
         return categoryScores.FirstOrDefault()?.Score > 0 
             ? categoryScores.First().Category 
-            : availableCategories[0];
+            : availableCategories.FirstOrDefault(c => c.Name.StartsWith("Other", StringComparison.OrdinalIgnoreCase)) ?? availableCategories[0];
     }
 
     public async Task<ApiResponse<ProductImportResponse>> ImportAsync(IFormFile file, long userId, long storeId, CancellationToken cancellationToken = default)
@@ -329,24 +346,34 @@ public sealed class ProductService(
         }
 
         var extension = Path.GetExtension(file.FileName);
-        if (!string.Equals(extension, ".xlsx", StringComparison.OrdinalIgnoreCase))
+        if (!ProductImportFile.Supports(extension))
         {
             return ApiResponse<ProductImportResponse>.Failed(
                 StatusCodes.Status400BadRequest,
-                "Invalid file format",
-                [new ApiError("InvalidFileFormat", "Only .xlsx files are supported")]);
+                "Upload an Excel (.xlsx) or CSV file",
+                [new ApiError("InvalidFileFormat", "Only .xlsx, .csv and .txt files are supported")]);
         }
 
-        using var stream = file.OpenReadStream();
-        using var workbook = new XLWorkbook(stream);
-
-        var worksheet = workbook.Worksheets.FirstOrDefault();
-        if (worksheet is null)
+        IReadOnlyList<ProductImportRow> rows;
+        try
+        {
+            using var stream = file.OpenReadStream();
+            rows = ProductImportFile.Read(stream, extension);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return ApiResponse<ProductImportResponse>.Failed(
                 StatusCodes.Status400BadRequest,
-                "Workbook is empty",
-                [new ApiError("EmptyWorkbook", "No worksheet found in the uploaded file")]);
+                "We couldn't read that file. Save it again as .xlsx or .csv and retry.",
+                [new ApiError("UnreadableFile", "The file is damaged or isn't really a spreadsheet")]);
+        }
+
+        if (rows.Count == 0)
+        {
+            return ApiResponse<ProductImportResponse>.Failed(
+                StatusCodes.Status400BadRequest,
+                "There are no products in that file",
+                [new ApiError("EmptyWorkbook", "Add your products under the header row: name, price, quantity")]);
         }
 
         // Validate store exists and belongs to the user
@@ -384,52 +411,49 @@ public sealed class ProductService(
 
         var requests = new List<ImportProductRequest>();
         var errors = new List<ApiError>();
-        var rowNumber = 2;
 
-        while (!worksheet.Row(rowNumber).IsEmpty())
+        foreach (var (rowNumber, name, price, quantityRaw) in rows)
         {
-            var name = worksheet.Cell(rowNumber, 1).GetString().Trim();
-            var price = worksheet.Cell(rowNumber, 2).GetString().Trim();
-            var quantityRaw = worksheet.Cell(rowNumber, 3).GetString().Trim();
-
-            if (string.IsNullOrWhiteSpace(name) ||
-                string.IsNullOrWhiteSpace(price) ||
-                string.IsNullOrWhiteSpace(quantityRaw))
+            if (name.Length == 0 || price.Length == 0 || quantityRaw.Length == 0)
             {
-                errors.Add(new ApiError("InvalidRow", $"Row {rowNumber} has missing required values"));
-                rowNumber++;
+                errors.Add(new ApiError("InvalidRow", $"Row {rowNumber} needs a name, a price and a quantity"));
                 continue;
             }
 
-            if (!long.TryParse(quantityRaw, out var quantity))
+            if (name.Length > 200)
             {
-                errors.Add(new ApiError("InvalidQuantity", $"Row {rowNumber} has invalid quantity value"));
-                rowNumber++;
+                errors.Add(new ApiError("InvalidName", $"Row {rowNumber}: the name is longer than 200 characters"));
                 continue;
             }
 
-            if (quantity <= 0)
+            var cleanPrice = NormalizePriceString(price.Replace("\u20A6", string.Empty));
+            if (cleanPrice.Length > 50 ||
+                !decimal.TryParse(cleanPrice, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsedPrice) ||
+                parsedPrice <= 0)
             {
-                errors.Add(new ApiError("InvalidQuantity", $"Row {rowNumber} has invalid quantity. Quantity must be greater than 0"));
-                rowNumber++;
+                errors.Add(new ApiError("InvalidPrice", $"Row {rowNumber}: '{price}' isn't a valid price"));
+                continue;
+            }
+
+            if (!long.TryParse(quantityRaw.Replace(",", string.Empty), NumberStyles.None, CultureInfo.InvariantCulture, out var quantity) || quantity <= 0)
+            {
+                errors.Add(new ApiError("InvalidQuantity", $"Row {rowNumber}: '{quantityRaw}' isn't a valid quantity. Use a whole number above 0"));
                 continue;
             }
 
             requests.Add(new ImportProductRequest
             {
                 Name = name,
-                Price = price,
+                Price = cleanPrice,
                 Quantity = quantity
             });
-
-            rowNumber++;
         }
 
         if (errors.Count > 0)
         {
             return ApiResponse<ProductImportResponse>.Failed(
                 StatusCodes.Status400BadRequest,
-                "Invalid excel content",
+                errors.Count == 1 ? errors[0].Message : $"{errors[0].Message}. {errors.Count - 1} more row(s) also need fixing.",
                 errors);
         }
 
@@ -568,7 +592,8 @@ public sealed class ProductService(
 
         if (!accessContext.IsPlatformAdmin)
         {
-            query = query.Where(x => x.Store.Business.UserId == userId);
+            var staffStores = permissionAccess.StaffStoreIds(userId, "pos.access", "inventory.view");
+            query = query.Where(x => x.Store.Business.UserId == userId || staffStores.Contains(x.StoreId));
         }
 
         if (!string.IsNullOrWhiteSpace(request.Search))
@@ -589,7 +614,8 @@ public sealed class ProductService(
 
                 if (!accessContext.IsPlatformAdmin)
                 {
-                    storeExistsQuery = storeExistsQuery.Where(x => x.Business.UserId == userId);
+                    var staffStores = permissionAccess.StaffStoreIds(userId, "pos.access", "inventory.view");
+                    storeExistsQuery = storeExistsQuery.Where(x => x.Business.UserId == userId || staffStores.Contains(x.Id));
                 }
 
                 var storeExists = await storeExistsQuery.AnyAsync(cancellationToken);
@@ -639,14 +665,15 @@ public sealed class ProductService(
             ? parsedSort
             : ProductSortBy.Newest;
 
+        // Imported products share a date, so the id settles ties: without it a product can be on two pages or none.
         query = sortBy switch
         {
-            ProductSortBy.Oldest       => query.OrderBy(x => x.DateCreated),
-            ProductSortBy.NameAsc      => query.OrderBy(x => x.Name),
-            ProductSortBy.NameDesc     => query.OrderByDescending(x => x.Name),
-            ProductSortBy.QuantityAsc  => query.OrderBy(x => x.Quantity),
-            ProductSortBy.QuantityDesc => query.OrderByDescending(x => x.Quantity),
-            _                          => query.OrderByDescending(x => x.DateCreated)  
+            ProductSortBy.Oldest       => query.OrderBy(x => x.DateCreated).ThenBy(x => x.Id),
+            ProductSortBy.NameAsc      => query.OrderBy(x => x.Name).ThenBy(x => x.Id),
+            ProductSortBy.NameDesc     => query.OrderByDescending(x => x.Name).ThenBy(x => x.Id),
+            ProductSortBy.QuantityAsc  => query.OrderBy(x => x.Quantity).ThenBy(x => x.Id),
+            ProductSortBy.QuantityDesc => query.OrderByDescending(x => x.Quantity).ThenBy(x => x.Id),
+            _                          => query.OrderByDescending(x => x.DateCreated).ThenByDescending(x => x.Id)
         };
 
         var records = await query
@@ -654,8 +681,14 @@ public sealed class ProductService(
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
+        // Staff who only sell don't see what the business paid.
+        var costStores = accessContext.IsPlatformAdmin || records.All(x => x.Store.Business.UserId == userId)
+            ? null
+            : await permissionAccess.StaffStoreIds(userId, "inventory.view").ToListAsync(cancellationToken);
+
         var items = records
-            .Select(x => MapToResponse(x, x.ProductCategory.Name))
+            .Select(x => MapToResponse(x, x.ProductCategory.Name,
+                showCost: costStores is null || x.Store.Business.UserId == userId || costStores.Contains(x.StoreId)))
             .ToList();
 
         var paged = new PagedResponse<ProductResponse>
@@ -862,12 +895,21 @@ public sealed class ProductService(
                 };
 
                 if (newPrice > 0)
-                    product.Price = Math.Round(newPrice, 2).ToString("F2");
+                {
+                    newPrice = Math.Round(newPrice, 2);
+                    product.Price = newPrice.ToString("F2", CultureInfo.InvariantCulture);
+
+                    // A second cut keeps the first "before" price. Going back up to it ends the sale.
+                    var hasOld = decimal.TryParse(NormalizeNullablePriceString(product.CompareAtPrice), NumberStyles.Number, CultureInfo.InvariantCulture, out var oldPrice) && oldPrice > 0;
+                    if (hasOld && oldPrice <= newPrice)
+                        product.CompareAtPrice = null;
+                    else if (adjustment.ShowOldPrice && newPrice < currentPrice && (!hasOld || oldPrice < currentPrice))
+                        product.CompareAtPrice = currentPrice.ToString("F2", CultureInfo.InvariantCulture);
+                }
             }
 
             product.DateUpdated = now;
             product.UpdatedBy = SystemActor;
-            unitOfWork.Update(product);
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -888,7 +930,7 @@ public sealed class ProductService(
     private static List<ProductVariantResponse>? DeserializeVariants(string? json)
         => string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<List<ProductVariantResponse>>(json);
 
-    private static ProductResponse MapToResponse(Product product, string categoryName) => new()
+    private static ProductResponse MapToResponse(Product product, string categoryName, bool showCost = true) => new()
     {
         ProductId = product.Id,
         StoreId = product.StoreId,
@@ -899,7 +941,7 @@ public sealed class ProductService(
         Description = product.Description,
         Sku = product.Sku,
         Barcode = product.Barcode,
-        CostPrice = product.CostPrice,
+        CostPrice = showCost ? product.CostPrice : null,
         CompareAtPrice = product.CompareAtPrice,
         ProductImages = DeserializeStringList(product.ProductImagesJson),
         ProductVariantsEnabled = product.ProductVariantsEnabled,
@@ -912,7 +954,7 @@ public sealed class ProductService(
         Tags = DeserializeStringList(product.TagsJson),
         Weight = product.Weight,
         SupplierId = product.SupplierId,
-        ProfitMargin = CalculateProfitMargin(product.Price, product.CostPrice),
+        ProfitMargin = showCost ? CalculateProfitMargin(product.Price, product.CostPrice) : null,
         CreatedAt = product.DateCreated,
         UpdatedAt = product.DateUpdated
     };
@@ -985,7 +1027,7 @@ public sealed class ProductService(
                 [new ApiError("ProductNotFound", "No matching product found for the selected store location", nameof(request.StoreId))]);
         }
 
-        if (request.Quantity <= 0)
+        if (!request.KeepStockAndPrice && request.Quantity <= 0)
         {
             return ApiResponse<IReadOnlyCollection<ProductResponse>>.Failed(
                 StatusCodes.Status400BadRequest,
@@ -993,7 +1035,7 @@ public sealed class ProductService(
                 [new ApiError("InvalidQuantity", "Quantity must be greater than 0", nameof(request.Quantity))]);
         }
 
-        if (request.ReorderThreshold.HasValue && request.ReorderThreshold.Value >= request.Quantity)
+        if (!request.KeepStockAndPrice && request.ReorderThreshold.HasValue && request.ReorderThreshold.Value >= request.Quantity)
         {
             return ApiResponse<IReadOnlyCollection<ProductResponse>>.Failed(
                 StatusCodes.Status400BadRequest,
@@ -1062,8 +1104,11 @@ public sealed class ProductService(
         foreach (var targetProduct in targetProducts)
         {
             targetProduct.Name = normalizedName;
-            targetProduct.Price = normalizedPrice;
-            targetProduct.Quantity = request.Quantity;
+            if (!request.KeepStockAndPrice)
+            {
+                targetProduct.Price = normalizedPrice;
+                targetProduct.Quantity = request.Quantity;
+            }
             targetProduct.ProductCategoryId = request.ProductCategoryId;
             targetProduct.ProductCategory = category;
 
@@ -1075,7 +1120,7 @@ public sealed class ProductService(
             if (request.Barcode is not null)
                 targetProduct.Barcode = normalizedBarcode;
 
-            if (request.CostPrice is not null)
+            if (request.CostPrice is not null && !request.KeepStockAndPrice)
                 targetProduct.CostPrice = normalizedCostPrice;
 
             if (request.CompareAtPrice is not null)
@@ -1121,8 +1166,8 @@ public sealed class ProductService(
                 targetProduct.SupplierId = request.SupplierId;
 
             targetProduct.DateUpdated = now;
+            // Not marked as updated as a whole: only what changed is saved, so a sale at the same moment keeps its stock.
             targetProduct.UpdatedBy = SystemActor;
-            unitOfWork.Update(targetProduct);
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
