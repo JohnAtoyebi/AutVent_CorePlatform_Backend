@@ -20,7 +20,18 @@ public class ShopOrder : BaseEntity
     public string? CustomerAddress { get; set; }
     public string? CustomerNote { get; set; }
 
+    /// <summary>The items alone, before any discount or delivery fee.</summary>
     public decimal SubTotal { get; set; }
+    public long? DiscountCodeId { get; set; }
+    public virtual ShopDiscountCode? Discount { get; set; }
+    /// <summary>The code as it was typed at checkout, kept even if the code is later removed.</summary>
+    public string? DiscountCode { get; set; }
+    public decimal DiscountAmount { get; set; }
+    /// <summary>Null when the shop hasn't set up pickup or delivery and arranges it with the customer.</summary>
+    public ShopDeliveryMethod? DeliveryMethod { get; set; }
+    public string? DeliveryArea { get; set; }
+    public decimal DeliveryFee { get; set; }
+    /// <summary>What the customer pays: SubTotal - DiscountAmount + DeliveryFee.</summary>
     public decimal Total { get; set; }
     /// <summary>AutVent's cut of this order, taken by Paystack as the transaction charge.</summary>
     public decimal AutVentFee { get; set; }

@@ -24,9 +24,9 @@ public sealed class ShopController(IShopService shop) : ControllerBase
 
     [HttpGet("{slug}/products")]
     [ProducesResponseType(typeof(ApiResponse<PagedResponse<PublicShopProductResponse>>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> Products(string slug, [FromQuery] string? search, [FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 24, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> Products(string slug, [FromQuery] string? search, [FromQuery] long? categoryId, [FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 24, CancellationToken cancellationToken = default)
     {
-        var response = await shop.ListPublicProductsAsync(slug, search, pageNumber, pageSize, cancellationToken);
+        var response = await shop.ListPublicProductsAsync(slug, search, categoryId, pageNumber, pageSize, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -44,6 +44,15 @@ public sealed class ShopController(IShopService shop) : ControllerBase
     public async Task<IActionResult> Checkout(string slug, [FromBody] ShopCheckoutRequest request, CancellationToken cancellationToken)
     {
         var response = await shop.CheckoutAsync(slug, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("{slug}/quote")]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(typeof(ApiResponse<ShopQuoteResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Quote(string slug, [FromBody] ShopQuoteRequest request, CancellationToken cancellationToken)
+    {
+        var response = await shop.QuoteAsync(slug, request, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -110,6 +119,46 @@ public sealed class ShopSettingsController(IShopService shop) : ApiControllerBas
     public async Task<IActionResult> SaveBank([FromBody] SaveShopBankRequest request, CancellationToken cancellationToken)
     {
         var response = await shop.SaveBankAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPut("delivery")]
+    [ProducesResponseType(typeof(ApiResponse<ShopSettingsResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SaveDelivery([FromBody] SaveShopDeliveryRequest request, CancellationToken cancellationToken)
+    {
+        var response = await shop.SaveDeliveryAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpGet("discounts")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyCollection<ShopDiscountResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Discounts(CancellationToken cancellationToken)
+    {
+        var response = await shop.ListDiscountsAsync(CurrentUserId, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPost("discounts")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyCollection<ShopDiscountResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CreateDiscount([FromBody] CreateShopDiscountRequest request, CancellationToken cancellationToken)
+    {
+        var response = await shop.CreateDiscountAsync(CurrentUserId, request, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpPatch("discounts/{id:long}")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyCollection<ShopDiscountResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateDiscount(long id, [FromBody] UpdateShopDiscountRequest request, CancellationToken cancellationToken)
+    {
+        var response = await shop.ChangeDiscountAsync(CurrentUserId, id, request.IsActive, remove: false, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    [HttpDelete("discounts/{id:long}")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyCollection<ShopDiscountResponse>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RemoveDiscount(long id, CancellationToken cancellationToken)
+    {
+        var response = await shop.ChangeDiscountAsync(CurrentUserId, id, isActive: false, remove: true, cancellationToken);
         return StatusCode(response.StatusCode, response);
     }
 

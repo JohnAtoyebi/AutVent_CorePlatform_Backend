@@ -29,7 +29,8 @@ public sealed class CreateProductRequest
     [RegularExpression(@"^[\d,]+(\.\d+)?$", ErrorMessage = "Price must contain numbers only (e.g. 1000 or 1,000.50)")]
     public string Price { get; init; } = string.Empty;
 
-    [Range(1, long.MaxValue)]
+    /// <summary>At least 1, checked where it applies: an edit that keeps the stock can be for a sold-out product.</summary>
+    [Range(0, long.MaxValue)]
     public long Quantity { get; init; }
 
     [Required]
@@ -37,6 +38,12 @@ public sealed class CreateProductRequest
 
     [MaxLength(100)]
     public string? Sku { get; init; }
+
+    /// <summary>
+    /// When editing: change the details only. Stock, price and cost stay as they are now, so a form opened
+    /// before a sale can't put the sold items back, and a sold-out product can still be edited.
+    /// </summary>
+    public bool KeepStockAndPrice { get; init; }
 
     [MaxLength(1000)]
     public string? Description { get; init; }

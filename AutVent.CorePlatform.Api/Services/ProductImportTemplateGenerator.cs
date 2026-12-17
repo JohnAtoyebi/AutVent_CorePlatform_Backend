@@ -42,21 +42,23 @@ public static class ProductImportTemplateGenerator
         productsSheet.Column(2).Width = 12;
         productsSheet.Column(3).Width = 12;
 
-        // Add instructions
-        productsSheet.Cell(3, 1).Value = "Instructions:";
-        productsSheet.Cell(3, 1).Style.Font.Bold = true;
-        productsSheet.Cell(4, 1).Value = "1. Enter product name (max 200 characters)";
-        productsSheet.Cell(5, 1).Value = "2. Enter price (e.g., 99.99)";
-        productsSheet.Cell(6, 1).Value = "3. Enter quantity (must be > 0)";
-        productsSheet.Cell(7, 1).Value = "4. Products will be automatically assigned a category";
-        productsSheet.Cell(8, 1).Value = "5. Do not modify the header row";
-        productsSheet.Cell(9, 1).Value = "6. Delete the example row before importing";
+        // Instructions get their own sheet: under the example row they were read as products.
+        var helpSheet = workbook.Worksheets.Add("Instructions");
+        helpSheet.Column(1).Width = 60;
+        helpSheet.Cell(1, 1).Value = "Instructions:";
+        helpSheet.Cell(1, 1).Style.Font.Bold = true;
+        helpSheet.Cell(2, 1).Value = "1. Enter product name (max 200 characters)";
+        helpSheet.Cell(3, 1).Value = "2. Enter price (e.g., 99.99)";
+        helpSheet.Cell(4, 1).Value = "3. Enter quantity (must be > 0)";
+        helpSheet.Cell(5, 1).Value = "4. Products will be automatically assigned a category";
+        helpSheet.Cell(6, 1).Value = "5. Do not modify the header row";
+        helpSheet.Cell(7, 1).Value = "6. Delete the example row before importing";
 
         // Format instruction text
-        for (int i = 4; i <= 9; i++)
+        for (int i = 2; i <= 7; i++)
         {
-            productsSheet.Cell(i, 1).Style.Font.Italic = true;
-            productsSheet.Cell(i, 1).Style.Font.FontColor = XLColor.Gray;
+            helpSheet.Cell(i, 1).Style.Font.Italic = true;
+            helpSheet.Cell(i, 1).Style.Font.FontColor = XLColor.Gray;
         }
 
         var stream = new MemoryStream();
