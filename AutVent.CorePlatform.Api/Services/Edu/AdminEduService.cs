@@ -9,7 +9,7 @@ using static AutVent.CorePlatform.Api.Services.Edu.EduService;
 namespace AutVent.CorePlatform.Api.Services.Edu;
 
 /// <summary>AutVent's control of Edu: settings, exams and subjects, tutors, the question review queue, courses and users.</summary>
-public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService edu, IAuditLogService auditLog)
+public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService edu, IAuditLogService auditLog, IAdminAccessService access)
 {
     private async Task<User> AdminAsync(long adminId, CancellationToken ct) =>
         await unitOfWork.Query<User>().FirstAsync(x => x.Id == adminId, ct);

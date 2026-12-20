@@ -84,6 +84,22 @@ public sealed class AskWhyEduRequest
     public string? Question { get; init; }
 }
 
+/// <summary>A question for a student counsellor (see EduCounselRequest).</summary>
+public sealed class AskEduCounsellorRequest
+{
+    /// <summary>Course, Subjects, Admission, Study or Other.</summary>
+    public string? Topic { get; init; }
+    public string? Question { get; init; }
+    public string? CourseWanted { get; init; }
+    public string? SchoolWanted { get; init; }
+}
+
+public sealed class AssignEduCounselRequest
+{
+    /// <summary>An admin with Edu access, or null to leave it for anyone.</summary>
+    public long? CounsellorId { get; init; }
+}
+
 /// <summary>A rating of Edu itself (see EduReview).</summary>
 public sealed class RateEduRequest
 {

@@ -67,7 +67,7 @@ public sealed partial class AdminEduService
         var sent = false;
         try
         {
-            var result = await SendAsync(adminId, ask.UserId, body, ask, ct);
+            var result = await SendAsync(adminId, ask.UserId, body, ask, null, ct);
             sent = result.StatusCode < 400;
             return result;
         }

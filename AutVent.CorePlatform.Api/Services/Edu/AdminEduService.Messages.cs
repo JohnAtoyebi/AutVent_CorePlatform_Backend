@@ -38,13 +38,14 @@ public sealed partial class AdminEduService
         });
     }
 
-    /// <summary>How many students have written something nobody at AutVent has opened, and how many "Ask why" questions wait for a reply.</summary>
+    /// <summary>How many students have written something nobody at AutVent has opened, and how many "Ask why" and counselling questions wait for a reply.</summary>
     public async Task<ApiResponse<object>> UnreadMessagesAsync(CancellationToken ct) =>
         Ok(new
         {
             unread = await unitOfWork.Query<EduConversation>().CountAsync(c => !c.IsDeleted
                 && unitOfWork.Query<EduMessage>().Any(m => m.ConversationId == c.Id && !m.FromAutVent && m.Id > c.AdminReadId && !m.IsDeleted), ct),
             asks = await OpenAsks.CountAsync(x => unitOfWork.Query<EduQuestion>().Any(q => q.Id == x.QuestionId), ct),
+            counsel = await OpenCounsel.CountAsync(ct),
         });
 
     public async Task<ApiResponse<object>> MessageThreadAsync(long userId, CancellationToken ct)
@@ -61,7 +62,7 @@ public sealed partial class AdminEduService
     }
 
     public async Task<ApiResponse<object>> SendMessageAsync(long adminId, long userId, string? body, CancellationToken ct) =>
-        await SendAsync(adminId, userId, body, null, ct);
+        await SendAsync(adminId, userId, body, null, null, ct);
 
     /// <summary>Answers the one student who sent this report. Nobody else sees it, even if others reported the same question.</summary>
     public async Task<ApiResponse<object>> ReplyToReportAsync(long adminId, long reportId, string? body, CancellationToken ct)
@@ -69,7 +70,7 @@ public sealed partial class AdminEduService
         var report = await unitOfWork.Query<EduQuestionReport>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == reportId && !x.IsDeleted, ct);
         return report is null ? NotFound("Report")
             : report.Reason == EduReportReason.AskWhy ? await AnswerAskAsync(adminId, report, body, ct)
-            : await SendAsync(adminId, report.UserId, body, report, ct);
+            : await SendAsync(adminId, report.UserId, body, report, null, ct);
     }
 
     public async Task<ApiResponse<object>> ReadMessagesAsync(long userId, long upTo, CancellationToken ct)
@@ -79,13 +80,13 @@ public sealed partial class AdminEduService
         return Ok(new { read = true });
     }
 
-    private async Task<ApiResponse<object>> SendAsync(long adminId, long userId, string? body, EduQuestionReport? report, CancellationToken ct)
+    private async Task<ApiResponse<object>> SendAsync(long adminId, long userId, string? body, EduQuestionReport? report, EduCounselRequest? counsel, CancellationToken ct)
     {
         if (MessageError(body) is { } bad) return bad;
         var (user, profile) = await PersonAsync(userId, ct);
         if (user is null || profile is null) return NotFound("Person");
         if (profile.IsSuspended) return Bad($"{user.FullName} is suspended from Edu, so they can't open messages. Restore them first.");
-        await edu.SendFromAutVentAsync(await AdminAsync(adminId, ct), user, body!, report, ct);
+        await edu.SendFromAutVentAsync(await AdminAsync(adminId, ct), user, body!, report, counsel, ct);
         return Ok(new { userId }, $"Sent to {user.FullName}");
     }
 
