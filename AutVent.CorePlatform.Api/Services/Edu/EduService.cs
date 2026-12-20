@@ -61,6 +61,8 @@ public sealed class EduFeatures
     public bool Certificates { get; set; } = true;
     public bool ParentAccess { get; set; } = true;
     public bool TutorUploads { get; set; } = true;
+    /// <summary>Students can ask a student counsellor. Off until the admin has people to answer.</summary>
+    public bool Counselling { get; set; }
 }
 
 public sealed class EduLimits

@@ -286,9 +286,53 @@ public class EduMessage : BaseEntity
     public string Body { get; set; } = string.Empty;
     /// <summary>Set when AutVent is answering a question the student reported.</summary>
     public long? ReportId { get; set; }
+    /// <summary>Set when a counsellor is answering what the student asked them.</summary>
+    public long? CounselRequestId { get; set; }
     public long? QuestionId { get; set; }
     /// <summary>The question as it read when AutVent replied.</summary>
     public string? QuestionText { get; set; }
+}
+
+public static class EduCounselTopic
+{
+    public const string Course = "Course";
+    public const string Subjects = "Subjects";
+    public const string Admission = "Admission";
+    public const string Study = "Study";
+    public const string Other = "Other";
+    public static readonly string[] All = [Course, Subjects, Admission, Study, Other];
+}
+
+public static class EduCounselStatus
+{
+    /// <summary>Waiting for a counsellor, whether or not it's been given to one.</summary>
+    public const string Open = "Open";
+    public const string Answered = "Answered";
+    /// <summary>AutVent closed it without a reply.</summary>
+    public const string Closed = "Closed";
+    /// <summary>The student took it back before anyone answered.</summary>
+    public const string Withdrawn = "Withdrawn";
+}
+
+/// <summary>
+/// What a student asks a student counsellor: choosing a course, subject combinations, admission, how to study. Not emotional
+/// counselling. The answer is an <see cref="EduMessage"/>, so they can write back.
+/// </summary>
+public class EduCounselRequest : BaseEntity
+{
+    public long UserId { get; set; }
+    public string UserName { get; set; } = string.Empty;
+    public string Topic { get; set; } = EduCounselTopic.Other;
+    public string Question { get; set; } = string.Empty;
+    /// <summary>What they'd like to study and where, when they say.</summary>
+    public string? CourseWanted { get; set; }
+    public string? SchoolWanted { get; set; }
+    public string Status { get; set; } = EduCounselStatus.Open;
+    /// <summary>The admin who should answer. Anyone with Edu access still can.</summary>
+    public long? AssignedToUserId { get; set; }
+    public string? AssignedToName { get; set; }
+    public DateTime? ClosedAtUtc { get; set; }
+    public string? ClosedByName { get; set; }
 }
 
 public static class EduReviewStatus

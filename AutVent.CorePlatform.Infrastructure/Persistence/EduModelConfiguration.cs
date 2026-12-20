@@ -103,6 +103,22 @@ internal static class EduModelConfiguration
             e.Property(x => x.QuestionText).HasMaxLength(1000);
             e.HasIndex(x => new { x.ConversationId, x.Id });
             e.HasIndex(x => x.ReportId);
+            e.HasIndex(x => x.CounselRequestId);
+        });
+        b.Entity<EduCounselRequest>(e =>
+        {
+            e.Property(x => x.UserName).HasMaxLength(200);
+            e.Property(x => x.Topic).HasMaxLength(20);
+            e.Property(x => x.Question).HasMaxLength(1000);
+            e.Property(x => x.CourseWanted).HasMaxLength(120);
+            e.Property(x => x.SchoolWanted).HasMaxLength(120);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.AssignedToName).HasMaxLength(200);
+            e.Property(x => x.ClosedByName).HasMaxLength(200);
+            e.HasIndex(x => x.Status);
+            // One waiting per student, even when Send is tapped twice.
+            e.HasIndex(x => x.UserId, "IX_EduCounselRequests_UserId_Open").IsUnique().HasFilter("\"Status\" = 'Open' AND NOT \"IsDeleted\"");
+            e.HasIndex(x => x.UserId);
         });
         b.Entity<EduCourse>(e =>
         {
