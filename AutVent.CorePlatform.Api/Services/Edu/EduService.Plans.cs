@@ -134,7 +134,14 @@ public sealed partial class EduService
         var mine = await unitOfWork.Query<EduPayment>().AnyAsync(x => x.Reference == reference && (x.UserId == userId || x.PaidByUserId == userId), ct);
         if (!mine) return NotFound("Payment");
         var (response, _) = await ConfirmPaymentAsync(reference, ct);
-        return response;
+        if (!response.Success) return response;
+        // A plan's days go on top of any days left, so the payer is told when it now ends, not only how many days it added.
+        var payment = await unitOfWork.Query<EduPayment>().FirstAsync(x => x.Reference == reference, ct);
+        if (payment.Status != "Paid" || payment.CourseId is not null) return response;
+        var endsAt = await unitOfWork.Query<EduProfile>()
+            .Where(x => x.UserId == payment.UserId && !x.IsDeleted && x.PlanCode == payment.PlanCode && x.PlanExpiresAtUtc > DateTime.UtcNow)
+            .Select(x => x.PlanExpiresAtUtc).FirstOrDefaultAsync(ct);
+        return endsAt is null ? response : Ok(PaymentView(payment, endsAt), response.Message);
     }
 
     /// <summary>
@@ -177,9 +184,11 @@ public sealed partial class EduService
 
     /// <summary>
     /// Voids a grant or a recorded payment: its days come off the student's plan (if they're still on that plan; it ends
-    /// now at the earliest), any referral earning it paid is reversed, and it stops counting as revenue.
+    /// now at the earliest), any referral earning it paid is reversed, and it stops counting as revenue. If they've
+    /// switched plans since, nothing comes off: their days moved to the new plan with the ones they paid for, and can't
+    /// be told apart. PlanNow is the plan they're on now, if one is running.
     /// </summary>
-    internal async Task<(bool PlanChanged, DateTime? PlanEndsAtUtc, decimal EarningsReversed)> VoidPaymentAsync(EduPayment payment, long adminId, string reason, CancellationToken ct)
+    internal async Task<(bool PlanChanged, DateTime? PlanEndsAtUtc, decimal EarningsReversed, string? PlanNow)> VoidPaymentAsync(EduPayment payment, long adminId, string reason, CancellationToken ct)
     {
         await PaymentLock.WaitAsync(ct);
         try
@@ -216,12 +225,15 @@ public sealed partial class EduService
             }
             await unitOfWork.SaveChangesAsync(ct);
             await unitOfWork.CommitTransactionAsync(tx, ct);
-            return (changed, endsAt, earnings.Sum(x => x.Amount));
+            return (changed, endsAt, earnings.Sum(x => x.Amount), profile?.PlanCode is { } code && profile.PlanExpiresAtUtc > now ? code : null);
         }
         finally { PaymentLock.Release(); }
     }
 
-    /// <summary>Gives (or extends) a plan. Same plan stacks on the time left; a new plan starts now.</summary>
+    /// <summary>
+    /// Gives (or extends) a plan. Its days go on top of the days left on a running plan, day for day, even when it's a
+    /// different plan: switching never loses days already paid for or given. With no plan running, they start now.
+    /// </summary>
     internal async Task ApplyPlanAsync(long userId, string? planCode, int days, CancellationToken ct)
     {
         var profile = await unitOfWork.Query<EduProfile>().FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, ct);
@@ -241,14 +253,14 @@ public sealed partial class EduService
         }
         else
         {
-            var from = profile.PlanCode == planCode && profile.PlanExpiresAtUtc > now ? profile.PlanExpiresAtUtc.Value : now;
+            var from = profile.PlanCode is not null && profile.PlanExpiresAtUtc > now ? profile.PlanExpiresAtUtc.Value : now;
             profile.PlanCode = planCode;
             profile.PlanExpiresAtUtc = from.AddDays(days);
         }
         profile.DateUpdated = now;
     }
 
-    private static object PaymentView(EduPayment p) => new { p.Reference, p.PlanCode, p.PlanName, p.Amount, p.Days, p.Status, p.PaidAtUtc, p.CourseId, forChild = p.PaidByUserId is not null };
+    private static object PaymentView(EduPayment p, DateTime? planEndsAtUtc = null) => new { p.Reference, p.PlanCode, p.PlanName, p.Amount, p.Days, p.Status, p.PaidAtUtc, p.CourseId, forChild = p.PaidByUserId is not null, planEndsAtUtc };
 
     public async Task<ApiResponse<object>> MyPaymentsAsync(long userId, CancellationToken ct) => await MyPaymentsAsync(userId, 1, ct);
 
