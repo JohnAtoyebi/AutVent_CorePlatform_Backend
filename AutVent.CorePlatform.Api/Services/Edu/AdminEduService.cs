@@ -692,15 +692,18 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         if (payment.Status != "Paid") return Fail(StatusCodes.Status409Conflict, "This payment is already voided", "AlreadyVoided");
         var name = await unitOfWork.Query<User>().Where(x => x.Id == payment.UserId).Select(x => x.FullName).FirstOrDefaultAsync(ct) ?? "the student";
 
-        var (changed, endsAt, reversed) = await edu.VoidPaymentAsync(payment, adminId, reason, ct);
+        var (changed, endsAt, reversed, planNow) = await edu.VoidPaymentAsync(payment, adminId, reason, ct);
         var what = payment.IsGrant ? $"grant of {payment.PlanName}" : $"NGN {payment.Amount:N0} {payment.PlanName} payment";
         await auditLog.LogAsync(adminId, AuditAction.EduPaymentVoided, "EduPayment", $"Voided {name}'s {what} ({payment.Days} days): {reason}", entityId: payment.Id,
-            newValues: System.Text.Json.JsonSerializer.Serialize(new { payment.Reference, payment.Status, reason, planChanged = changed, planEndsAtUtc = endsAt, earningsReversed = reversed }),
+            newValues: System.Text.Json.JsonSerializer.Serialize(new { payment.Reference, payment.Status, reason, planChanged = changed, planEndsAtUtc = endsAt, planNow, earningsReversed = reversed }),
             cancellationToken: ct);
-        var plan = !changed ? $"Their plan wasn't changed: they're no longer on {payment.PlanName}."
-            : endsAt <= DateTime.UtcNow.AddMinutes(1) ? $"Their {payment.PlanName} plan has ended."
-            : $"{payment.Days} days came off their {payment.PlanName} plan.";
-        return Ok(new { payment.Reference, planChanged = changed, planEndsAtUtc = endsAt, earningsReversed = reversed },
+        var days = payment.Days == 1 ? "1 day" : $"{payment.Days} days";
+        var plan = changed
+            ? endsAt <= DateTime.UtcNow.AddMinutes(1) ? $"Their {payment.PlanName} plan has ended." : $"{days} came off their {payment.PlanName} plan."
+            : planNow is null ? "Their plan wasn't changed: they don't have a plan running."
+            // Switching plans carried their days over, so this payment's days may still be in the plan they're on now.
+            : $"Their plan wasn't changed: they've switched from {payment.PlanName} since, and their days went with them. To take the {days} off, use Give plan in People › Students & parents: choose Free plan, then give them the days they should have.";
+        return Ok(new { payment.Reference, planChanged = changed, planEndsAtUtc = endsAt, planNow, earningsReversed = reversed },
             $"Voided. {plan}{(reversed > 0 ? $" ₦{reversed:N0} of referral earnings reversed." : "")}");
     }
 
