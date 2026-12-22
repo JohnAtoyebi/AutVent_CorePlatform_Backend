@@ -314,6 +314,12 @@ public sealed class RecordEduPaymentRequest
     public DateTime? PaidAtUtc { get; init; }
 }
 
+public sealed class VoidEduPaymentRequest
+{
+    /// <summary>Why it's being voided. Required.</summary>
+    public string Reason { get; init; } = string.Empty;
+}
+
 public sealed class SuspendEduRequest
 {
     public bool Suspended { get; init; }

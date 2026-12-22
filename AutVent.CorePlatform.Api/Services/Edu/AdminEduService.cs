@@ -677,6 +677,33 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         return Ok(new { payment.Reference, payment.PlanCode, payment.Amount, days }, $"Recorded ₦{payment.Amount:N0} from {user.FullName}. {plan.Name} is active.");
     }
 
+    /// <summary>
+    /// Undoes a grant or a payment an admin recorded, when it was a mistake. Paystack payments can't be voided here:
+    /// their money really moved, so they're refunded through Paystack instead.
+    /// </summary>
+    public async Task<ApiResponse<object>> VoidPaymentAsync(long adminId, long paymentId, VoidEduPaymentRequest r, CancellationToken ct)
+    {
+        var reason = Clip(r.Reason?.Trim(), 500);
+        if (string.IsNullOrEmpty(reason)) return Fail(StatusCodes.Status400BadRequest, "Say why you're voiding it", "ReasonRequired");
+        var payment = await unitOfWork.Query<EduPayment>().FirstOrDefaultAsync(x => x.Id == paymentId && !x.IsDeleted, ct);
+        if (payment is null) return NotFound("Payment");
+        if (!payment.IsGrant && payment.Method is null)
+            return Fail(StatusCodes.Status409Conflict, "Only grants and payments recorded by an admin can be voided. Refund a card payment through Paystack.", "NotVoidable");
+        if (payment.Status != "Paid") return Fail(StatusCodes.Status409Conflict, "This payment is already voided", "AlreadyVoided");
+        var name = await unitOfWork.Query<User>().Where(x => x.Id == payment.UserId).Select(x => x.FullName).FirstOrDefaultAsync(ct) ?? "the student";
+
+        var (changed, endsAt, reversed) = await edu.VoidPaymentAsync(payment, adminId, reason, ct);
+        var what = payment.IsGrant ? $"grant of {payment.PlanName}" : $"NGN {payment.Amount:N0} {payment.PlanName} payment";
+        await auditLog.LogAsync(adminId, AuditAction.EduPaymentVoided, "EduPayment", $"Voided {name}'s {what} ({payment.Days} days): {reason}", entityId: payment.Id,
+            newValues: System.Text.Json.JsonSerializer.Serialize(new { payment.Reference, payment.Status, reason, planChanged = changed, planEndsAtUtc = endsAt, earningsReversed = reversed }),
+            cancellationToken: ct);
+        var plan = !changed ? $"Their plan wasn't changed: they're no longer on {payment.PlanName}."
+            : endsAt <= DateTime.UtcNow.AddMinutes(1) ? $"Their {payment.PlanName} plan has ended."
+            : $"{payment.Days} days came off their {payment.PlanName} plan.";
+        return Ok(new { payment.Reference, planChanged = changed, planEndsAtUtc = endsAt, earningsReversed = reversed },
+            $"Voided. {plan}{(reversed > 0 ? $" ₦{reversed:N0} of referral earnings reversed." : "")}");
+    }
+
     public async Task<ApiResponse<object>> SuspendUserAsync(long userId, SuspendEduRequest r, CancellationToken ct)
     {
         var p = await unitOfWork.Query<EduProfile>().FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, ct);
@@ -701,9 +728,9 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             .OrderByDescending(x => x.p.Id).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(x => new
             {
-                x.p.Reference, x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.PlanName, x.p.Amount, x.p.Days, x.p.Status, x.p.PaidAtUtc, x.p.IsGrant, x.p.DateCreated,
+                x.p.Id, x.p.Reference, x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.PlanName, x.p.Amount, x.p.Days, x.p.Status, x.p.PaidAtUtc, x.p.IsGrant, x.p.DateCreated,
                 x.p.CourseId, x.p.PaidByUserId, byLink = x.p.PayLinkId != null, x.p.PayerEmail,
-                x.p.Method, x.p.ExternalReference, x.p.Note,
+                x.p.Method, x.p.ExternalReference, x.p.Note, x.p.VoidedAtUtc, x.p.VoidReason,
                 // The admin who gave a grant or recorded an offline payment.
                 recordedBy = x.p.IsGrant || x.p.Method != null ? unitOfWork.Query<User>().Where(u => u.Id.ToString() == x.p.CreatedBy).Select(u => u.FullName).FirstOrDefault() : null,
                 paidBy = x.p.PaidByUserId == null ? null : unitOfWork.Query<User>().Where(u => u.Id == x.p.PaidByUserId).Select(u => u.FullName).FirstOrDefault(),

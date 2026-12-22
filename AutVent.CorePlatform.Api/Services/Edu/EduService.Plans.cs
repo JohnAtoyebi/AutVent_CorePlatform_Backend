@@ -175,6 +175,52 @@ public sealed partial class EduService
         finally { PaymentLock.Release(); }
     }
 
+    /// <summary>
+    /// Voids a grant or a recorded payment: its days come off the student's plan (if they're still on that plan; it ends
+    /// now at the earliest), any referral earning it paid is reversed, and it stops counting as revenue.
+    /// </summary>
+    internal async Task<(bool PlanChanged, DateTime? PlanEndsAtUtc, decimal EarningsReversed)> VoidPaymentAsync(EduPayment payment, long adminId, string reason, CancellationToken ct)
+    {
+        await PaymentLock.WaitAsync(ct);
+        try
+        {
+            var now = DateTime.UtcNow;
+            await using var tx = await unitOfWork.BeginTransactionAsync(ct);
+            payment.Status = "Voided";
+            payment.VoidedAtUtc = now;
+            payment.VoidReason = reason;
+            payment.UpdatedBy = adminId.ToString();
+            payment.DateUpdated = now;
+            unitOfWork.Update(payment);
+
+            var changed = false;
+            DateTime? endsAt = null;
+            var profile = await unitOfWork.Query<EduProfile>().FirstOrDefaultAsync(x => x.UserId == payment.UserId && !x.IsDeleted, ct);
+            if (profile is not null && profile.PlanCode == payment.PlanCode && profile.PlanExpiresAtUtc is { } expires)
+            {
+                var back = expires.AddDays(-payment.Days);
+                profile.PlanExpiresAtUtc = back < now ? now : back;
+                profile.DateUpdated = now;
+                unitOfWork.Update(profile);
+                changed = true;
+                endsAt = profile.PlanExpiresAtUtc;
+            }
+
+            var earnings = await unitOfWork.Query<EduEarning>().Where(x => x.PaymentId == payment.Id && !x.IsDeleted).ToListAsync(ct);
+            foreach (var e in earnings)
+            {
+                e.IsDeleted = true;
+                e.DateDeleted = now;
+                e.UpdatedBy = adminId.ToString();
+                unitOfWork.Update(e);
+            }
+            await unitOfWork.SaveChangesAsync(ct);
+            await unitOfWork.CommitTransactionAsync(tx, ct);
+            return (changed, endsAt, earnings.Sum(x => x.Amount));
+        }
+        finally { PaymentLock.Release(); }
+    }
+
     /// <summary>Gives (or extends) a plan. Same plan stacks on the time left; a new plan starts now.</summary>
     internal async Task ApplyPlanAsync(long userId, string? planCode, int days, CancellationToken ct)
     {

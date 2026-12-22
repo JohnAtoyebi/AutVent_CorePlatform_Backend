@@ -65,5 +65,6 @@ public enum AuditAction
     EduCourseCreated = 60,
     EduCourseUpdated = 61,
     EduPaymentRecorded = 62,
+    EduPaymentVoided = 63,
 }
 

@@ -96,7 +96,8 @@ public sealed partial class AdminEduService
                 .OrderByDescending(x => x.PaidAtUtc ?? x.DateCreated).Take(take)
                 .Select(x => new { x.Id, x.UserId, x.PlanName, x.Amount, x.Days, x.Status, x.IsGrant, x.PaidAtUtc, x.DateCreated, x.Reference, x.Method }).ToListAsync(ct);
             events.AddRange(rows.Select(x => new FeedEvent($"payment-{x.Id}", x.PaidAtUtc ?? x.DateCreated, "payment", x.UserId, "",
-                x.IsGrant ? $"was given {x.PlanName} by AutVent"
+                x.Status == "Voided" ? $"{(x.IsGrant ? "grant of" : "payment for")} {x.PlanName} was voided"
+                    : x.IsGrant ? $"was given {x.PlanName} by AutVent"
                     : x.Status == "Paid" ? $"paid ₦{x.Amount:N0} for {x.PlanName}{(x.Method != null ? " (recorded by AutVent)" : "")}"
                     : x.Status == "Failed" ? $"payment for {x.PlanName} failed" : $"started checkout for {x.PlanName}",
                 $"{x.Days} days · {x.Reference}",

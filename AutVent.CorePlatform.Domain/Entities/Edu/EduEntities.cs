@@ -476,6 +476,10 @@ public class EduPayment : BaseEntity
     public string? ExternalReference { get; set; }
     /// <summary>The admin's note on a payment they recorded.</summary>
     public string? Note { get; set; }
+    /// <summary>When an admin voided a grant or a recorded payment made by mistake (Status is then "Voided").</summary>
+    public DateTime? VoidedAtUtc { get; set; }
+    /// <summary>Why it was voided, for AutVent's records.</summary>
+    public string? VoidReason { get; set; }
 }
 
 /// <summary>

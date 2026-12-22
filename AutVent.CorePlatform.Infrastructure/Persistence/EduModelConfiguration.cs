@@ -159,6 +159,7 @@ internal static class EduModelConfiguration
             e.Property(x => x.Method).HasMaxLength(30);
             e.Property(x => x.ExternalReference).HasMaxLength(100);
             e.Property(x => x.Note).HasMaxLength(500);
+            e.Property(x => x.VoidReason).HasMaxLength(500);
             e.HasIndex(x => x.ExternalReference);
             e.HasIndex(x => x.UserId);
             e.HasIndex(x => x.CourseId);
