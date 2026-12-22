@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Infrastructure.Email;
@@ -93,7 +94,7 @@ public sealed partial class EduService
     {
         var body = string.Join("", b.Message.Replace("\r\n", "\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
             .Select(p => p.Trim()).Where(p => p.Length > 0)
-            .Select(p => $"<p style=\"margin:0 0 14px;font-size:15px;line-height:1.6;color:#5B5873;\">{Enc(p).Replace("\n", "<br />")}</p>"));
+            .Select(p => $"<p style=\"margin:0 0 14px;font-size:15px;line-height:1.6;color:#5B5873;\">{Linked(p).Replace("\n", "<br />")}</p>"));
         if (b.EventAtUtc is not null || !string.IsNullOrWhiteSpace(b.Location))
         {
             var rows = "";
@@ -122,6 +123,31 @@ public sealed partial class EduService
             ctaLink: link,
             footerHtml: Footer("You're getting this because you're on AutVent Edu.", token, EmailKinds.News),
             kind: BroadcastKind, options: emailOptions);
+    }
+
+    // [Instagram](https://…) shows as a tappable word; a bare web or email address becomes a link to itself.
+    private static readonly Regex LinkPattern = new(
+        @"\[(?<text>[^\]\n]{1,80})\]\((?<url>https?://[^\s)]+)\)|(?<bare>https?://[^\s<>""]*[^\s<>"".,;:!?)\]'])|(?<mail>[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private const string LinkStyle = "color:#0B6B4A;font-weight:700;text-decoration:underline;";
+
+    /// <summary>One paragraph of a broadcast as HTML, with its links made tappable and everything else encoded.</summary>
+    internal static string Linked(string text)
+    {
+        var html = new System.Text.StringBuilder();
+        var at = 0;
+        foreach (Match m in LinkPattern.Matches(text))
+        {
+            html.Append(Enc(text[at..m.Index]));
+            string href, label;
+            if (m.Groups["text"].Success) { href = m.Groups["url"].Value; label = m.Groups["text"].Value; }
+            else if (m.Groups["bare"].Success) { href = m.Groups["bare"].Value; label = Regex.Replace(href, "^https?://(www\\.)?", ""); }
+            else { href = "mailto:" + m.Groups["mail"].Value; label = m.Groups["mail"].Value; }
+            html.Append($"<a href=\"{Enc(href)}\" style=\"{LinkStyle}\">{Enc(label)}</a>");
+            at = m.Index + m.Length;
+        }
+        return html.Append(Enc(text[at..])).ToString();
     }
 
     private static string DetailRow(string label, string value) =>
