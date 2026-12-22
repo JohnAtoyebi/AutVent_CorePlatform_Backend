@@ -106,10 +106,11 @@ public sealed partial class AdminEduService
     {
         var now = DateTime.UtcNow;
         var source = (r.Source ?? "").Trim().ToLowerInvariant();
-        if (source is "recorded" or "grant") return Ok(new { people = 0, payments = 0, alreadyPaid = 0, recentlyReminded = 0 }, "Only Paystack checkouts can be pending");
+        if (source is "recorded" or "grant")
+            return Ok(new { people = 0, payments = 0, alreadyPaid = 0, recentlyReminded = 0, unticked = 0, recipients = Array.Empty<object>(), neverRemind = Array.Empty<object>() }, "Only Paystack checkouts can be pending");
         var pending = await Scope(new EduPaymentQuery { Source = "paystack", Search = r.Search, From = r.From, To = r.To })
             .Where(x => x.Status == "Pending" && x.PayLinkId == null && x.DateCreated <= now - ReminderGrace)
-            .Select(x => new { x.Id, x.UserId, x.PaidByUserId, x.PlanCode, x.CourseId, x.DateCreated, x.RemindedAtUtc })
+            .Select(x => new { x.Id, x.UserId, x.PaidByUserId, x.PlanCode, x.PlanName, x.CourseId, x.Amount, x.DateCreated, x.RemindedAtUtc })
             .ToListAsync(ct);
 
         // Anyone who has since paid for the same thing doesn't need reminding.
@@ -123,10 +124,41 @@ public sealed partial class AdminEduService
         var due = open.Where(p => p.RemindedAtUtc is null || p.RemindedAtUtc <= now - ReminderCooldown).ToList();
         var recentlyReminded = open.Count - due.Count;
         // Whoever started the checkout gets the email: a parent paying for their child, or the student.
-        var byPayer = due.GroupBy(p => p.PaidByUserId ?? p.UserId).ToList();
+        var grouped = due.GroupBy(p => p.PaidByUserId ?? p.UserId).ToList();
+
+        // Left out for good by an admin (Students & parents, or "Never remind" here).
+        var payerIds = grouped.Select(g => g.Key).ToList();
+        var never = await unitOfWork.Query<EduProfile>().Where(x => payerIds.Contains(x.UserId) && x.NoCheckoutReminders)
+            .Select(x => x.UserId).ToListAsync(ct);
+        var unticked = (r.ExcludeUserIds ?? []).ToHashSet();
+        var byPayer = grouped.Where(g => !never.Contains(g.Key) && !unticked.Contains(g.Key)).ToList();
+        var untickedCount = grouped.Count(g => !never.Contains(g.Key) && unticked.Contains(g.Key));
 
         if (r.Preview)
-            return Ok(new { people = byPayer.Count, payments = due.Count, alreadyPaid, recentlyReminded });
+        {
+            var people = await unitOfWork.Query<User>().Where(x => payerIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.FullName, x.EmailAddress }).ToDictionaryAsync(x => x.Id, ct);
+            var courseIds = due.Where(x => x.CourseId != null).Select(x => x.CourseId!.Value).Distinct().ToList();
+            var courses = await unitOfWork.Query<EduCourse>().Where(x => courseIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Title, ct);
+            // One row per person, about the checkout the email would be about: their newest.
+            var all = grouped.Select(g =>
+            {
+                var newest = g.OrderByDescending(x => x.DateCreated).First();
+                people.TryGetValue(g.Key, out var u);
+                var what = newest.CourseId is { } c && courses.TryGetValue(c, out var title) ? title : newest.PlanName;
+                return (key: g.Key, row: (object)new
+                {
+                    userId = g.Key, name = u?.FullName, email = u?.EmailAddress, what,
+                    amount = newest.Amount, startedAt = newest.DateCreated, checkouts = g.Count(),
+                });
+            }).ToList();
+            return Ok(new
+            {
+                people = byPayer.Count, payments = byPayer.Sum(g => g.Count()), alreadyPaid, recentlyReminded, unticked = untickedCount,
+                recipients = all.Where(x => !never.Contains(x.key)).Select(x => x.row),
+                neverRemind = all.Where(x => never.Contains(x.key)).Select(x => x.row),
+            });
+        }
 
         var sent = 0;
         foreach (var g in byPayer)
@@ -145,8 +177,26 @@ public sealed partial class AdminEduService
         await unitOfWork.SaveChangesAsync(ct);
         await auditLog.LogAsync(adminId, AuditAction.EduCheckoutRemindersSent, "EduPayment",
             $"Emailed {sent} {(sent == 1 ? "person" : "people")} a reminder to finish their Edu checkout", cancellationToken: ct);
-        return Ok(new { people = sent, payments = due.Count, alreadyPaid, recentlyReminded },
+        return Ok(new { people = sent, payments = byPayer.Sum(g => g.Count()), alreadyPaid, recentlyReminded, unticked = untickedCount, neverRemind = never.Count },
             sent == 0 ? "Nobody needed a reminder" : $"Reminder emailed to {sent} {(sent == 1 ? "person" : "people")}");
+    }
+
+    /// <summary>Turns checkout reminders off for one person for good, or back on.</summary>
+    public async Task<ApiResponse<object>> SetCheckoutRemindersAsync(long adminId, long userId, EduCheckoutRemindersRequest r, CancellationToken ct)
+    {
+        var p = await unitOfWork.Query<EduProfile>().FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, ct);
+        if (p is null) return NotFound("Edu user");
+        if (p.NoCheckoutReminders != r.Off)
+        {
+            p.NoCheckoutReminders = r.Off;
+            p.DateUpdated = DateTime.UtcNow;
+            unitOfWork.Update(p);
+            await unitOfWork.SaveChangesAsync(ct);
+            await auditLog.LogAsync(adminId, AuditAction.EduCheckoutRemindersChanged, "EduProfile",
+                r.Off ? $"Checkout reminders turned off for {p.FullName}" : $"Checkout reminders turned back on for {p.FullName}", entityId: userId, cancellationToken: ct);
+        }
+        return Ok(new { userId, noCheckoutReminders = p.NoCheckoutReminders },
+            r.Off ? "They won't get checkout reminders" : "Checkout reminders are back on for them");
     }
 
     /// <summary>Payments matching the filter's source, search and dates, whatever their status.</summary>
