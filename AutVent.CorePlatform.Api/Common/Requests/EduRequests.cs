@@ -314,6 +314,34 @@ public sealed class RecordEduPaymentRequest
     public DateTime? PaidAtUtc { get; init; }
 }
 
+/// <summary>Filters for the admin's Edu payments list.</summary>
+public sealed class EduPaymentQuery
+{
+    /// <summary>Paid, Pending, Failed or Voided; empty for all.</summary>
+    public string? Status { get; init; }
+    /// <summary>paystack, recorded, grant or offline (recorded and grants); empty for all.</summary>
+    public string? Source { get; init; }
+    /// <summary>A student's name or email, a reference or a bank reference.</summary>
+    public string? Search { get; init; }
+    /// <summary>Paid (or started) on or after this.</summary>
+    public DateTime? From { get; init; }
+    /// <summary>Before this.</summary>
+    public DateTime? To { get; init; }
+    public int Page { get; init; } = 1;
+    public int PageSize { get; init; }
+}
+
+/// <summary>Email the people whose checkout is still pending, on the Payments page's filter.</summary>
+public sealed class RemindPendingEduRequest
+{
+    public string? Source { get; init; }
+    public string? Search { get; init; }
+    public DateTime? From { get; init; }
+    public DateTime? To { get; init; }
+    /// <summary>True to only count who would get it, without sending.</summary>
+    public bool Preview { get; init; }
+}
+
 public sealed class VoidEduPaymentRequest
 {
     /// <summary>Why it's being voided. Required.</summary>
