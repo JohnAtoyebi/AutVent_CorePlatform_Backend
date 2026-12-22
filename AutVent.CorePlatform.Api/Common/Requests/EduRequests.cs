@@ -338,8 +338,16 @@ public sealed class RemindPendingEduRequest
     public string? Search { get; init; }
     public DateTime? From { get; init; }
     public DateTime? To { get; init; }
-    /// <summary>True to only count who would get it, without sending.</summary>
+    /// <summary>True to only list who would get it, without sending.</summary>
     public bool Preview { get; init; }
+    /// <summary>People unticked for this send only (the payer's user id).</summary>
+    public List<long>? ExcludeUserIds { get; init; }
+}
+
+/// <summary>Turn checkout reminders off (or back on) for one person, for good.</summary>
+public sealed class EduCheckoutRemindersRequest
+{
+    public bool Off { get; init; }
 }
 
 public sealed class VoidEduPaymentRequest

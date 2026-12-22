@@ -602,7 +602,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                     expiredPlan = x.p.PlanCode != null && x.p.PlanExpiresAtUtc <= now ? x.p.PlanCode : null,
                     // The free trial, for someone without a paid plan: when it ends or ended. Null when there's no trial.
                     trialEndsAtUtc = trialEnds, trialEnded = trialEnds <= now,
-                    x.p.IsSuspended, x.p.SuspendedReason, joined = x.p.DateCreated,
+                    x.p.IsSuspended, x.p.SuspendedReason, x.p.NoCheckoutReminders, joined = x.p.DateCreated,
                     sittings = st?.n ?? 0, percent = st is null || st.total == 0 ? 0 : (int)Math.Round(100.0 * st.score / st.total), lastActive = st?.last,
                     children = children[x.p.UserId].ToList(),
                 };

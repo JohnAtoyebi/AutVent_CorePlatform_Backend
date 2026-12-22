@@ -1875,6 +1875,9 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsSuspended")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("NoCheckoutReminders")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("ParentLinkCode")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");

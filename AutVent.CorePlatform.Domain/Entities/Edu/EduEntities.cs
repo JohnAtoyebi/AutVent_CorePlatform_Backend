@@ -125,6 +125,8 @@ public class EduProfile : BaseEntity
     public bool EmailWeeklySummary { get; set; } = true;
     /// <summary>News and invitations AutVent sends to everyone on Edu (seminars, classes): see EduBroadcast.</summary>
     public bool EmailNews { get; set; } = true;
+    /// <summary>Set by an admin: never send this person a reminder to finish a checkout.</summary>
+    public bool NoCheckoutReminders { get; set; }
     /// <summary>Secret in each email's "stop these emails" link, so it works without signing in.</summary>
     public string? EmailToken { get; set; }
     public DateTime? WeeklySummarySentAtUtc { get; set; }
