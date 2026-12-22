@@ -68,5 +68,6 @@ public enum AuditAction
     EduPaymentVoided = 63,
     EduCheckoutRemindersSent = 64,
     EduCheckoutRemindersChanged = 65,
+    EduCourseGuideChanged = 66,
 }
 

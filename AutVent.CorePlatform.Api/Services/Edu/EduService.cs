@@ -63,6 +63,8 @@ public sealed class EduFeatures
     public bool TutorUploads { get; set; } = true;
     /// <summary>Students can ask a student counsellor. Off until the admin has people to answer.</summary>
     public bool Counselling { get; set; }
+    /// <summary>The course guide: the UTME subjects each university course needs. Off until the admin has checked the list.</summary>
+    public bool CourseGuide { get; set; }
 }
 
 public sealed class EduLimits

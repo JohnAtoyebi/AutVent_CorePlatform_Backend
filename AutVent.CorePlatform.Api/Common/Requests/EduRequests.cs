@@ -100,6 +100,49 @@ public sealed class AssignEduCounselRequest
     public long? CounsellorId { get; init; }
 }
 
+/// <summary>A course in the course guide (see EduCourseGuide).</summary>
+public sealed class SaveEduCourseGuideRequest
+{
+    public string? Course { get; init; }
+    /// <summary>The subjects to sit, in order. Use of English is usually the first.</summary>
+    public List<string>? Subjects { get; init; }
+    public string? Note { get; init; }
+    /// <summary>Sciences, Social sciences, Arts, or blank.</summary>
+    public string? Field { get; init; }
+    /// <summary>Students can see it (while the course guide is switched on).</summary>
+    public bool Published { get; init; } = true;
+    /// <summary>Students' requests this course answers. They're marked added once it's saved and shown.</summary>
+    public List<long>? RequestIds { get; init; }
+}
+
+public sealed class OrderEduCourseGuideRequest
+{
+    /// <summary>Every course's id, in the order students should see them.</summary>
+    public List<long>? Ids { get; init; }
+}
+
+public sealed class SwitchEduCourseGuideRequest
+{
+    public bool On { get; init; }
+}
+
+/// <summary>A student asking for a course the guide doesn't have.</summary>
+public sealed class AskEduCourseGuideRequest
+{
+    public string? Course { get; init; }
+    public string? Note { get; init; }
+}
+
+/// <summary>Marks students' course requests as added, or closes them.</summary>
+public sealed class ResolveEduCourseGuideRequestsRequest
+{
+    public List<long>? Ids { get; init; }
+    /// <summary>Added or Closed.</summary>
+    public string? Status { get; init; }
+    /// <summary>For Added: the published guide course the students meant, which may go by another name.</summary>
+    public long? CourseId { get; init; }
+}
+
 /// <summary>A rating of Edu itself (see EduReview).</summary>
 public sealed class RateEduRequest
 {

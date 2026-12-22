@@ -337,6 +337,61 @@ public class EduCounselRequest : BaseEntity
     public string? ClosedByName { get; set; }
 }
 
+public static class EduCourseGuideField
+{
+    public const string Sciences = "Sciences";
+    public const string SocialSciences = "Social sciences";
+    public const string Arts = "Arts";
+    public static readonly string[] All = [Sciences, SocialSciences, Arts];
+}
+
+/// <summary>
+/// One course in the course guide: a university course and the UTME (JAMB) subjects it needs. AutVent's admin writes, orders
+/// and publishes the list (IsActive = published); students only ever see published courses, and only while the
+/// course guide is switched on (EduFeatures.CourseGuide).
+/// </summary>
+public class EduCourseGuide : BaseEntity
+{
+    public string Course { get; set; } = string.Empty;
+    /// <summary>
+    /// The subjects to sit, in order, as a JSON array of text, e.g. ["Use of English","Mathematics","Physics","Chemistry"].
+    /// Free text, so one can read "Any other social science subject".
+    /// </summary>
+    public string SubjectsJson { get; set; } = "[]";
+    /// <summary>Anything else a student should know, shown under the subjects.</summary>
+    public string? Note { get; set; }
+    /// <summary>One of <see cref="EduCourseGuideField.All"/>, for the filter. Blank = only under All.</summary>
+    public string? Field { get; set; }
+    public int SortOrder { get; set; }
+}
+
+/// <summary>A student saying their course isn't in the course guide (<see cref="EduCourseGuide"/>), so AutVent can add it.</summary>
+public class EduCourseGuideRequest : BaseEntity
+{
+    public long UserId { get; set; }
+    public string UserName { get; set; } = string.Empty;
+    /// <summary>The course as the student wrote it.</summary>
+    public string Course { get; set; } = string.Empty;
+    /// <summary>The course in lower case with single spaces: the same course asked by different students shares it.</summary>
+    public string CourseKey { get; set; } = string.Empty;
+    /// <summary>Anything else they said, like the subjects they think it needs or their university.</summary>
+    public string? Note { get; set; }
+    public string Status { get; set; } = EduCourseGuideRequestStatus.Open;
+    public DateTime? ClosedAtUtc { get; set; }
+    public string? ClosedByName { get; set; }
+    /// <summary>Once Added: the guide course (<see cref="EduCourseGuide"/>) that answers it, which may go by another name.</summary>
+    public long? GuideCourseId { get; set; }
+}
+
+public static class EduCourseGuideRequestStatus
+{
+    public const string Open = "Open";
+    /// <summary>The course is in the guide now.</summary>
+    public const string Added = "Added";
+    /// <summary>Closed without adding a course, e.g. it was already there under another name.</summary>
+    public const string Closed = "Closed";
+}
+
 public static class EduReviewStatus
 {
     /// <summary>They were asked and chose "Not now". No rating yet.</summary>
