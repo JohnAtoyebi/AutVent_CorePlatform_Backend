@@ -190,6 +190,7 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPut("users/{userId:long}/plan")] public async Task<IActionResult> Plan(long userId, [FromBody] GrantEduPlanRequest r, CancellationToken ct) => R(await admin.GrantPlanAsync(CurrentUserId, userId, r, ct));
     /// <summary>Records a payment made outside the app (bank transfer, cash, POS) and gives the plan it paid for.</summary>
     [HttpPost("users/{userId:long}/payments")] public async Task<IActionResult> RecordPayment(long userId, [FromBody] RecordEduPaymentRequest r, CancellationToken ct) => R(await admin.RecordPaymentAsync(CurrentUserId, userId, r, ct));
+    [HttpPost("users/{userId:long}/checkout-reminders")] public async Task<IActionResult> CheckoutReminders(long userId, [FromBody] EduCheckoutRemindersRequest r, CancellationToken ct) => R(await admin.SetCheckoutRemindersAsync(CurrentUserId, userId, r, ct));
     [HttpPost("users/{userId:long}/suspend")] public async Task<IActionResult> Suspend(long userId, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendUserAsync(userId, r, ct));
     /// <summary>Undoes a grant or a recorded payment made by mistake: takes the days back off and reverses any referral earning.</summary>
     [HttpPost("payments/{id:long}/void")] public async Task<IActionResult> VoidPayment(long id, [FromBody] VoidEduPaymentRequest r, CancellationToken ct) => R(await admin.VoidPaymentAsync(CurrentUserId, id, r, ct));
