@@ -632,6 +632,78 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         return Ok(new { plan = code }, plan is null ? "Moved to the free plan" : $"Gave {plan.Name} for {days} days");
     }
 
+    /// <summary>The ways a payment made outside the app can come in, as the admin picks them.</summary>
+    private static readonly Dictionary<string, string> OfflineMethods = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["BankTransfer"] = "bank transfer", ["Cash"] = "cash", ["Pos"] = "POS", ["Other"] = "other",
+    };
+
+    /// <summary>
+    /// Records a payment a student (or someone for them) made to AutVent outside the app, and gives the plan it paid for.
+    /// Unlike a grant it's real money: it counts in revenue and earns the student's referrer, the same as paying in the app.
+    /// </summary>
+    public async Task<ApiResponse<object>> RecordPaymentAsync(long adminId, long userId, RecordEduPaymentRequest r, CancellationToken ct)
+    {
+        var user = await unitOfWork.Query<User>().Where(x => x.Id == userId).Select(x => new { x.FullName }).FirstOrDefaultAsync(ct);
+        if (user is null) return NotFound("User");
+        var config = await edu.GetConfigAsync(ct);
+        var code = (r.PlanCode ?? string.Empty).Trim().ToLowerInvariant();
+        var plan = config.Plans.FirstOrDefault(p => p.Code == code);
+        if (plan is null) return NotFound("Plan");
+        if (!OfflineMethods.TryGetValue(r.Method?.Trim() ?? string.Empty, out var methodLabel))
+            return Fail(StatusCodes.Status400BadRequest, "Choose how they paid: bank transfer, cash, POS or other", "BadMethod");
+        if (r.Amount <= 0 || r.Amount > 10_000_000m) return Fail(StatusCodes.Status400BadRequest, "Enter the amount they paid, in naira", "BadAmount");
+        var now = DateTime.UtcNow;
+        var paidAt = r.PaidAtUtc is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : now;
+        if (paidAt > now.AddMinutes(5)) return Fail(StatusCodes.Status400BadRequest, "The payment date can't be in the future", "BadDate");
+        if (paidAt < now.AddYears(-1)) return Fail(StatusCodes.Status400BadRequest, "The payment date is more than a year ago", "BadDate");
+        var days = Math.Clamp(r.Days > 0 ? r.Days : plan.Days, 1, 3660);
+        var method = OfflineMethods.Keys.First(k => k.Equals(r.Method!.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        var payment = await edu.RecordOfflinePaymentAsync(new EduPayment
+        {
+            UserId = userId, Reference = $"manual_{now:yyyyMMddHHmmss}_{userId}_{Random.Shared.Next(1000, 9999)}", PlanCode = plan.Code, PlanName = plan.Name,
+            Days = days, Amount = Math.Round(r.Amount, 2), PaidAtUtc = paidAt, Method = method,
+            ExternalReference = Clip(r.ExternalReference?.Trim(), 100) is { Length: > 0 } ext ? ext : null, Note = Clip(r.Note?.Trim(), 500) is { Length: > 0 } note ? note : null,
+            IsActive = true, CreatedBy = adminId.ToString(), DateCreated = now,
+        }, ct);
+        if (payment is null)
+            return Fail(StatusCodes.Status409Conflict, $"A payment with the reference \"{r.ExternalReference!.Trim()}\" has already been recorded", "DuplicatePayment");
+
+        await auditLog.LogAsync(adminId, AuditAction.EduPaymentRecorded, "EduPayment",
+            $"Recorded a {methodLabel} payment of NGN {payment.Amount:N0} from {user.FullName} for {plan.Name} ({days} days)", entityId: payment.Id,
+            newValues: System.Text.Json.JsonSerializer.Serialize(new { payment.Reference, userId, payment.PlanCode, payment.Amount, days, payment.Method, payment.ExternalReference, payment.Note, payment.PaidAtUtc }),
+            cancellationToken: ct);
+        return Ok(new { payment.Reference, payment.PlanCode, payment.Amount, days }, $"Recorded ₦{payment.Amount:N0} from {user.FullName}. {plan.Name} is active.");
+    }
+
+    /// <summary>
+    /// Undoes a grant or a payment an admin recorded, when it was a mistake. Paystack payments can't be voided here:
+    /// their money really moved, so they're refunded through Paystack instead.
+    /// </summary>
+    public async Task<ApiResponse<object>> VoidPaymentAsync(long adminId, long paymentId, VoidEduPaymentRequest r, CancellationToken ct)
+    {
+        var reason = Clip(r.Reason?.Trim(), 500);
+        if (string.IsNullOrEmpty(reason)) return Fail(StatusCodes.Status400BadRequest, "Say why you're voiding it", "ReasonRequired");
+        var payment = await unitOfWork.Query<EduPayment>().FirstOrDefaultAsync(x => x.Id == paymentId && !x.IsDeleted, ct);
+        if (payment is null) return NotFound("Payment");
+        if (!payment.IsGrant && payment.Method is null)
+            return Fail(StatusCodes.Status409Conflict, "Only grants and payments recorded by an admin can be voided. Refund a card payment through Paystack.", "NotVoidable");
+        if (payment.Status != "Paid") return Fail(StatusCodes.Status409Conflict, "This payment is already voided", "AlreadyVoided");
+        var name = await unitOfWork.Query<User>().Where(x => x.Id == payment.UserId).Select(x => x.FullName).FirstOrDefaultAsync(ct) ?? "the student";
+
+        var (changed, endsAt, reversed) = await edu.VoidPaymentAsync(payment, adminId, reason, ct);
+        var what = payment.IsGrant ? $"grant of {payment.PlanName}" : $"NGN {payment.Amount:N0} {payment.PlanName} payment";
+        await auditLog.LogAsync(adminId, AuditAction.EduPaymentVoided, "EduPayment", $"Voided {name}'s {what} ({payment.Days} days): {reason}", entityId: payment.Id,
+            newValues: System.Text.Json.JsonSerializer.Serialize(new { payment.Reference, payment.Status, reason, planChanged = changed, planEndsAtUtc = endsAt, earningsReversed = reversed }),
+            cancellationToken: ct);
+        var plan = !changed ? $"Their plan wasn't changed: they're no longer on {payment.PlanName}."
+            : endsAt <= DateTime.UtcNow.AddMinutes(1) ? $"Their {payment.PlanName} plan has ended."
+            : $"{payment.Days} days came off their {payment.PlanName} plan.";
+        return Ok(new { payment.Reference, planChanged = changed, planEndsAtUtc = endsAt, earningsReversed = reversed },
+            $"Voided. {plan}{(reversed > 0 ? $" ₦{reversed:N0} of referral earnings reversed." : "")}");
+    }
+
     public async Task<ApiResponse<object>> SuspendUserAsync(long userId, SuspendEduRequest r, CancellationToken ct)
     {
         var p = await unitOfWork.Query<EduProfile>().FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, ct);
@@ -656,8 +728,11 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
             .OrderByDescending(x => x.p.Id).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(x => new
             {
-                x.p.Reference, x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.PlanName, x.p.Amount, x.p.Days, x.p.Status, x.p.PaidAtUtc, x.p.IsGrant, x.p.DateCreated,
+                x.p.Id, x.p.Reference, x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.PlanName, x.p.Amount, x.p.Days, x.p.Status, x.p.PaidAtUtc, x.p.IsGrant, x.p.DateCreated,
                 x.p.CourseId, x.p.PaidByUserId, byLink = x.p.PayLinkId != null, x.p.PayerEmail,
+                x.p.Method, x.p.ExternalReference, x.p.Note, x.p.VoidedAtUtc, x.p.VoidReason,
+                // The admin who gave a grant or recorded an offline payment.
+                recordedBy = x.p.IsGrant || x.p.Method != null ? unitOfWork.Query<User>().Where(u => u.Id.ToString() == x.p.CreatedBy).Select(u => u.FullName).FirstOrDefault() : null,
                 paidBy = x.p.PaidByUserId == null ? null : unitOfWork.Query<User>().Where(u => u.Id == x.p.PaidByUserId).Select(u => u.FullName).FirstOrDefault(),
             })
             .ToListAsync(ct);

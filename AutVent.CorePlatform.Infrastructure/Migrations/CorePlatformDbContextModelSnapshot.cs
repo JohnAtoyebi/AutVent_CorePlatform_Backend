@@ -1583,6 +1583,10 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<int>("Days")
                         .HasColumnType("integer");
 
+                    b.Property<string>("ExternalReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -1591,6 +1595,14 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
 
                     b.Property<bool>("IsGrant")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("Method")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<DateTime?>("PaidAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -1632,9 +1644,18 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<long>("UserId")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("VoidReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime?>("VoidedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CourseId");
+
+                    b.HasIndex("ExternalReference");
 
                     b.HasIndex("PayLinkId");
 
