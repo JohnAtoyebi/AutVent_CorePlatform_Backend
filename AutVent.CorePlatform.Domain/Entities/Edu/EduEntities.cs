@@ -467,6 +467,15 @@ public class EduPayment : BaseEntity
     public long? PayLinkId { get; set; }
     /// <summary>The email the person paying through a link gave for their receipt. They may have no AutVent account.</summary>
     public string? PayerEmail { get; set; }
+    /// <summary>
+    /// How the money came in when an admin recorded a payment made outside the app (bank transfer, cash, POS, other).
+    /// Null for a Paystack payment or a grant.
+    /// </summary>
+    public string? Method { get; set; }
+    /// <summary>The bank or receipt reference of a payment an admin recorded, so the same transfer isn't recorded twice.</summary>
+    public string? ExternalReference { get; set; }
+    /// <summary>The admin's note on a payment they recorded.</summary>
+    public string? Note { get; set; }
 }
 
 /// <summary>

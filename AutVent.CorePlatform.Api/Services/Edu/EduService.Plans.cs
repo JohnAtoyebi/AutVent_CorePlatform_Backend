@@ -137,6 +137,44 @@ public sealed partial class EduService
         return response;
     }
 
+    /// <summary>
+    /// Records a payment that was made outside the app (an admin saw the transfer or took the cash) and gives the plan,
+    /// exactly as a Paystack payment would: the plan stacks the same way, and it counts for revenue and referral earnings.
+    /// Returns null when the same bank or receipt reference was already recorded.
+    /// </summary>
+    internal async Task<EduPayment?> RecordOfflinePaymentAsync(EduPayment payment, CancellationToken ct)
+    {
+        await PaymentLock.WaitAsync(ct);
+        try
+        {
+            if (payment.ExternalReference is { } external)
+            {
+                var key = external.ToLower();
+                if (await unitOfWork.Query<EduPayment>().AnyAsync(x => !x.IsDeleted && x.Status == "Paid" && x.ExternalReference != null && x.ExternalReference.ToLower() == key, ct))
+                    return null;
+            }
+
+            await using var tx = await unitOfWork.BeginTransactionAsync(ct);
+            // Saved first so it has an id: earnings are keyed on the payment's id.
+            var paidAt = payment.PaidAtUtc ?? DateTime.UtcNow;
+            payment.Status = "Pending";
+            payment.PaidAtUtc = null;
+            await unitOfWork.CreateAsync(payment, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+
+            payment.Status = "Paid";
+            payment.PaidAtUtc = paidAt;
+            payment.DateUpdated = DateTime.UtcNow;
+            unitOfWork.Update(payment);
+            await ApplyPlanAsync(payment.UserId, payment.PlanCode, payment.Days, ct);
+            await RecordEarningsAsync(payment, null, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+            await unitOfWork.CommitTransactionAsync(tx, ct);
+            return payment;
+        }
+        finally { PaymentLock.Release(); }
+    }
+
     /// <summary>Gives (or extends) a plan. Same plan stacks on the time left; a new plan starts now.</summary>
     internal async Task ApplyPlanAsync(long userId, string? planCode, int days, CancellationToken ct)
     {

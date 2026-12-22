@@ -94,10 +94,10 @@ public sealed partial class AdminEduService
             var rows = await unitOfWork.Query<EduPayment>()
                 .Where(x => !x.IsDeleted && (x.PaidAtUtc ?? x.DateCreated) < hi && (x.PaidAtUtc ?? x.DateCreated) > lo && (userId == null || x.UserId == userId))
                 .OrderByDescending(x => x.PaidAtUtc ?? x.DateCreated).Take(take)
-                .Select(x => new { x.Id, x.UserId, x.PlanName, x.Amount, x.Days, x.Status, x.IsGrant, x.PaidAtUtc, x.DateCreated, x.Reference }).ToListAsync(ct);
+                .Select(x => new { x.Id, x.UserId, x.PlanName, x.Amount, x.Days, x.Status, x.IsGrant, x.PaidAtUtc, x.DateCreated, x.Reference, x.Method }).ToListAsync(ct);
             events.AddRange(rows.Select(x => new FeedEvent($"payment-{x.Id}", x.PaidAtUtc ?? x.DateCreated, "payment", x.UserId, "",
                 x.IsGrant ? $"was given {x.PlanName} by AutVent"
-                    : x.Status == "Paid" ? $"paid ₦{x.Amount:N0} for {x.PlanName}"
+                    : x.Status == "Paid" ? $"paid ₦{x.Amount:N0} for {x.PlanName}{(x.Method != null ? " (recorded by AutVent)" : "")}"
                     : x.Status == "Failed" ? $"payment for {x.PlanName} failed" : $"started checkout for {x.PlanName}",
                 $"{x.Days} days · {x.Reference}",
                 x.IsGrant ? "info" : x.Status == "Paid" ? "good" : x.Status == "Failed" ? "bad" : "muted")));

@@ -298,6 +298,22 @@ public sealed class GrantEduPlanRequest
     public int Days { get; init; } = 30;
 }
 
+/// <summary>A payment a student (or someone for them) made outside the app, recorded by an admin.</summary>
+public sealed class RecordEduPaymentRequest
+{
+    public string PlanCode { get; init; } = string.Empty;
+    /// <summary>Days of the plan; 0 or missing means the plan's own length.</summary>
+    public int Days { get; init; }
+    /// <summary>What was paid, in naira.</summary>
+    public decimal Amount { get; init; }
+    /// <summary>BankTransfer, Cash, Pos or Other.</summary>
+    public string Method { get; init; } = string.Empty;
+    public string? ExternalReference { get; init; }
+    public string? Note { get; init; }
+    /// <summary>When the money came in; missing means now.</summary>
+    public DateTime? PaidAtUtc { get; init; }
+}
+
 public sealed class SuspendEduRequest
 {
     public bool Suspended { get; init; }
