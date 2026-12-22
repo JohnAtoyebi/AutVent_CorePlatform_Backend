@@ -193,7 +193,9 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPost("users/{userId:long}/suspend")] public async Task<IActionResult> Suspend(long userId, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendUserAsync(userId, r, ct));
     /// <summary>Undoes a grant or a recorded payment made by mistake: takes the days back off and reverses any referral earning.</summary>
     [HttpPost("payments/{id:long}/void")] public async Task<IActionResult> VoidPayment(long id, [FromBody] VoidEduPaymentRequest r, CancellationToken ct) => R(await admin.VoidPaymentAsync(CurrentUserId, id, r, ct));
-    [HttpGet("payments")] public async Task<IActionResult> Payments([FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.PaymentsAsync(page, pageSize, ct));
+    /// <summary>Emails the people whose checkout is still pending a reminder to finish paying, once each.</summary>
+    [HttpPost("payments/remind-pending")] public async Task<IActionResult> RemindPending([FromBody] RemindPendingEduRequest r, CancellationToken ct) => R(await admin.RemindPendingAsync(CurrentUserId, r, ct));
+    [HttpGet("payments")] public async Task<IActionResult> Payments([FromQuery] EduPaymentQuery query, CancellationToken ct) => R(await admin.PaymentsAsync(query, ct));
 
     [HttpGet("earnings")] public async Task<IActionResult> Earnings([FromQuery] string? search, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.EarningsAsync(search, page, pageSize, ct));
     [HttpPut("earnings/settings")] public async Task<IActionResult> EarningsSettings([FromBody] EduEarningsSettings r, CancellationToken ct) => R(await admin.SaveEarningsSettingsAsync(CurrentUserId, r, ct));

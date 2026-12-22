@@ -716,26 +716,4 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         return Ok(new { p.IsSuspended }, r.Suspended ? "Suspended from Edu" : "Restored");
     }
 
-    public async Task<ApiResponse<object>> PaymentsAsync(CancellationToken ct) => await PaymentsAsync(1, 0, ct);
-
-    public async Task<ApiResponse<object>> PaymentsAsync(int page, int pageSize, CancellationToken ct)
-    {
-        (page, pageSize) = Paging(page, pageSize);
-        var q = unitOfWork.Query<EduPayment>().Where(x => !x.IsDeleted);
-        var total = await q.CountAsync(ct);
-        var rows = await q
-            .Join(unitOfWork.Query<User>(), p => p.UserId, u => u.Id, (p, u) => new { p, u.FullName, u.EmailAddress })
-            .OrderByDescending(x => x.p.Id).Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(x => new
-            {
-                x.p.Id, x.p.Reference, x.p.UserId, name = x.FullName, email = x.EmailAddress, x.p.PlanName, x.p.Amount, x.p.Days, x.p.Status, x.p.PaidAtUtc, x.p.IsGrant, x.p.DateCreated,
-                x.p.CourseId, x.p.PaidByUserId, byLink = x.p.PayLinkId != null, x.p.PayerEmail,
-                x.p.Method, x.p.ExternalReference, x.p.Note, x.p.VoidedAtUtc, x.p.VoidReason,
-                // The admin who gave a grant or recorded an offline payment.
-                recordedBy = x.p.IsGrant || x.p.Method != null ? unitOfWork.Query<User>().Where(u => u.Id.ToString() == x.p.CreatedBy).Select(u => u.FullName).FirstOrDefault() : null,
-                paidBy = x.p.PaidByUserId == null ? null : unitOfWork.Query<User>().Where(u => u.Id == x.p.PaidByUserId).Select(u => u.FullName).FirstOrDefault(),
-            })
-            .ToListAsync(ct);
-        return Ok(new { payments = rows, total, page, pageSize });
-    }
 }

@@ -2,6 +2,7 @@ using AutVent.CorePlatform.Api.Common.Requests;
 using AutVent.CorePlatform.Api.Common.Responses;
 using AutVent.CorePlatform.Api.Infrastructure;
 using AutVent.CorePlatform.Api.Services;
+using AutVent.CorePlatform.Api.Services.Edu;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,8 +12,23 @@ namespace AutVent.CorePlatform.Api.Controllers;
 [Route("api/admin/reconciliation")]
 [Authorize(Policy = "PlatformAdminOnly")]
 [RequireAdminPermission("admin.payouts")]
-public sealed class AdminReconciliationController(IReconciliationService reconciliationService) : ApiControllerBase
+public sealed class AdminReconciliationController(IReconciliationService reconciliationService, AdminEduService eduAdmin) : ApiControllerBase
 {
+    /// <summary>
+    /// AutVent Edu money that never went through Paystack, so isn't among the inflows: payments an admin recorded
+    /// (bank transfer, cash, POS) and grants, voided ones included, with their totals.
+    /// </summary>
+    [HttpGet("edu-offline")]
+    public async Task<IActionResult> GetEduOffline([FromQuery] EduPaymentQuery query, CancellationToken cancellationToken)
+    {
+        var response = await eduAdmin.PaymentsAsync(new EduPaymentQuery
+        {
+            Source = string.Equals(query.Source, "recorded", StringComparison.OrdinalIgnoreCase) || string.Equals(query.Source, "grant", StringComparison.OrdinalIgnoreCase) ? query.Source : "offline",
+            Status = query.Status, Search = query.Search, From = query.From, To = query.To, Page = query.Page, PageSize = query.PageSize,
+        }, cancellationToken);
+        return StatusCode(response.StatusCode, response);
+    }
+
     [HttpGet("inflows")]
     [ProducesResponseType(typeof(ApiResponse<InboundTransferListResponse>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetInflows([FromQuery] InboundTransferQuery query, CancellationToken cancellationToken)
