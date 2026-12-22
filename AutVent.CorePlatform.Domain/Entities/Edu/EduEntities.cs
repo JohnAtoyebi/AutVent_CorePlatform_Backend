@@ -480,6 +480,8 @@ public class EduPayment : BaseEntity
     public DateTime? VoidedAtUtc { get; set; }
     /// <summary>Why it was voided, for AutVent's records.</summary>
     public string? VoidReason { get; set; }
+    /// <summary>When an admin last emailed the payer a reminder to finish this checkout.</summary>
+    public DateTime? RemindedAtUtc { get; set; }
 }
 
 /// <summary>
