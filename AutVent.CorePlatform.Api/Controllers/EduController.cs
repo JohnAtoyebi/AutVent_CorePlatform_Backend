@@ -22,6 +22,10 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     /// <summary>Reviews approved for the website.</summary>
     [AllowAnonymous, HttpGet("reviews")] public async Task<IActionResult> Reviews([FromQuery] int page, CancellationToken ct) => R(await edu.PublicReviewsAsync(page, ct));
 
+    // course guide, for people signed in: courses and the UTME subjects they need, and asking for a missing one
+    [HttpGet("course-guide")] public async Task<IActionResult> CourseGuide(CancellationToken ct) => R(await edu.CourseGuideAsync(CurrentUserId, ct));
+    [HttpPost("course-guide/requests")] public async Task<IActionResult> AskForGuideCourse([FromBody] AskEduCourseGuideRequest r, CancellationToken ct) => R(await edu.AskForGuideCourseAsync(CurrentUserId, r, ct));
+
     // me
     [HttpGet("me")] public async Task<IActionResult> Me(CancellationToken ct) => R(await edu.MeAsync(CurrentUserId, ct));
     [HttpPut("me")] public async Task<IActionResult> SaveMe([FromBody] SaveEduProfileRequest r, CancellationToken ct) => R(await edu.SaveProfileAsync(CurrentUserId, r, ct));
@@ -165,6 +169,15 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     /// <summary>Students' "Ask why" questions. Answer one with reports/{id}/reply.</summary>
     [HttpGet("asks")] public async Task<IActionResult> Asks([FromQuery] string? status, [FromQuery] long? subjectId, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.AsksAsync(status, subjectId, page, pageSize, ct));
     [HttpPost("asks/{id:long}/close")] public async Task<IActionResult> CloseAsk(long id, CancellationToken ct) => R(await admin.CloseAskAsync(CurrentUserId, id, ct));
+    // course guide: courses and the UTME subjects they need
+    [HttpGet("course-guide")] public async Task<IActionResult> CourseGuide(CancellationToken ct) => R(await admin.CourseGuideAsync(ct));
+    [HttpPost("course-guide")] public async Task<IActionResult> AddCourseGuide([FromBody] SaveEduCourseGuideRequest r, CancellationToken ct) => R(await admin.SaveCourseGuideAsync(CurrentUserId, null, r, ct));
+    [HttpPut("course-guide/{id:long}")] public async Task<IActionResult> EditCourseGuide(long id, [FromBody] SaveEduCourseGuideRequest r, CancellationToken ct) => R(await admin.SaveCourseGuideAsync(CurrentUserId, id, r, ct));
+    [HttpDelete("course-guide/{id:long}")] public async Task<IActionResult> DeleteCourseGuide(long id, CancellationToken ct) => R(await admin.DeleteCourseGuideAsync(CurrentUserId, id, ct));
+    [HttpPut("course-guide/order")] public async Task<IActionResult> OrderCourseGuide([FromBody] OrderEduCourseGuideRequest r, CancellationToken ct) => R(await admin.OrderCourseGuideAsync(CurrentUserId, r, ct));
+    [HttpPut("course-guide/switch")] public async Task<IActionResult> SwitchCourseGuide([FromBody] SwitchEduCourseGuideRequest r, CancellationToken ct) => R(await admin.SwitchCourseGuideAsync(CurrentUserId, r.On, ct));
+    [HttpPut("course-guide/requests")] public async Task<IActionResult> ResolveGuideRequests([FromBody] ResolveEduCourseGuideRequestsRequest r, CancellationToken ct) => R(await admin.ResolveCourseGuideRequestsAsync(CurrentUserId, r, ct));
+
     // student counsellor
     [HttpGet("counsel")] public async Task<IActionResult> Counsel([FromQuery] string? status, [FromQuery] string? topic, [FromQuery] string? assigned, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.CounselAsync(CurrentUserId, status, topic, assigned, page, pageSize, ct));
     [HttpPost("counsel/{id:long}/assign")] public async Task<IActionResult> AssignCounsel(long id, [FromBody] AssignEduCounselRequest r, CancellationToken ct) => R(await admin.AssignCounselAsync(CurrentUserId, id, r.CounsellorId, ct));

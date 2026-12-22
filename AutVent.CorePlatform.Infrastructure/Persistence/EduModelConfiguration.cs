@@ -120,6 +120,26 @@ internal static class EduModelConfiguration
             e.HasIndex(x => x.UserId, "IX_EduCounselRequests_UserId_Open").IsUnique().HasFilter("\"Status\" = 'Open' AND NOT \"IsDeleted\"");
             e.HasIndex(x => x.UserId);
         });
+        b.Entity<EduCourseGuide>(e =>
+        {
+            e.Property(x => x.Course).HasMaxLength(120);
+            e.Property(x => x.SubjectsJson).HasMaxLength(1000);
+            e.Property(x => x.Note).HasMaxLength(300);
+            e.Property(x => x.Field).HasMaxLength(30);
+            e.HasIndex(x => x.SortOrder);
+        });
+        b.Entity<EduCourseGuideRequest>(e =>
+        {
+            e.Property(x => x.UserName).HasMaxLength(200);
+            e.Property(x => x.Course).HasMaxLength(120);
+            e.Property(x => x.CourseKey).HasMaxLength(120);
+            e.Property(x => x.Note).HasMaxLength(300);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.ClosedByName).HasMaxLength(200);
+            // One open request per student per course, so Send tapped twice doesn't ask twice.
+            e.HasIndex(x => new { x.UserId, x.CourseKey }, "IX_EduCourseGuideRequests_UserId_CourseKey_Open").IsUnique().HasFilter("\"Status\" = 'Open' AND NOT \"IsDeleted\"");
+            e.HasIndex(x => new { x.Status, x.CourseKey });
+        });
         b.Entity<EduCourse>(e =>
         {
             e.Property(x => x.Title).HasMaxLength(200).IsRequired();
