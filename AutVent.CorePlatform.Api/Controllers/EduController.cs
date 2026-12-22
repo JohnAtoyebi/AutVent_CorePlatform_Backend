@@ -188,7 +188,11 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPut("reviews/settings")] public async Task<IActionResult> ReviewSettings([FromBody] EduReviewSettings r, CancellationToken ct) => R(await admin.SaveReviewSettingsAsync(CurrentUserId, r, ct));
     [HttpPost("reviews/{id:long}/decide")] public async Task<IActionResult> DecideReview(long id, [FromBody] DecideEduReviewRequest r, CancellationToken ct) => R(await admin.DecideReviewAsync(CurrentUserId, id, r, ct));
     [HttpPut("users/{userId:long}/plan")] public async Task<IActionResult> Plan(long userId, [FromBody] GrantEduPlanRequest r, CancellationToken ct) => R(await admin.GrantPlanAsync(CurrentUserId, userId, r, ct));
+    /// <summary>Records a payment made outside the app (bank transfer, cash, POS) and gives the plan it paid for.</summary>
+    [HttpPost("users/{userId:long}/payments")] public async Task<IActionResult> RecordPayment(long userId, [FromBody] RecordEduPaymentRequest r, CancellationToken ct) => R(await admin.RecordPaymentAsync(CurrentUserId, userId, r, ct));
     [HttpPost("users/{userId:long}/suspend")] public async Task<IActionResult> Suspend(long userId, [FromBody] SuspendEduRequest r, CancellationToken ct) => R(await admin.SuspendUserAsync(userId, r, ct));
+    /// <summary>Undoes a grant or a recorded payment made by mistake: takes the days back off and reverses any referral earning.</summary>
+    [HttpPost("payments/{id:long}/void")] public async Task<IActionResult> VoidPayment(long id, [FromBody] VoidEduPaymentRequest r, CancellationToken ct) => R(await admin.VoidPaymentAsync(CurrentUserId, id, r, ct));
     [HttpGet("payments")] public async Task<IActionResult> Payments([FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.PaymentsAsync(page, pageSize, ct));
 
     [HttpGet("earnings")] public async Task<IActionResult> Earnings([FromQuery] string? search, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.EarningsAsync(search, page, pageSize, ct));
