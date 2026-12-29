@@ -69,5 +69,7 @@ public enum AuditAction
     EduCheckoutRemindersSent = 64,
     EduCheckoutRemindersChanged = 65,
     EduCourseGuideChanged = 66,
+    // 67 is EduNewsChanged, on the school news branch.
+    EduOrganisationChanged = 68,
 }
 

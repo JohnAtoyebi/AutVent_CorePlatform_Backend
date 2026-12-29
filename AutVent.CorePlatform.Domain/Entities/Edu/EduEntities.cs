@@ -451,6 +451,11 @@ public class EduCourse : BaseEntity
     public int PassMark { get; set; } = 50;
     /// <summary>Set by AutVent's admin: hidden and closed to students.</summary>
     public bool IsSuspended { get; set; }
+    /// <summary>
+    /// Set = this organisation's own course: any of its staff run it, only its students can join, and it's free and never listed.
+    /// Such a course has no tutor (<see cref="TutorUserId"/> is 0), so nothing about tutors or their earnings applies to it.
+    /// </summary>
+    public long? OrganisationId { get; set; }
     /// <summary>What a student pays to join, in naira; 0 is free. Set by the tutor when AutVent allows paid courses.</summary>
     public decimal PriceNaira { get; set; }
 }

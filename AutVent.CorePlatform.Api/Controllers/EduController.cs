@@ -101,6 +101,34 @@ public sealed class EduController(EduService edu) : ApiControllerBase
     [HttpGet("plans/payments/{reference}")] public async Task<IActionResult> PaymentStatus(string reference, CancellationToken ct) => R(await edu.PaymentStatusAsync(CurrentUserId, reference, ct));
     [HttpGet("plans/payments")] public async Task<IActionResult> Payments([FromQuery] int page, CancellationToken ct) => R(await edu.MyPaymentsAsync(CurrentUserId, page, ct));
 
+    // organisations: a school or group following students who chose to join it
+    [AllowAnonymous, EnableRateLimiting("auth"), HttpGet("organisations/join/{code}")] public async Task<IActionResult> OrganisationByCode(string code, CancellationToken ct) => R(await edu.OrganisationByCodeAsync(code, ct));
+    [HttpPost("organisations/join")] public async Task<IActionResult> JoinOrganisation([FromBody] JoinEduOrganisationRequest r, CancellationToken ct) => R(await edu.JoinOrganisationAsync(CurrentUserId, r, ct));
+    [HttpGet("me/organisations")] public async Task<IActionResult> JoinedOrganisations(CancellationToken ct) => R(await edu.JoinedOrganisationsAsync(CurrentUserId, ct));
+    [HttpDelete("me/organisations/{id:long}")] public async Task<IActionResult> LeaveOrganisation(long id, CancellationToken ct) => R(await edu.LeaveOrganisationAsync(CurrentUserId, id, ct));
+    [HttpPost("organisations")] public async Task<IActionResult> RegisterOrganisation([FromBody] SaveEduOrganisationRequest r, CancellationToken ct) => R(await edu.SaveOrganisationAsync(CurrentUserId, r, ct));
+    [HttpGet("organisations/{id:long}")] public async Task<IActionResult> Organisation(long id, [FromQuery] int days, [FromQuery] string? search, [FromQuery] string? sort, [FromQuery] int page, CancellationToken ct) => R(await edu.OrganisationAsync(CurrentUserId, id, days, search, sort, page, ct));
+    [HttpGet("organisations/{id:long}/students/{studentUserId:long}")] public async Task<IActionResult> OrganisationStudent(long id, long studentUserId, CancellationToken ct) => R(await edu.OrganisationStudentAsync(CurrentUserId, id, studentUserId, ct));
+    [HttpDelete("organisations/{id:long}/students/{studentUserId:long}")] public async Task<IActionResult> RemoveOrganisationStudent(long id, long studentUserId, CancellationToken ct) => R(await edu.RemoveOrganisationStudentAsync(CurrentUserId, id, studentUserId, ct));
+    [HttpPost("organisations/{id:long}/code")] public async Task<IActionResult> NewOrganisationCode(long id, [FromBody] NewEduOrganisationCodeRequest r, CancellationToken ct) => R(await edu.NewOrganisationCodeAsync(CurrentUserId, id, r.Role, ct));
+    [HttpPut("organisations/{id:long}/joining")] public async Task<IActionResult> OrganisationJoining(long id, [FromBody] SwitchEduOrganisationsRequest r, CancellationToken ct) => R(await edu.OrganisationJoiningAsync(CurrentUserId, id, r.On, ct));
+    [HttpPost("organisations/{id:long}/invites")] public async Task<IActionResult> InviteToOrganisation(long id, [FromBody] InviteToEduOrganisationRequest r, CancellationToken ct) => R(await edu.InviteToOrganisationAsync(CurrentUserId, id, r, ct));
+    [HttpDelete("organisations/{id:long}/invites/{inviteId:long}")] public async Task<IActionResult> CancelInvite(long id, long inviteId, CancellationToken ct) => R(await edu.CancelInviteAsync(CurrentUserId, id, inviteId, ct));
+    [HttpPost("organisations/{id:long}/staff/{staffId:long}/approve")] public async Task<IActionResult> ApproveOrganisationStaff(long id, long staffId, CancellationToken ct) => R(await edu.ApproveOrganisationStaffAsync(CurrentUserId, id, staffId, ct));
+    [HttpGet("organisations/{id:long}/conversations")] public async Task<IActionResult> OrganisationConversations(long id, CancellationToken ct) => R(await edu.OrganisationConversationsAsync(CurrentUserId, id, ct));
+    [HttpGet("organisations/{id:long}/students/{studentUserId:long}/messages")] public async Task<IActionResult> StudentConversation(long id, long studentUserId, CancellationToken ct) => R(await edu.OrganisationConversationAsync(CurrentUserId, id, studentUserId, ct));
+    [HttpPost("organisations/{id:long}/students/{studentUserId:long}/messages")] public async Task<IActionResult> MessageStudent(long id, long studentUserId, [FromBody] SendEduOrganisationMessageRequest r, CancellationToken ct) => R(await edu.MessageStudentAsync(CurrentUserId, id, studentUserId, r, ct));
+    [HttpGet("me/organisations/{id:long}/messages")] public async Task<IActionResult> MyConversation(long id, CancellationToken ct) => R(await edu.MyConversationAsync(CurrentUserId, id, ct));
+    [HttpPost("me/organisations/{id:long}/messages")] public async Task<IActionResult> MessageOrganisation(long id, [FromBody] SendEduOrganisationMessageRequest r, CancellationToken ct) => R(await edu.MessageOrganisationAsync(CurrentUserId, id, r, ct));
+    [HttpDelete("organisations/{id:long}/staff/{staffId:long}")] public async Task<IActionResult> RemoveOrganisationStaff(long id, long staffId, CancellationToken ct) => R(await edu.RemoveOrganisationStaffAsync(CurrentUserId, id, staffId, ct));
+    [HttpPost("organisations/{id:long}/courses")] public async Task<IActionResult> AddOrganisationCourse(long id, [FromBody] SaveEduCourseRequest r, CancellationToken ct) => R(await edu.AddOrganisationCourseAsync(CurrentUserId, id, r, ct));
+    [HttpPost("organisations/{id:long}/notices")] public async Task<IActionResult> SendNotice(long id, [FromBody] SendEduOrganisationNoticeRequest r, CancellationToken ct) => R(await edu.SendNoticeAsync(CurrentUserId, id, r, ct));
+    [HttpDelete("organisations/{id:long}/notices/{noticeId:long}")] public async Task<IActionResult> DeleteNotice(long id, long noticeId, CancellationToken ct) => R(await edu.DeleteNoticeAsync(CurrentUserId, id, noticeId, ct));
+    [HttpGet("me/notices")] public async Task<IActionResult> MyNotices([FromQuery] int page, CancellationToken ct) => R(await edu.MyNoticesAsync(CurrentUserId, page, ct));
+    [HttpPost("me/notices/read")] public async Task<IActionResult> ReadNotices(CancellationToken ct) => R(await edu.ReadNoticesAsync(CurrentUserId, ct));
+    [AllowAnonymous, EnableRateLimiting("auth"), HttpGet("organisations/invites/{token}")] public async Task<IActionResult> Invite(string token, CancellationToken ct) => R(await edu.InviteAsync(token, ct));
+    [HttpPost("organisations/invites/{token}/accept")] public async Task<IActionResult> AcceptInvite(string token, [FromBody] JoinEduOrganisationRequest r, CancellationToken ct) => R(await edu.AcceptInviteAsync(CurrentUserId, token, r.Agreed, ct));
+
     // tutors
     [HttpPost("tutor/apply")] public async Task<IActionResult> Apply([FromBody] ApplyEduTutorRequest r, CancellationToken ct) => R(await edu.ApplyTutorAsync(CurrentUserId, r, ct));
     [HttpGet("tutor")] public async Task<IActionResult> Tutor(CancellationToken ct) => R(await edu.TutorOverviewAsync(CurrentUserId, ct));
@@ -140,6 +168,11 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpPost("subjects")] public async Task<IActionResult> AddSubject([FromBody] SaveEduSubjectRequest r, CancellationToken ct) => R(await admin.SaveSubjectAsync(CurrentUserId, null, r, ct));
     [HttpPut("subjects/{id:long}")] public async Task<IActionResult> EditSubject(long id, [FromBody] SaveEduSubjectRequest r, CancellationToken ct) => R(await admin.SaveSubjectAsync(CurrentUserId, id, r, ct));
     [HttpDelete("topics/{id:long}")] public async Task<IActionResult> DeleteTopic(long id, CancellationToken ct) => R(await admin.DeleteTopicAsync(id, ct));
+
+    [HttpGet("organisations")] public async Task<IActionResult> Organisations([FromQuery] string? status, [FromQuery] string? search, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.OrganisationsAsync(status, search, page, pageSize, ct));
+    [HttpPost("organisations/{id:long}/decide")] public async Task<IActionResult> DecideOrganisation(long id, [FromBody] EduDecisionRequest r, CancellationToken ct) => R(await admin.DecideOrganisationAsync(CurrentUserId, id, r, ct));
+    [HttpGet("organisations/{id:long}/notices")] public async Task<IActionResult> OrganisationNotices(long id, CancellationToken ct) => R(await admin.OrganisationNoticesAsync(id, ct));
+    [HttpPut("organisations/switch")] public async Task<IActionResult> SwitchOrganisations([FromBody] SwitchEduOrganisationsRequest r, CancellationToken ct) => R(await admin.SwitchOrganisationsAsync(CurrentUserId, r.On, ct));
 
     [HttpGet("tutors")] public async Task<IActionResult> Tutors([FromQuery] string? status, [FromQuery] string? search, [FromQuery] string? country, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.TutorsAsync(status, search, country, page, pageSize, ct));
     [HttpPost("tutors/{id:long}/decide")] public async Task<IActionResult> DecideTutor(long id, [FromBody] EduDecisionRequest r, CancellationToken ct) => R(await admin.DecideTutorAsync(id, r, ct));

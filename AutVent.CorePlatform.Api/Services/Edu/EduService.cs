@@ -65,6 +65,8 @@ public sealed class EduFeatures
     public bool Counselling { get; set; }
     /// <summary>The course guide: the UTME subjects each university course needs. Off until the admin has checked the list.</summary>
     public bool CourseGuide { get; set; }
+    /// <summary>Schools, tutorial centres and other groups can register and follow students who join them. Off until AutVent is ready to check them.</summary>
+    public bool Organisations { get; set; }
 }
 
 public sealed class EduLimits
@@ -478,6 +480,7 @@ public sealed partial class EduService(
         var parents = await unitOfWork.Query<EduParentLink>().CountAsync(x => x.StudentUserId == userId && !x.IsDeleted, ct);
         var courses = await unitOfWork.Query<EduEnrollment>().CountAsync(x => x.UserId == userId && !x.IsDeleted, ct);
         var (messaged, unreadMessages) = await MyMessageCountsAsync(userId, ct);
+        var organisations = await MyOrganisationsAsync(userId, ct);
         return Ok(new
         {
             enabled = cfg.Enabled,
@@ -514,6 +517,8 @@ public sealed partial class EduService(
             paidPlansEnabled = cfg.PaidPlansEnabled,
             plans = cfg.PaidPlansEnabled ? cfg.Plans.Where(x => x.IsActive).ToList() : [],
             children, parents, courses,
+            organisations,
+            organisationNotices = await NoticeCountsAsync(userId, ct),
             messages = new { any = messaged, unread = unreadMessages },
             // Only here, never in the public catalogue: anyone with the link can join.
             whatsAppGroupLink = cfg.WhatsAppGroupLink is { Length: > 0 } group ? group : null,

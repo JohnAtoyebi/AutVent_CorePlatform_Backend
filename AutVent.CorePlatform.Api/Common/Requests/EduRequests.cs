@@ -320,6 +320,63 @@ public sealed class SaveEduSubjectRequest
     public List<string>? AddTopics { get; init; }
 }
 
+/// <summary>A school, tutorial centre or other group registering, or changing its details before AutVent approves it.</summary>
+public sealed class SaveEduOrganisationRequest
+{
+    public string? Name { get; init; }
+    public string? Type { get; init; }
+    public string? Country { get; init; }
+    public string? State { get; init; }
+    public string? ContactName { get; init; }
+    public string? ContactPhone { get; init; }
+    public int ExpectedStudents { get; init; }
+    public string? Website { get; init; }
+}
+
+public sealed class JoinEduOrganisationRequest
+{
+    public string? Code { get; init; }
+    /// <summary>The student has read what the organisation will see, and agrees.</summary>
+    public bool Agreed { get; init; }
+}
+
+/// <summary>An announcement to all an organisation's students.</summary>
+public sealed class SendEduOrganisationNoticeRequest
+{
+    public string? Title { get; init; }
+    public string? Body { get; init; }
+    /// <summary>Also email it to the students who take news by email.</summary>
+    public bool Email { get; init; }
+}
+
+/// <summary>Invites several people at once.</summary>
+public sealed class InviteToEduOrganisationRequest
+{
+    public List<string>? Emails { get; init; }
+    /// <summary>Student or Tutor.</summary>
+    public string? Role { get; init; }
+}
+
+public sealed class SendEduOrganisationMessageRequest
+{
+    public string? Body { get; init; }
+    /// <summary>The announcement a student is replying to.</summary>
+    public long? NoticeId { get; init; }
+}
+
+/// <summary>Which code to replace.</summary>
+public sealed class NewEduOrganisationCodeRequest
+{
+    /// <summary>Student or Tutor.</summary>
+    public string? Role { get; init; }
+}
+
+/// <summary>Turns something on or off.</summary>
+public sealed class SwitchEduOrganisationsRequest
+{
+    public bool On { get; init; }
+}
+
 public sealed class EduDecisionRequest
 {
     /// <summary>approve, reject, suspend or reinstate.</summary>
