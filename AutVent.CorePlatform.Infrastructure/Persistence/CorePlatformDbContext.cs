@@ -122,6 +122,12 @@ public sealed class CorePlatformDbContext(DbContextOptions<CorePlatformDbContext
     public DbSet<EduCounselRequest> EduCounselRequests => Set<EduCounselRequest>();
     public DbSet<EduCourseGuide> EduCourseGuides => Set<EduCourseGuide>();
     public DbSet<EduCourseGuideRequest> EduCourseGuideRequests => Set<EduCourseGuideRequest>();
+    public DbSet<EduOrganisation> EduOrganisations => Set<EduOrganisation>();
+    public DbSet<EduOrganisationMember> EduOrganisationMembers => Set<EduOrganisationMember>();
+    public DbSet<EduOrganisationNotice> EduOrganisationNotices => Set<EduOrganisationNotice>();
+    public DbSet<EduOrganisationInvite> EduOrganisationInvites => Set<EduOrganisationInvite>();
+    public DbSet<EduOrganisationMessage> EduOrganisationMessages => Set<EduOrganisationMessage>();
+    public DbSet<EduOrganisationStaff> EduOrganisationStaff => Set<EduOrganisationStaff>();
     public DbSet<StaffPermissionRestriction> StaffPermissionRestrictions => Set<StaffPermissionRestriction>();
     public DbSet<UserNotificationPreference> UserNotificationPreferences => Set<UserNotificationPreference>();
     public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
