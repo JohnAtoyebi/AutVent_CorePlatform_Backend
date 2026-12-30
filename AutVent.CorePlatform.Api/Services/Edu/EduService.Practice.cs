@@ -594,10 +594,17 @@ public sealed partial class EduService
     }
 
     /// <summary>Scores by subject, recent sittings and the daily streak. Shown to the student and their parents.</summary>
-    internal async Task<object> ProgressDataAsync(long userId, CancellationToken ct)
+    internal Task<object> ProgressDataAsync(long userId, CancellationToken ct) => ProgressDataAsync(userId, null, [], ct);
+
+    /// <summary>
+    /// With <paramref name="sharedSince"/>, only what an organisation the student joined may see: practice, mocks and that
+    /// organisation's own courses (<paramref name="sharedCourses"/>), started from then on. Never a tutor's course.
+    /// </summary>
+    internal async Task<object> ProgressDataAsync(long userId, DateTime? sharedSince, List<long> sharedCourses, CancellationToken ct)
     {
         var sessions = await unitOfWork.Query<EduSession>()
             .Where(x => x.UserId == userId && !x.IsDeleted && x.Status == "Submitted")
+            .Where(x => sharedSince == null || (x.StartedAtUtc >= sharedSince && (x.Mode != "Course" || (x.CourseId != null && sharedCourses.Contains(x.CourseId.Value)))))
             .OrderByDescending(x => x.SubmittedAtUtc).Take(500)
             .Select(x => new { x.Id, x.Mode, x.Title, x.Score, x.QuestionCount, x.SubmittedAtUtc, x.StartedAtUtc, x.ExamId, x.BreakdownJson, x.TimeRanOut })
             .ToListAsync(ct);

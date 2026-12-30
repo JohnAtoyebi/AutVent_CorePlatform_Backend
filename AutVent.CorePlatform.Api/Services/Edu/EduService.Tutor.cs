@@ -99,9 +99,11 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> TutorQuestionsAsync(long userId, string? status, long? subjectId, long? courseId, CancellationToken ct)
     {
-        var (_, err) = await OpenTutorAsync(userId, ct);
+        // An organisation's course questions belong to all its staff, whoever wrote them.
+        var shared = courseId is { } sharedId && await OrganisationOfCourseAsync(sharedId, ct) is not null;
+        var err = shared ? (await OpenCourseAsync(userId, courseId!.Value, ct)).Error : (await OpenTutorAsync(userId, ct)).Error;
         if (err is not null) return err;
-        var q = unitOfWork.Query<EduQuestion>().Where(x => x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted);
+        var q = unitOfWork.Query<EduQuestion>().Where(x => (shared || x.AuthorUserId == userId) && x.AuthorKind == "Tutor" && !x.IsDeleted);
         return Ok(new { questions = (await ListQuestionsAsync(q, status, subjectId, courseId, null, 0, 2000, ct)).Rows });
     }
 
@@ -136,17 +138,15 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> TutorSaveQuestionAsync(long userId, long? id, SaveEduQuestionRequest r, CancellationToken ct)
     {
-        var (ctx, err) = await OpenTutorAsync(userId, ct);
-        if (err is not null) return err;
-        if (Feature(ctx!.Config.Features.TutorUploads, "Question uploads") is { } off) return off;
         EduQuestion? existing = null;
         if (id is { } qid)
         {
-            existing = await unitOfWork.Query<EduQuestion>().FirstOrDefaultAsync(x => x.Id == qid && x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted, ct);
-            if (existing is null) return NotFound("Question");
+            (existing, var closed) = await OpenQuestionAsync(userId, qid, ct);
+            if (closed is not null) return closed;
         }
-        if (r.CourseId is { } cid && !await unitOfWork.Query<EduCourse>().AnyAsync(x => x.Id == cid && x.TutorUserId == userId && !x.IsDeleted, ct))
-            return NotFound("Course");
+        var (ctx, err) = await OpenTeachingAsync(userId, r.CourseId, ct);
+        if (err is not null) return err;
+        if (Feature(ctx!.Config.Features.TutorUploads, "Question uploads") is { } off) return off;
         var (question, error) = await BuildQuestionAsync(existing, r, ctx.User, "Tutor", ct);
         if (error is not null) return Bad(error);
         // Course-only questions are the tutor's own business; open-bank ones may need AutVent's review.
@@ -159,11 +159,9 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> TutorDeleteQuestionAsync(long userId, long id, CancellationToken ct)
     {
-        var (_, err) = await OpenTutorAsync(userId, ct);
+        var (q, err) = await OpenQuestionAsync(userId, id, ct);
         if (err is not null) return err;
-        var q = await unitOfWork.Query<EduQuestion>().FirstOrDefaultAsync(x => x.Id == id && x.AuthorUserId == userId && x.AuthorKind == "Tutor" && !x.IsDeleted, ct);
-        if (q is null) return NotFound("Question");
-        q.IsDeleted = true;
+        q!.IsDeleted = true;
         q.IsActive = false;
         q.DateDeleted = DateTime.UtcNow;
         unitOfWork.Update(q);
@@ -173,11 +171,9 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> TutorBulkAsync(long userId, BulkEduQuestionsRequest r, CancellationToken ct)
     {
-        var (ctx, err) = await OpenTutorAsync(userId, ct);
+        var (ctx, err) = await OpenTeachingAsync(userId, r.CourseId, ct);
         if (err is not null) return err;
         if (Feature(ctx!.Config.Features.TutorUploads, "Question uploads") is { } off) return off;
-        if (r.CourseId is { } cid && !await unitOfWork.Query<EduCourse>().AnyAsync(x => x.Id == cid && x.TutorUserId == userId && !x.IsDeleted, ct))
-            return NotFound("Course");
         var status = r.CourseId != null || !ctx.Config.Tutors.RequireQuestionReview ? EduQuestionStatus.Approved : EduQuestionStatus.Pending;
         return await BulkAsync(r, ctx.User, "Tutor", status, ct);
     }
@@ -254,7 +250,7 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> TutorUploadImageAsync(long userId, UploadEduImageRequest r, CancellationToken ct)
     {
-        var (ctx, err) = await OpenTutorAsync(userId, ct);
+        var (ctx, err) = await RunsAnOrganisationAsync(userId, ct) ? await OpenAsync(userId, ct) : await OpenTutorAsync(userId, ct);
         if (err is not null) return err;
         if (Feature(ctx!.Config.Features.TutorUploads, "Question uploads") is { } off) return off;
         return await UploadImageAsync(r, ct);
@@ -392,17 +388,27 @@ public sealed partial class EduService
         var examNames = await unitOfWork.Query<EduExam>().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var tutorIds = courses.Select(x => x.TutorUserId).Distinct().ToList();
         var tutors = await unitOfWork.Query<EduTutor>().Where(x => tutorIds.Contains(x.UserId)).ToDictionaryAsync(x => x.UserId, x => x.DisplayName, ct);
+        var organisationIds = courses.Where(x => x.OrganisationId != null).Select(x => x.OrganisationId!.Value).Distinct().ToList();
+        var organisations = organisationIds.Count == 0 ? [] : await unitOfWork.Query<EduOrganisation>().Where(x => organisationIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         return courses.Select(c => (object)new
         {
             c.Id, c.Title, c.Description, c.SubjectId, subject = subjectNames.GetValueOrDefault(c.SubjectId), c.ExamId,
             exam = c.ExamId is { } e ? examNames.GetValueOrDefault(e) : null, c.JoinCode, c.IsListed, c.CertificatesEnabled, c.PassMark,
             c.IsSuspended, students = students.GetValueOrDefault(c.Id), sets = sets.GetValueOrDefault(c.Id), price = c.PriceNaira,
-            tutor = tutors.GetValueOrDefault(c.TutorUserId), c.TutorUserId, c.DateCreated,
+            tutor = c.OrganisationId is { } org ? organisations.GetValueOrDefault(org) : tutors.GetValueOrDefault(c.TutorUserId), c.TutorUserId, c.OrganisationId, c.DateCreated,
         }).ToList();
     }
 
     public async Task<ApiResponse<object>> TutorSaveCourseAsync(long userId, long? id, SaveEduCourseRequest r, CancellationToken ct)
     {
+        if (id is { } cid && await OrganisationOfCourseAsync(cid, ct) is not null)
+        {
+            var (staff, own, closed) = await OpenCourseAsync(userId, cid, ct);
+            if (closed is not null) return closed;
+            if (Feature(staff!.Config.Features.Courses, "Courses") is { } shut) return shut;
+            var (changed, problem) = await SaveCourseAsync(staff.Config, own!.TutorUserId, cid, r, userId, ct);
+            return problem ?? Ok(new { changed!.Id, changed.JoinCode }, "Saved");
+        }
         var (ctx, err) = await OpenTutorAsync(userId, ct);
         if (err is not null) return err;
         var cfg = ctx!.Config;
@@ -418,8 +424,9 @@ public sealed partial class EduService
     /// </summary>
     /// <param name="tutorUserId">Whose course it is: they get the join code, the students and the earnings.</param>
     /// <param name="actorId">Who is saving it, kept on the course.</param>
+    /// <param name="organisationId">A new course for an organisation's own students, with no tutor (tutorUserId 0).</param>
     internal async Task<(EduCourse? Course, ApiResponse<object>? Error)> SaveCourseAsync(
-        EduConfig cfg, long tutorUserId, long? id, SaveEduCourseRequest r, long actorId, CancellationToken ct)
+        EduConfig cfg, long tutorUserId, long? id, SaveEduCourseRequest r, long actorId, CancellationToken ct, long? organisationId = null)
     {
         var title = Clip(r.Title, 200);
         if (title is null) return (null, Bad("Give the course a title"));
@@ -434,22 +441,25 @@ public sealed partial class EduService
         }
         else
         {
-            var count = await unitOfWork.Query<EduCourse>().CountAsync(x => x.TutorUserId == tutorUserId && !x.IsDeleted, ct);
-            if (cfg.Tutors.MaxCoursesPerTutor > 0 && count >= cfg.Tutors.MaxCoursesPerTutor)
+            var count = await unitOfWork.Query<EduCourse>().CountAsync(x => x.TutorUserId == tutorUserId && x.OrganisationId == organisationId && !x.IsDeleted, ct);
+            if (organisationId is not null && count >= OrganisationMaxCourses)
+                return (null, Fail(StatusCodes.Status409Conflict, $"An organisation can run at most {OrganisationMaxCourses} courses", "CourseLimit"));
+            if (organisationId is null && cfg.Tutors.MaxCoursesPerTutor > 0 && count >= cfg.Tutors.MaxCoursesPerTutor)
                 return (null, Fail(StatusCodes.Status409Conflict, $"Tutors can run at most {cfg.Tutors.MaxCoursesPerTutor} courses", "CourseLimit"));
             string code;
             do code = RandomCode(6);
             while (await unitOfWork.Query<EduCourse>().AnyAsync(x => x.JoinCode == code, ct));
-            course = new EduCourse { TutorUserId = tutorUserId, JoinCode = code, IsActive = true, CreatedBy = actorId.ToString(), DateCreated = DateTime.UtcNow };
+            course = new EduCourse { TutorUserId = tutorUserId, OrganisationId = organisationId, JoinCode = code, IsActive = true, CreatedBy = actorId.ToString(), DateCreated = DateTime.UtcNow };
         }
         course.Title = title;
         course.Description = Clip(r.Description, 4000);
         course.SubjectId = r.SubjectId;
         course.ExamId = r.ExamId;
-        course.IsListed = r.IsListed;
+        var shared = course.OrganisationId is not null; // only for its own students, and always free
+        course.IsListed = r.IsListed && !shared;
         course.CertificatesEnabled = r.CertificatesEnabled;
         course.PassMark = Math.Clamp(r.PassMark, 0, 100);
-        var price = Math.Round(r.PriceNaira ?? 0, 2);
+        var price = shared ? 0 : Math.Round(r.PriceNaira ?? 0, 2);
         if (price < 0) return (null, Bad("The price can't be negative"));
         // Only a new price has to fit today's rules, so other details can still be changed after the rules move.
         if (price > 0 && price != course.PriceNaira)
@@ -469,11 +479,9 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> TutorCourseAsync(long userId, long id, CancellationToken ct)
     {
-        var (_, err) = await OpenTutorAsync(userId, ct);
+        var (_, course, err) = await OpenCourseAsync(userId, id, ct);
         if (err is not null) return err;
-        var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == id && x.TutorUserId == userId && !x.IsDeleted, ct);
-        if (course is null) return NotFound("Course");
-        return Ok(await CourseDetailAsync(course, ct));
+        return Ok(await CourseDetailAsync(course!, ct));
     }
 
     /// <summary>A course with its sets, students (with scores) and certificates. For the tutor and AutVent's admin.</summary>
@@ -509,7 +517,9 @@ public sealed partial class EduService
                 var cert = certificates.FirstOrDefault(c => c.UserId == u.Id && c.RevokedAtUtc == null);
                 return new
                 {
-                    userId = u.Id, name = u.FullName, email = u.EmailAddress, u.JoinedAtUtc, attempts = mine.Count,
+                    userId = u.Id, name = u.FullName,
+                    // Students share scores with an organisation, not how to reach them.
+                    email = course.OrganisationId is null ? u.EmailAddress : null, u.JoinedAtUtc, attempts = mine.Count,
                     setsDone = mine.Select(x => x.PracticeSetId).Distinct().Count(),
                     average = AveragePercent(mine.Select(x => (x.PracticeSetId, x.Score, x.QuestionCount))),
                     lastAt = mine.Max(x => x.SubmittedAtUtc),
@@ -531,11 +541,9 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> TutorSaveSetAsync(long userId, long courseId, long? setId, SaveEduPracticeSetRequest r, CancellationToken ct)
     {
-        var (_, err) = await OpenTutorAsync(userId, ct);
+        var (_, course, err) = await OpenCourseAsync(userId, courseId, ct);
         if (err is not null) return err;
-        var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && x.TutorUserId == userId && !x.IsDeleted, ct);
-        if (course is null) return NotFound("Course");
-        return await SaveSetAsync(course, setId, r, userId, ct);
+        return await SaveSetAsync(course!, setId, r, userId, ct);
     }
 
     /// <summary>Creates or changes a practice set, for the tutor or for AutVent's admin on their behalf.</summary>
@@ -580,10 +588,9 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> TutorAddStudentAsync(long userId, long courseId, AddEduCourseStudentRequest r, CancellationToken ct)
     {
-        var (_, err) = await OpenTutorAsync(userId, ct);
+        var (_, course, err) = await OpenCourseAsync(userId, courseId, ct);
         if (err is not null) return err;
-        var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && x.TutorUserId == userId && !x.IsDeleted, ct);
-        if (course is null) return NotFound("Course");
+        if (course!.OrganisationId is not null) return Bad("Only your own students can join this course. They'll find it on their Courses page.");
         var email = (r.Email ?? "").Trim().ToLowerInvariant();
         var student = await unitOfWork.Query<User>().FirstOrDefaultAsync(x => x.EmailAddress.ToLower() == email && !x.IsDeleted, ct);
         if (student is null)
@@ -594,9 +601,8 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> TutorRemoveStudentAsync(long userId, long courseId, long studentId, CancellationToken ct)
     {
-        var (_, err) = await OpenTutorAsync(userId, ct);
+        var (_, _, err) = await OpenCourseAsync(userId, courseId, ct);
         if (err is not null) return err;
-        if (!await unitOfWork.Query<EduCourse>().AnyAsync(x => x.Id == courseId && x.TutorUserId == userId && !x.IsDeleted, ct)) return NotFound("Course");
         return await LeaveAsync(courseId, studentId, ct);
     }
 
@@ -631,14 +637,12 @@ public sealed partial class EduService
 
     public async Task<ApiResponse<object>> IssueCertificateAsync(long userId, long courseId, IssueEduCertificateRequest r, CancellationToken ct)
     {
-        var (ctx, err) = await OpenTutorAsync(userId, ct);
+        var (ctx, course, err) = await OpenCourseAsync(userId, courseId, ct);
         if (err is not null) return err;
         var cfg = ctx!.Config;
         if (Feature(cfg.Features.Certificates, "Certificates") is { } off) return off;
         if (!cfg.Tutors.CanIssueCertificates) return Fail(StatusCodes.Status403Forbidden, "Tutors can't issue certificates right now", "FeatureOff");
-        var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && x.TutorUserId == userId && !x.IsDeleted, ct);
-        if (course is null) return NotFound("Course");
-        if (!course.CertificatesEnabled) return Bad("Turn on certificates for this course first");
+        if (!course!.CertificatesEnabled) return Bad("Turn on certificates for this course first");
         if (!await unitOfWork.Query<EduEnrollment>().AnyAsync(x => x.CourseId == courseId && x.UserId == r.UserId && !x.IsDeleted, ct))
             return NotFound("Student");
         if (await unitOfWork.Query<EduCertificate>().AnyAsync(x => x.CourseId == courseId && x.UserId == r.UserId && x.RevokedAtUtc == null && !x.IsDeleted, ct))
@@ -657,7 +661,7 @@ public sealed partial class EduService
         var cert = new EduCertificate
         {
             Code = code, CourseId = course.Id, UserId = student.Id, StudentName = student.FullName, CourseTitle = course.Title,
-            TutorName = ctx.Tutor!.DisplayName, ScorePercent = average, Note = Clip(r.Note, 500), IssuedAtUtc = now,
+            TutorName = course.OrganisationId is { } org ? (await OrganisationNameAsync(org, ct))! : ctx.Tutor!.DisplayName, ScorePercent = average, Note = Clip(r.Note, 500), IssuedAtUtc = now,
             IsActive = true, CreatedBy = userId.ToString(), DateCreated = now
         };
         await unitOfWork.CreateAsync(cert, ct);
@@ -670,7 +674,8 @@ public sealed partial class EduService
     {
         var cert = await unitOfWork.Query<EduCertificate>().FirstOrDefaultAsync(x => x.Code == code && !x.IsDeleted, ct);
         if (cert is null) return NotFound("Certificate");
-        if (!asAdmin && !await unitOfWork.Query<EduCourse>().AnyAsync(x => x.Id == cert.CourseId && x.TutorUserId == userId, ct)) return NotFound("Certificate");
+        if (!asAdmin && !await unitOfWork.Query<EduCourse>().AnyAsync(x => x.Id == cert.CourseId && x.TutorUserId == userId, ct)
+            && (await OrganisationOfCourseAsync(cert.CourseId, ct) is null || (await OpenCourseAsync(userId, cert.CourseId, ct)).Error is not null)) return NotFound("Certificate");
         if (cert.RevokedAtUtc != null) return Ok(new { revoked = true }, "Already revoked");
         cert.RevokedAtUtc = DateTime.UtcNow;
         cert.DateUpdated = DateTime.UtcNow;
@@ -708,6 +713,11 @@ public sealed partial class EduService
         if (Feature(ctx!.Config.Features.Courses, "Courses") is { } off) return off;
         var mine = await unitOfWork.Query<EduEnrollment>().Where(x => x.UserId == userId && !x.IsDeleted).Select(x => x.CourseId).ToListAsync(ct);
         var enrolled = await unitOfWork.Query<EduCourse>().Where(x => mine.Contains(x.Id) && !x.IsDeleted && !x.IsSuspended).ToListAsync(ct);
+        // Courses only this student's organisations' students can join.
+        var myOrganisations = await StudentOrganisationIdsAsync(ctx.Config, userId, ct);
+        enrolled = enrolled.Where(x => x.OrganisationId is not { } org || myOrganisations.Contains(org)).ToList();
+        var fromOrganisations = myOrganisations.Count == 0 ? [] : await unitOfWork.Query<EduCourse>()
+            .Where(x => x.OrganisationId != null && myOrganisations.Contains(x.OrganisationId.Value) && !x.IsDeleted && !x.IsSuspended && !mine.Contains(x.Id)).OrderByDescending(x => x.Id).ToListAsync(ct);
         var open = unitOfWork.Query<EduCourse>().Where(x => x.IsListed && !x.IsDeleted && !x.IsSuspended && !mine.Contains(x.Id) && x.TutorUserId != userId)
             .Where(x => unitOfWork.Query<EduTutor>().Any(t => t.UserId == x.TutorUserId && t.Status == EduTutorStatus.Approved));
         var q = (search ?? string.Empty).Trim();
@@ -725,6 +735,7 @@ public sealed partial class EduService
         {
             enrolled = await CourseRowsAsync(enrolled, ct),
             listed = await CourseRowsAsync(listed, ct),
+            fromOrganisations = await CourseRowsAsync(fromOrganisations, ct),
             paging = new { page, pageSize = OpenCoursesPageSize, total, pages },
             paidCourses = fees.Enabled,
         });
@@ -756,7 +767,7 @@ public sealed partial class EduService
     {
         EduCourse? course;
         if (courseId is { } id)
-            course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == id && x.IsListed && !x.IsDeleted && !x.IsSuspended, ct);
+            course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == id && (x.IsListed || x.OrganisationId != null) && !x.IsDeleted && !x.IsSuspended, ct);
         else
         {
             var clean = (code ?? "").Trim().ToUpperInvariant();
@@ -764,7 +775,12 @@ public sealed partial class EduService
         }
         if (course is null) return (null, Fail(StatusCodes.Status404NotFound, "No open course matches that code", "NotFound"));
         if (course.TutorUserId == userId) return (null, Bad("That's your own course"));
-        if (!await unitOfWork.Query<EduTutor>().AnyAsync(x => x.UserId == course.TutorUserId && x.Status == EduTutorStatus.Approved, ct))
+        if (course.OrganisationId is not null)
+        {
+            // The same answer as for a course that doesn't exist, so its id gives nothing away.
+            if (!await CanTakeCourseAsync(course, userId, ct)) return (null, Fail(StatusCodes.Status404NotFound, "No open course matches that code", "NotFound"));
+        }
+        else if (!await unitOfWork.Query<EduTutor>().AnyAsync(x => x.UserId == course.TutorUserId && x.Status == EduTutorStatus.Approved, ct))
             return (null, Fail(StatusCodes.Status409Conflict, "This course isn't open right now", "CourseClosed"));
         if (await unitOfWork.Query<EduEnrollment>().AnyAsync(x => x.CourseId == course.Id && x.UserId == userId && !x.IsDeleted, ct))
             return (null, Fail(StatusCodes.Status409Conflict, "You're already in this course", "AlreadyJoined"));
@@ -819,7 +835,7 @@ public sealed partial class EduService
         if (Feature(ctx!.Config.Features.Courses, "Courses") is { } off) return off;
         if (!await unitOfWork.Query<EduEnrollment>().AnyAsync(x => x.CourseId == courseId && x.UserId == userId && !x.IsDeleted, ct)) return NotFound("Course");
         var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && !x.IsDeleted && !x.IsSuspended, ct);
-        if (course is null) return NotFound("Course");
+        if (course is null || !await CanTakeCourseAsync(course, userId, ct)) return NotFound("Course");
         var now = DateTime.UtcNow;
         var sets = await unitOfWork.Query<EduPracticeSet>().Where(x => x.CourseId == courseId && !x.IsDeleted && x.IsPublished).OrderBy(x => x.Id).ToListAsync(ct);
         var attempts = await unitOfWork.Query<EduSession>().Where(x => x.CourseId == courseId && x.UserId == userId && !x.IsDeleted)
@@ -861,7 +877,7 @@ public sealed partial class EduService
         if (TrialOver(ctx.Config, ctx.Profile) is { } over) return over;
         if (!await unitOfWork.Query<EduEnrollment>().AnyAsync(x => x.CourseId == courseId && x.UserId == userId && !x.IsDeleted, ct)) return NotFound("Course");
         var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && !x.IsDeleted && !x.IsSuspended, ct);
-        if (course is null) return NotFound("Course");
+        if (course is null || !await CanTakeCourseAsync(course, userId, ct)) return NotFound("Course");
         var set = await unitOfWork.Query<EduPracticeSet>().FirstOrDefaultAsync(x => x.Id == setId && x.CourseId == courseId && !x.IsDeleted && x.IsPublished, ct);
         if (set is null) return NotFound("Practice set");
         var now = DateTime.UtcNow;

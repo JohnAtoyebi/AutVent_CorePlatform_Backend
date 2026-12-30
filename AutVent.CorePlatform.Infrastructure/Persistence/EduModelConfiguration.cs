@@ -166,6 +166,56 @@ internal static class EduModelConfiguration
             e.Property(x => x.Note).HasMaxLength(500);
             e.HasIndex(x => new { x.CourseId, x.UserId });
         });
+        b.Entity<EduOrganisation>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(160).IsRequired();
+            e.Property(x => x.Type).HasMaxLength(40).IsRequired();
+            e.Property(x => x.Country).HasMaxLength(2).IsRequired();
+            e.Property(x => x.State).HasMaxLength(80).IsRequired();
+            e.Property(x => x.ContactName).HasMaxLength(160).IsRequired();
+            e.Property(x => x.ContactPhone).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Website).HasMaxLength(300);
+            e.Property(x => x.Status).HasMaxLength(20).IsRequired();
+            e.Property(x => x.ReviewNote).HasMaxLength(1000);
+            e.Property(x => x.JoinCode).HasMaxLength(12);
+            e.Property(x => x.TutorCode).HasMaxLength(12);
+            e.HasIndex(x => x.JoinCode).IsUnique();
+            e.HasIndex(x => x.TutorCode).IsUnique();
+            e.HasIndex(x => x.OwnerUserId).IsUnique().HasFilter("\"IsDeleted\" = false");
+            e.HasIndex(x => x.Status);
+        });
+        b.Entity<EduOrganisationMember>(e =>
+        {
+            e.HasIndex(x => new { x.OrganisationId, x.UserId }).IsUnique().HasFilter("\"IsDeleted\" = false");
+            e.HasIndex(x => x.UserId);
+        });
+        b.Entity<EduOrganisationNotice>(e =>
+        {
+            e.Property(x => x.AuthorName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Title).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Body).HasMaxLength(3000).IsRequired();
+            e.HasIndex(x => x.OrganisationId);
+        });
+        b.Entity<EduCourse>().HasIndex(x => x.OrganisationId);
+        b.Entity<EduOrganisationStaff>(e =>
+        {
+            e.HasIndex(x => new { x.OrganisationId, x.UserId }).IsUnique().HasFilter("\"IsDeleted\" = false");
+            e.HasIndex(x => x.UserId);
+        });
+        b.Entity<EduOrganisationInvite>(e =>
+        {
+            e.Property(x => x.Email).HasMaxLength(256).IsRequired();
+            e.Property(x => x.Role).HasMaxLength(10).IsRequired();
+            e.Property(x => x.Token).HasMaxLength(64).IsRequired();
+            e.HasIndex(x => x.Token).IsUnique();
+            e.HasIndex(x => new { x.OrganisationId, x.Email, x.Role }).IsUnique().HasFilter("\"IsDeleted\" = false");
+        });
+        b.Entity<EduOrganisationMessage>(e =>
+        {
+            e.Property(x => x.AuthorName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Body).HasMaxLength(2000).IsRequired();
+            e.HasIndex(x => new { x.OrganisationId, x.StudentUserId });
+        });
         b.Entity<EduParentLink>(e => e.HasIndex(x => new { x.ParentUserId, x.StudentUserId }));
         b.Entity<EduPayment>(e =>
         {

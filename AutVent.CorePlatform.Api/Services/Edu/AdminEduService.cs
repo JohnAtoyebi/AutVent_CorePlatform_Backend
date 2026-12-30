@@ -50,6 +50,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                 paidStudents = await profiles.CountAsync(x => x.PlanCode != null && x.PlanExpiresAtUtc > now, ct),
                 expiredPlans = await profiles.CountAsync(x => x.PlanCode != null && x.PlanExpiresAtUtc != null && x.PlanExpiresAtUtc <= now, ct),
                 onTrial, trialsEnded,
+                organisationsWaiting = await unitOfWork.Query<EduOrganisation>().CountAsync(x => !x.IsDeleted && x.Status == EduOrganisationStatus.Applied, ct),
                 tutors = new
                 {
                     applied = tutors.GetValueOrDefault(EduTutorStatus.Applied), approved = tutors.GetValueOrDefault(EduTutorStatus.Approved),
@@ -410,7 +411,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
         var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
         if (course is null) return NotFound("Course");
         string? setUpBy = null;
-        if (long.TryParse(course.CreatedBy, out var by) && by != course.TutorUserId)
+        if (course.OrganisationId is null && long.TryParse(course.CreatedBy, out var by) && by != course.TutorUserId)
             setUpBy = await unitOfWork.Query<User>().Where(x => x.Id == by).Select(x => x.FullName).FirstOrDefaultAsync(ct);
         return Ok(await edu.CourseDetailAsync(course, ct, setUpBy));
     }
@@ -475,6 +476,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
     {
         var course = await unitOfWork.Query<EduCourse>().FirstOrDefaultAsync(x => x.Id == courseId && !x.IsDeleted, ct);
         if (course is null) return NotFound("Course");
+        if (course.OrganisationId is not null) return Fail(StatusCodes.Status409Conflict, "This is an organisation's own course, so its staff add the questions", "OrganisationCourse");
         var tutor = await unitOfWork.Query<User>().FirstOrDefaultAsync(x => x.Id == course.TutorUserId && !x.IsDeleted, ct);
         if (tutor is null) return Fail(StatusCodes.Status409Conflict, "This course's tutor no longer has an account", "NoTutor");
         var before = await unitOfWork.Query<EduQuestion>().CountAsync(x => x.CourseId == courseId, ct);
