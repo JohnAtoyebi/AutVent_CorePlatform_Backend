@@ -38,7 +38,10 @@ public sealed partial class AdminEduService
         });
     }
 
-    /// <summary>How many students have written something nobody at AutVent has opened, and how many "Ask why" and counselling questions wait for a reply.</summary>
+    /// <summary>
+    /// Everything on Edu waiting for AutVent, for the counts on the admin's menu and tabs: messages nobody has opened, questions
+    /// without a reply, and applications, questions, reviews, course requests and withdrawals to decide.
+    /// </summary>
     public async Task<ApiResponse<object>> UnreadMessagesAsync(CancellationToken ct) =>
         Ok(new
         {
@@ -46,7 +49,23 @@ public sealed partial class AdminEduService
                 && unitOfWork.Query<EduMessage>().Any(m => m.ConversationId == c.Id && !m.FromAutVent && m.Id > c.AdminReadId && !m.IsDeleted), ct),
             asks = await OpenAsks.CountAsync(x => unitOfWork.Query<EduQuestion>().Any(q => q.Id == x.QuestionId), ct),
             counsel = await OpenCounsel.CountAsync(ct),
+            organisations = await unitOfWork.Query<EduOrganisation>().CountAsync(x => !x.IsDeleted && x.Status == EduOrganisationStatus.Applied, ct),
+            tutors = await unitOfWork.Query<EduTutor>().CountAsync(x => !x.IsDeleted && x.Status == EduTutorStatus.Applied, ct),
+            questions = await unitOfWork.Query<EduQuestion>().CountAsync(x => !x.IsDeleted && x.CourseId == null && x.Status == EduQuestionStatus.Pending, ct),
+            reported = await ReportedQuestions.CountAsync(ct),
+            reviews = await ReviewsToDecide.CountAsync(ct),
+            // Several students can ask for the same course; that's one thing to do.
+            courseGuide = await unitOfWork.Query<EduCourseGuideRequest>().Where(x => !x.IsDeleted && x.Status == EduCourseGuideRequestStatus.Open)
+                .Select(x => x.CourseKey).Distinct().CountAsync(ct),
+            withdrawals = await unitOfWork.Query<EduWithdrawal>()
+                .CountAsync(x => !x.IsDeleted && (x.Status == EduWithdrawalStatus.PendingApproval || x.Status == EduWithdrawalStatus.AwaitingOtp), ct),
         });
+
+    /// <summary>Questions with a report nobody has dealt with, each once.</summary>
+    private IQueryable<long> ReportedQuestions => unitOfWork.Query<EduQuestionReport>()
+        .Where(x => !x.IsDeleted && x.ResolvedAtUtc == null && x.Reason != EduReportReason.AskWhy)
+        .Where(x => unitOfWork.Query<EduQuestion>().Any(q => q.Id == x.QuestionId && !q.IsDeleted))
+        .Select(x => x.QuestionId).Distinct();
 
     public async Task<ApiResponse<object>> MessageThreadAsync(long userId, CancellationToken ct)
     {

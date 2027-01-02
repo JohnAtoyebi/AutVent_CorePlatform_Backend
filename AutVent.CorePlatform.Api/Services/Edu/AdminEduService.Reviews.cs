@@ -9,6 +9,9 @@ namespace AutVent.CorePlatform.Api.Services.Edu;
 /// <summary>Ratings people gave Edu, and which may be shown on the website. See EduService.Reviews.</summary>
 public sealed partial class AdminEduService
 {
+    /// <summary>Waiting on an admin: new, and they wrote something and agreed to share it.</summary>
+    private IQueryable<EduReview> ReviewsToDecide => unitOfWork.Query<EduReview>().Where(x => !x.IsDeleted && x.Status == EduReviewStatus.New && x.CanShare && x.Comment != null);
+
     /// <summary>A page of ratings, newest first. The figures at the top are always for every rating, whatever the filter.</summary>
     public async Task<ApiResponse<object>> ReviewsAsync(string? status, int? stars, int page, int pageSize, CancellationToken ct)
     {
@@ -34,8 +37,7 @@ public sealed partial class AdminEduService
                 count,
                 average = count == 0 ? (double?)null : Math.Round(byStars.Sum(x => x.Key * x.Value) / (double)count, 1),
                 byStars = Enumerable.Range(1, 5).Select(s => new { stars = s, count = byStars.GetValueOrDefault(s) }).ToList(),
-                // Waiting on an admin: new, and they wrote something and agreed to share it.
-                toDecide = await rated.CountAsync(x => x.Status == EduReviewStatus.New && x.CanShare && x.Comment != null, ct),
+                toDecide = await ReviewsToDecide.CountAsync(ct),
                 approved = await rated.CountAsync(x => x.Status == EduReviewStatus.Approved, ct),
             },
             settings = await edu.GetReviewSettingsAsync(ct),

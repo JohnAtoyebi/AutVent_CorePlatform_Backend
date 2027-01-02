@@ -43,6 +43,8 @@ public class EduOrganisation : BaseEntity
     public string? TutorCode { get; set; }
     /// <summary>Off = neither code takes anyone new; the people already in stay. Email invitations still work.</summary>
     public bool JoiningOpen { get; set; } = true;
+    /// <summary>Whether it earns AutVent's referral reward when people who signed up through it pay. Off until AutVent's admin turns it on.</summary>
+    public bool ReferralEarnings { get; set; }
 }
 
 /// <summary>

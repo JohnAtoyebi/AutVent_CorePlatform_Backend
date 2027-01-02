@@ -103,6 +103,7 @@ public sealed class EduController(EduService edu) : ApiControllerBase
 
     // organisations: a school or group following students who chose to join it
     [AllowAnonymous, EnableRateLimiting("auth"), HttpGet("organisations/join/{code}")] public async Task<IActionResult> OrganisationByCode(string code, CancellationToken ct) => R(await edu.OrganisationByCodeAsync(code, ct));
+    [AllowAnonymous, EnableRateLimiting("auth"), HttpGet("organisations/referral/{code}")] public async Task<IActionResult> OrganisationByReferral(string code, CancellationToken ct) => R(await edu.OrganisationByReferralAsync(code, ct));
     [HttpPost("organisations/join")] public async Task<IActionResult> JoinOrganisation([FromBody] JoinEduOrganisationRequest r, CancellationToken ct) => R(await edu.JoinOrganisationAsync(CurrentUserId, r, ct));
     [HttpGet("me/organisations")] public async Task<IActionResult> JoinedOrganisations(CancellationToken ct) => R(await edu.JoinedOrganisationsAsync(CurrentUserId, ct));
     [HttpDelete("me/organisations/{id:long}")] public async Task<IActionResult> LeaveOrganisation(long id, CancellationToken ct) => R(await edu.LeaveOrganisationAsync(CurrentUserId, id, ct));
@@ -172,6 +173,8 @@ public sealed class AdminEduController(AdminEduService admin, EduService edu) : 
     [HttpGet("organisations")] public async Task<IActionResult> Organisations([FromQuery] string? status, [FromQuery] string? search, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.OrganisationsAsync(status, search, page, pageSize, ct));
     [HttpPost("organisations/{id:long}/decide")] public async Task<IActionResult> DecideOrganisation(long id, [FromBody] EduDecisionRequest r, CancellationToken ct) => R(await admin.DecideOrganisationAsync(CurrentUserId, id, r, ct));
     [HttpGet("organisations/{id:long}/notices")] public async Task<IActionResult> OrganisationNotices(long id, CancellationToken ct) => R(await admin.OrganisationNoticesAsync(id, ct));
+    [HttpGet("organisations/{id:long}/students")] public async Task<IActionResult> OrganisationStudents(long id, [FromQuery] string? search, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.OrganisationStudentsAsync(id, search, page, pageSize, ct));
+    [HttpPut("organisations/{id:long}/referrals")] public async Task<IActionResult> OrganisationReferrals(long id, [FromBody] SwitchEduOrganisationsRequest r, CancellationToken ct) => R(await admin.OrganisationReferralsAsync(CurrentUserId, id, r.On, ct));
     [HttpPut("organisations/switch")] public async Task<IActionResult> SwitchOrganisations([FromBody] SwitchEduOrganisationsRequest r, CancellationToken ct) => R(await admin.SwitchOrganisationsAsync(CurrentUserId, r.On, ct));
 
     [HttpGet("tutors")] public async Task<IActionResult> Tutors([FromQuery] string? status, [FromQuery] string? search, [FromQuery] string? country, [FromQuery] int page, [FromQuery] int pageSize, CancellationToken ct) => R(await admin.TutorsAsync(status, search, country, page, pageSize, ct));

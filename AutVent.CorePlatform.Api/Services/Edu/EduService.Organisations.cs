@@ -140,8 +140,40 @@ public sealed partial class EduService
         var cfg = await GetConfigAsync(ct);
         if (!cfg.Enabled || !cfg.Features.Organisations) return NoSuchOrganisation();
         var (o, tutor) = await OpenOrganisationAsync(code, ct);
-        return o is null ? NoSuchOrganisation() : Ok(new { o.Id, o.Name, o.Type, o.State, o.Country, role = tutor ? EduOrganisationRole.Tutor : EduOrganisationRole.Student });
+        return o is null ? NoSuchOrganisation() : Ok(new
+        {
+            o.Id, o.Name, o.Type, o.State, o.Country, role = tutor ? EduOrganisationRole.Tutor : EduOrganisationRole.Student,
+            referralCode = tutor ? null : await OrganisationReferralCodeAsync(o, ct),
+        });
     }
+
+    /// <summary>The code new students' sign-ups count towards, when AutVent lets this organisation earn from referrals.</summary>
+    private async Task<string?> OrganisationReferralCodeAsync(EduOrganisation o, CancellationToken ct) => !o.ReferralEarnings ? null
+        : await unitOfWork.Query<User>().Where(x => x.Id == o.OwnerUserId && !x.IsDeleted).Select(x => x.ReferralCode).FirstOrDefaultAsync(ct);
+
+    /// <summary>
+    /// The organisation whose owner has this referral code. Owners share that link too, so its students are shown the
+    /// organisation's own join page after signing up; joining is still their choice.
+    /// </summary>
+    public async Task<ApiResponse<object>> OrganisationByReferralAsync(string code, CancellationToken ct)
+    {
+        var cfg = await GetConfigAsync(ct);
+        var c = (code ?? "").Trim().ToUpperInvariant();
+        if (!cfg.Enabled || !cfg.Features.Organisations || c.Length is < 4 or > 20) return NoSuchOrganisation();
+        var o = await Organisations.AsNoTracking().FirstOrDefaultAsync(x => x.Status == EduOrganisationStatus.Approved && x.JoiningOpen && x.JoinCode != null
+            && unitOfWork.Query<User>().Any(u => u.Id == x.OwnerUserId && u.ReferralCode == c && !u.IsDeleted), ct);
+        return o is null ? NoSuchOrganisation() : Ok(new { o.Name, joinCode = o.JoinCode });
+    }
+
+    /// <summary>
+    /// Students who signed up with the owner's referral code but never joined the organisation, so it can't see them.
+    /// Someone who joined and left isn't one of them: they chose to.
+    /// </summary>
+    internal IQueryable<User> ReferredNotJoined(EduOrganisation o) => unitOfWork.Query<User>().Where(u => !u.IsDeleted
+        && unitOfWork.Query<ReferralRecord>().Any(r => r.ReferrerId == o.OwnerUserId && r.ReferredUserId == u.Id && !r.IsDeleted)
+        && unitOfWork.Query<EduProfile>().Any(p => p.UserId == u.Id && p.IsStudent && !p.IsDeleted)
+        && !unitOfWork.Query<EduOrganisationMember>().Any(m => m.OrganisationId == o.Id && m.UserId == u.Id)
+        && !AllOrganisationStaff.Any(s => s.OrganisationId == o.Id && s.UserId == u.Id));
 
     /// <summary>Joins with a code: a student is in at once, having agreed to what's shared; a tutor waits for the owner.</summary>
     public async Task<ApiResponse<object>> JoinOrganisationAsync(long userId, JoinEduOrganisationRequest r, CancellationToken ct)
@@ -355,6 +387,7 @@ public sealed partial class EduService
             paging = new { page, pageSize = OrganisationPageSize, total = found.Count, pages },
             staff, invites,
             unreadMessages = await UnreadConversationsAsync(id, ct),
+            referredNotJoined = isOwner ? await ReferredNotJoined(o).CountAsync(ct) : 0,
         });
     }
 
@@ -528,7 +561,7 @@ public sealed partial class EduService
     {
         var (i, o) = await FindInviteAsync(token, ct);
         if (i is null) return BadInvite();
-        return Ok(new { o!.Id, o.Name, o.Type, o.State, o.Country, i.Role, email = i.Email[..1] + "•••" + i.Email[i.Email.IndexOf('@')..] });
+        return Ok(new { o!.Id, o.Name, o.Type, o.State, o.Country, i.Role, referralCode = i.Role == EduOrganisationRole.Tutor ? null : await OrganisationReferralCodeAsync(o, ct), email = i.Email[..1] + "•••" + i.Email[i.Email.IndexOf('@')..] });
     }
 
     public async Task<ApiResponse<object>> AcceptInviteAsync(long userId, string token, bool agreed, CancellationToken ct)

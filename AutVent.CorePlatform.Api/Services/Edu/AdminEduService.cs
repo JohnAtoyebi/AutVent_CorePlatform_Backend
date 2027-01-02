@@ -61,9 +61,7 @@ public sealed partial class AdminEduService(IUnitOfWork unitOfWork, EduService e
                     approved = questions.GetValueOrDefault(EduQuestionStatus.Approved), pending = questions.GetValueOrDefault(EduQuestionStatus.Pending),
                     rejected = questions.GetValueOrDefault(EduQuestionStatus.Rejected),
                     asked = await OpenAsks.CountAsync(x => unitOfWork.Query<EduQuestion>().Any(q => q.Id == x.QuestionId), ct),
-                    reported = await unitOfWork.Query<EduQuestionReport>().Where(x => !x.IsDeleted && x.ResolvedAtUtc == null && x.Reason != EduReportReason.AskWhy)
-                        .Where(x => unitOfWork.Query<EduQuestion>().Any(q => q.Id == x.QuestionId && !q.IsDeleted))
-                        .Select(x => x.QuestionId).Distinct().CountAsync(ct),
+                    reported = await ReportedQuestions.CountAsync(ct),
                 },
                 courseQuestions = await unitOfWork.Query<EduQuestion>().CountAsync(x => !x.IsDeleted && x.CourseId != null, ct),
                 sittings = await sessions.CountAsync(ct),
