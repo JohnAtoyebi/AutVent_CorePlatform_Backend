@@ -1654,6 +1654,9 @@ namespace AutVent.CorePlatform.Infrastructure.Persistence.Migrations
                     b.Property<long>("OwnerUserId")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("ReferralEarnings")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("ReviewNote")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");

@@ -23,9 +23,9 @@ public sealed class UserUseResponse
 {
     /// <summary>The organization's type (Business, School, Ngo…) or "Edu".</summary>
     public string Type { get; init; } = string.Empty;
-    /// <summary>The organization's name; null for Edu.</summary>
+    /// <summary>The organization's name; for Edu, only when they run or teach in an organisation there.</summary>
     public string? Name { get; init; }
-    /// <summary>Owner, Staff, Student, Parent, Tutor… Null when they joined Edu but haven't said yet.</summary>
+    /// <summary>Owner, Staff, Student, Parent, Tutor… Null when they joined Edu but haven't said yet. An Edu organisation's says how far its registration is.</summary>
     public string? Role { get; init; }
     public long? BusinessId { get; init; }
 }

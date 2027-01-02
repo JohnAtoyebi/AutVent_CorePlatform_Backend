@@ -214,13 +214,17 @@ public sealed class AdminUserService(
         var staff = unitOfWork.Query<Staff>().Where(s => !s.IsDeleted && s.IsActive && s.UserId != null && !s.Business.IsDeleted);
         var eduProfiles = unitOfWork.Query<EduProfile>().Where(p => !p.IsDeleted);
         var tutors = unitOfWork.Query<EduTutor>().Where(t => !t.IsDeleted);
+        var organisations = unitOfWork.Query<EduOrganisation>().Where(o => !o.IsDeleted);
+        var organisationStaff = unitOfWork.Query<EduOrganisationStaff>().Where(s => !s.IsDeleted && s.ApprovedAtUtc != null);
         if (uses.Equals("edu", StringComparison.OrdinalIgnoreCase))
-            return query.Where(x => x.SignUpApp == EduLinks.App || eduProfiles.Any(p => p.UserId == x.Id) || tutors.Any(t => t.UserId == x.Id));
+            return query.Where(x => x.SignUpApp == EduLinks.App || eduProfiles.Any(p => p.UserId == x.Id) || tutors.Any(t => t.UserId == x.Id)
+                || organisations.Any(o => o.OwnerUserId == x.Id) || organisationStaff.Any(s => s.UserId == x.Id));
         if (uses.Equals("none", StringComparison.OrdinalIgnoreCase))
         {
             var students = unitOfWork.Query<SchoolStudent>().Where(s => !s.IsDeleted && s.UserId != null);
             var guardians = unitOfWork.Query<SchoolGuardian>().Where(g => !g.IsDeleted && g.UserId != null);
             return query.Where(x => x.SignUpApp == null && !eduProfiles.Any(p => p.UserId == x.Id) && !tutors.Any(t => t.UserId == x.Id)
+                && !organisations.Any(o => o.OwnerUserId == x.Id) && !organisationStaff.Any(s => s.UserId == x.Id)
                 && !businesses.Any(b => b.UserId == x.Id) && !staff.Any(s => s.UserId == x.Id)
                 && !students.Any(s => s.UserId == x.Id) && !guardians.Any(g => g.UserId == x.Id));
         }
@@ -244,6 +248,10 @@ public sealed class AdminUserService(
         var edu = await unitOfWork.Query<EduProfile>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted)
             .Select(x => new { x.UserId, x.IsStudent, x.IsParent }).ToListAsync(ct);
         var tutors = await unitOfWork.Query<EduTutor>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted).Select(x => x.UserId).ToListAsync(ct);
+        var organisations = await unitOfWork.Query<EduOrganisation>().Where(x => ids.Contains(x.OwnerUserId) && !x.IsDeleted)
+            .Select(x => new { x.OwnerUserId, x.Name, x.Status }).ToListAsync(ct);
+        var organisationJobs = await unitOfWork.Query<EduOrganisationStaff>().Where(x => ids.Contains(x.UserId) && !x.IsDeleted && x.ApprovedAtUtc != null)
+            .Join(unitOfWork.Query<EduOrganisation>().Where(o => !o.IsDeleted), x => x.OrganisationId, o => o.Id, (x, o) => new { x.UserId, o.Name }).ToListAsync(ct);
         var fromEdu = await unitOfWork.Query<User>().Where(x => ids.Contains(x.Id) && x.SignUpApp == EduLinks.App).Select(x => x.Id).ToListAsync(ct);
 
         foreach (var user in users)
@@ -262,11 +270,24 @@ public sealed class AdminUserService(
             if (profile?.IsStudent == true) roles.Add("Student");
             if (profile?.IsParent == true) roles.Add("Parent");
             if (tutors.Contains(user.Id)) roles.Add("Tutor");
-            if (roles.Count > 0 || profile is not null || fromEdu.Contains(user.Id))
+            // Registering an organisation is a choice of its own: most owners are never a student, parent or tutor.
+            var eduOrganisations = organisations.Where(x => x.OwnerUserId == user.Id)
+                .Select(x => new UserUseResponse { Type = "Edu", Name = x.Name, Role = EduOrganisationRoleText(x.Status) })
+                .Concat(organisationJobs.Where(x => x.UserId == user.Id).Select(x => new UserUseResponse { Type = "Edu", Name = x.Name, Role = "Organisation's tutor" })).ToList();
+            uses.AddRange(eduOrganisations);
+            if (roles.Count > 0 || (eduOrganisations.Count == 0 && (profile is not null || fromEdu.Contains(user.Id))))
                 uses.Add(new UserUseResponse { Type = "Edu", Role = roles.Count > 0 ? string.Join(", ", roles) : null });
             user.Uses = uses;
         }
     }
+
+    private static string EduOrganisationRoleText(string status) => status switch
+    {
+        EduOrganisationStatus.Applied => "Organisation, waiting for approval",
+        EduOrganisationStatus.Rejected => "Organisation, not approved",
+        EduOrganisationStatus.Suspended => "Organisation, suspended",
+        _ => "Organisation",
+    };
 
     public async Task<ApiResponse<bool>> ActivateAsync(long id, long userId, CancellationToken cancellationToken = default)
     {

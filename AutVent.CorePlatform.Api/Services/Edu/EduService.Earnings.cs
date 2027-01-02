@@ -182,6 +182,8 @@ public sealed partial class EduService
             .Where(x => x.ReferredUserId == payer && !x.IsDeleted)
             .OrderBy(x => x.Id).FirstOrDefaultAsync(ct);
         if (referral is null || referral.ReferrerId == payer) return;
+        // An organisation's owner earns only if AutVent turned it on for that organisation.
+        if (await ApprovedOrganisationOfAsync(referral.ReferrerId, ct) is { ReferralEarnings: false }) return;
 
         var earnings = unitOfWork.Query<EduEarning>().Where(x => x.Source == EduEarningSource.Referral && x.SourceUserId == payer && !x.IsDeleted);
         if (await earnings.AnyAsync(x => x.PaymentId == payment.Id, ct)) return;
@@ -209,6 +211,10 @@ public sealed partial class EduService
         }, ct);
         logger.LogInformation("Edu referral: user {Referrer} earned {Amount} from payment {Reference}.", referral.ReferrerId, amount, payment.Reference);
     }
+
+    /// <summary>The organisation this person runs, once AutVent has approved it (suspended ones too); null for everyone else.</summary>
+    private Task<EduOrganisation?> ApprovedOrganisationOfAsync(long userId, CancellationToken ct) =>
+        Organisations.AsNoTracking().FirstOrDefaultAsync(x => x.OwnerUserId == userId && x.ApprovedAtUtc != null, ct);
 
     /// <summary>Earned minus withdrawn (including withdrawals still waiting or on their way).</summary>
     private async Task<(decimal Earned, decimal Withdrawn, decimal Available)> BalanceAsync(long userId, CancellationToken ct)
@@ -304,10 +310,13 @@ public sealed partial class EduService
         var account = await unitOfWork.Query<EduPayoutAccount>().AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, ct);
         var (earned, _, available) = await BalanceAsync(userId, ct);
         var w = settings.Withdrawals;
+        var organisation = await ApprovedOrganisationOfAsync(userId, ct);
 
         return Ok(new
         {
             code,
+            // For someone running an organisation: whether AutVent lets it earn from referrals.
+            organisation = organisation is null ? null : new { organisation.Id, organisation.Name, earns = organisation.ReferralEarnings },
             referrals = new
             {
                 settings.Referrals.Status,

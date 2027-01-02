@@ -39,7 +39,7 @@ public sealed partial class AdminEduService
             organisations = rows.Select(x => new
             {
                 x.o.Id, x.o.Name, x.o.Type, x.o.Country, x.o.State, x.o.ContactName, x.o.ContactPhone, x.o.ExpectedStudents, x.o.Website, x.o.Status, x.o.ReviewNote,
-                x.o.ApprovedAtUtc, x.o.JoiningOpen, applied = x.o.DateCreated, ownerUserId = x.o.OwnerUserId, ownerName = x.FullName, ownerEmail = x.EmailAddress,
+                x.o.ApprovedAtUtc, x.o.JoiningOpen, x.o.JoinCode, x.o.ReferralEarnings, applied = x.o.DateCreated, ownerUserId = x.o.OwnerUserId, ownerName = x.FullName, ownerEmail = x.EmailAddress,
                 students = students.GetValueOrDefault(x.o.Id), staff = staff.GetValueOrDefault(x.o.Id),
             }).ToList(),
         });
@@ -78,6 +78,67 @@ public sealed partial class AdminEduService
             entityId: o.Id, oldValues: before, newValues: next, cancellationToken: ct);
         if (before != EduOrganisationStatus.Suspended) await edu.QueueOrganisationDecisionAsync(o, ct);
         return Ok(new { o.Status }, $"{o.Name} is now {next.ToLowerInvariant()}");
+    }
+
+    /// <summary>
+    /// Who's in an organisation, with the same scores it sees (practice, mocks and its own courses since each joined), and the
+    /// students who signed up with its owner's referral code but haven't joined, whom it can't see.
+    /// </summary>
+    public async Task<ApiResponse<object>> OrganisationStudentsAsync(long id, string? search, int page, int pageSize, CancellationToken ct)
+    {
+        (page, pageSize) = Paging(page, pageSize <= 0 ? 25 : pageSize);
+        var o = await unitOfWork.Query<EduOrganisation>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        if (o is null) return NotFound("Organisation");
+        var q = unitOfWork.Query<EduOrganisationMember>().AsNoTracking().Where(x => x.OrganisationId == id && !x.IsDeleted)
+            .Join(unitOfWork.Query<User>().Where(u => !u.IsDeleted), m => m.UserId, u => u.Id, (m, u) => new { m.UserId, u.FullName, u.EmailAddress, m.JoinedAtUtc });
+        var text = search?.Trim().ToLower();
+        if (!string.IsNullOrEmpty(text)) q = q.Where(x => x.FullName.ToLower().Contains(text) || x.EmailAddress.ToLower().Contains(text));
+        var total = await q.CountAsync(ct);
+        var rows = await q.OrderByDescending(x => x.JoinedAtUtc).ThenBy(x => x.UserId).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        var ids = rows.Select(x => x.UserId).ToList();
+        var courseIds = unitOfWork.Query<EduCourse>().Where(x => x.OrganisationId == id && !x.IsDeleted).Select(x => x.Id);
+        var sat = await unitOfWork.Query<EduOrganisationMember>().Where(m => m.OrganisationId == id && !m.IsDeleted && ids.Contains(m.UserId))
+            .Join(unitOfWork.Query<EduSession>().Where(s => !s.IsDeleted && s.Status == "Submitted" && (s.Mode != "Course" || (s.CourseId != null && courseIds.Contains(s.CourseId.Value)))),
+                m => m.UserId, s => s.UserId, (m, s) => new { m.JoinedAtUtc, s.UserId, s.StartedAtUtc, s.SubmittedAtUtc, s.Score, s.QuestionCount })
+            .Where(x => x.StartedAtUtc >= x.JoinedAtUtc)
+            .GroupBy(x => x.UserId)
+            .Select(g => new { g.Key, tests = g.Count(), score = g.Sum(x => x.Score), answered = g.Sum(x => x.QuestionCount), last = g.Max(x => x.SubmittedAtUtc) })
+            .ToDictionaryAsync(x => x.Key, ct);
+        var notJoined = edu.ReferredNotJoined(o).AsNoTracking();
+        return Ok(new
+        {
+            total, page, pageSize,
+            students = rows.Select(x =>
+            {
+                var s = sat.GetValueOrDefault(x.UserId);
+                return new
+                {
+                    x.UserId, name = x.FullName, email = x.EmailAddress, x.JoinedAtUtc, tests = s?.tests ?? 0,
+                    percent = s is null || s.answered == 0 ? (int?)null : (int)Math.Round(100m * s.score / s.answered), lastActiveUtc = s?.last,
+                };
+            }).ToList(),
+            notJoinedTotal = await notJoined.CountAsync(ct),
+            notJoined = await notJoined.OrderByDescending(x => x.Id).Take(50).Select(x => new { userId = x.Id, name = x.FullName, email = x.EmailAddress, signedUp = x.DateCreated }).ToListAsync(ct),
+        });
+    }
+
+    /// <summary>Whether an organisation earns from referrals. Counts for payments from now on; nothing already earned changes.</summary>
+    public async Task<ApiResponse<object>> OrganisationReferralsAsync(long adminId, long id, bool on, CancellationToken ct)
+    {
+        var o = await unitOfWork.Query<EduOrganisation>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        if (o is null) return NotFound("Organisation");
+        if (o.ApprovedAtUtc is null) return Bad($"Approve {o.Name} first");
+        if (o.ReferralEarnings != on)
+        {
+            o.ReferralEarnings = on;
+            o.DateUpdated = DateTime.UtcNow;
+            o.UpdatedBy = adminId.ToString();
+            unitOfWork.Update(o);
+            await unitOfWork.SaveChangesAsync(ct);
+            await auditLog.LogAsync(adminId, AuditAction.EduOrganisationChanged, "EduOrganisation", $"{o.Name}: referral earnings turned {(on ? "on" : "off")} on Edu",
+                entityId: o.Id, oldValues: on ? "off" : "on", newValues: on ? "on" : "off", cancellationToken: ct);
+        }
+        return Ok(new { referralEarnings = on }, on ? $"{o.Name} now earns from referrals" : $"{o.Name} no longer earns from referrals");
     }
 
     /// <summary>What an organisation has told its students, removed ones too, so AutVent can look into a complaint.</summary>
